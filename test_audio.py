@@ -2,6 +2,10 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
+import io
+from email.message import Message
+
+import content_length
 import feeds
 import pages
 import ranking
@@ -80,8 +84,56 @@ class PodcastFeedTests(unittest.TestCase):
         self.assertEqual(ranking.DEFAULT_TERMS["audio_bonus"], 0)
         self.assertIn("audio_bonus", ranking.SIGNED)
 
-    def test_audio_posts_are_not_fetched_for_details(self):
+    def test_an_episode_page_is_not_fetched_for_its_length(self):
         self.assertIsNone(server.details_job({"url": "https://pod.example/2", "audio": "https://cdn.example/a.mp3"}, {}))
+
+    def test_an_audio_file_is_fetched_for_its_length(self):
+        post = {"url": "https://cdn.example/a.mp3", "audio": "https://cdn.example/a.mp3"}
+        self.assertEqual(server.details_job(post, {}), ("https://cdn.example/a.mp3", 0))
+        self.assertIsNone(server.details_job({**post, "estimated_minutes": 4}, {}))
+
+
+def mp3_head(bitrate_byte=0x90, xing_frames=None, id3=b""):
+    """An MP3 file's first bytes: optional ID3 tags, then one MPEG-1 layer III mono frame header at
+    44.1 kHz (0x90: 128 kbit/s), with a Xing header giving the frame count if xing_frames is given."""
+    tags = b"ID3\x03\x00\x00" + bytes([0, 0, len(id3) >> 7, len(id3) & 0x7F]) + id3 if id3 else b""
+    frame = bytearray(b"\xff\xfb" + bytes([bitrate_byte, 0xC4]) + bytes(400))
+    if xing_frames is not None:
+        frame[4 + 17:4 + 29] = b"Xing" + (1).to_bytes(4, "big") + xing_frames.to_bytes(4, "big")
+    return tags + bytes(frame)
+
+
+class AudioFileLengthTests(unittest.TestCase):
+    def test_constant_bitrate_length_from_the_file_size(self):
+        head = mp3_head(id3=b"x" * 100)
+        audio_bytes = 128000 // 8 * 600  # ten minutes at 128 kbit/s
+        self.assertAlmostEqual(content_length.mp3_minutes(head, 110 + audio_bytes), 10)
+
+    def test_variable_bitrate_length_from_the_frame_count(self):
+        # 1152 samples a frame at 44.1 kHz: 2297 frames is 60 seconds, whatever the file's size
+        self.assertAlmostEqual(content_length.mp3_minutes(mp3_head(xing_frames=2297), 10**9), 2297 * 1152 / 44100 / 60)
+
+    def test_not_an_mp3(self):
+        self.assertIsNone(content_length.mp3_minutes(b"\x00\x00\x00\x20ftypM4A " + bytes(500), 10**6))
+        self.assertIsNone(content_length.mp3_minutes(b"ID3\x03\x00\x00\x7f\x7f\x7f\x7f" + bytes(500), 10**6))  # tags past the head
+
+    def test_metadata_fetch_reads_only_the_start_of_an_audio_file(self):
+        head = mp3_head()
+        response = io.BytesIO(head)
+        response.headers = Message()
+        response.headers["Content-Type"] = "audio/mp4"  # as the FDR Library serves its MP3s
+        response.headers["Content-Range"] = f"bytes 0-{len(head) - 1}/{len(head) + 128000 // 8 * 90}"
+        response.geturl = lambda: "https://archive.example/documents/1/a.mp3/f5f4-91"
+        with mock.patch.object(server.feeds, "open_url", return_value=response) as opened:
+            result = server.fetch_metadata(response.geturl())
+        self.assertEqual(opened.call_args.args[2], {"Range": f"bytes=0-{server.AUDIO_HEAD_BYTES - 1}"})
+        self.assertAlmostEqual(result["estimated_minutes"], 1.5, places=2)
+        self.assertEqual(result["audio"], response.geturl())
+
+    def test_a_length_cut_short_in_the_list(self):
+        card = pages.audio_card("https://archive.example/a.mp3", [
+            {"text": ["Download"], "row": {"cells": ["1942/12/24", "Washington, DC - Christmas Eve message (7 m"]}}], "")
+        self.assertEqual(card["estimated_minutes"], 7)
 
 
 class AudioPageTests(unittest.TestCase):

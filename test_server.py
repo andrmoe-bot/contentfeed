@@ -12,7 +12,9 @@ import ranking
 import server
 
 
-class FeedCacheTests(unittest.TestCase):
+class ServerCase(unittest.TestCase):
+    """A server with one subscription, of one post that has its details."""
+
     def setUp(self):
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
@@ -35,15 +37,15 @@ class FeedCacheTests(unittest.TestCase):
         self.stack.enter_context(patch.object(server.jellyfin, "login_for", return_value=None))
         self.url = "https://example.com/feed"
         self.post = {"url": "https://example.com/post", "title": "Example",
-                     "first_seen": 1_000_000, "published": 1_000_000}
+                     "first_seen": 1_000_000, "published": 1_000_000, "estimated_minutes": 5}
         server.FEEDS_FILE.write_text(self.url)
         server.subscriptions[self.url] = {"title": "Example", "feed_url": self.url,
                                            "items": [self.post], "fetched": 1}
         self.fetched_long_ago(self.post)
 
     def fetched_long_ago(self, *posts):
-        """Mark posts' pages as read long ago, so they're in the main feed with whatever details they
-        have, and due to be fetched again (see server.awaiting_details and enrichment_key)."""
+        """Mark posts' pages as read long ago, so the ones missing details are due to be fetched again
+        (see server.enrichment_key)."""
         for post in posts:
             server.cache[post["url"]] = {"url": post["url"], "fetched": 1, "length_version": 1}
         return list(posts)
@@ -52,6 +54,8 @@ class FeedCacheTests(unittest.TestCase):
         with patch.object(server.feeds, "fetch", return_value=fresh):
             server.refresh_subscription(self.url)
 
+
+class FeedCacheTests(ServerCase):
     def test_pending_count_does_not_rerank(self):
         with patch.object(ranking, "rank", wraps=ranking.rank) as rank:
             server.feed("score")
@@ -327,7 +331,7 @@ class FeedCacheTests(unittest.TestCase):
         server.subscriptions[self.url]['items'] = self.fetched_long_ago(*(
             dict(self.post, url=f'https://example.com/{i}', estimated_minutes=10 if i % 2 else None)
             for i in range(40)))
-        result = server.feed('score', limit=10, enrich=True)
+        result = server.feed('score', limit=10, enrich=True, subscription_url=self.url)
         self.assertEqual(result['total'], 40)
         cached = next(iter(server.ranked_cache.values())).ranked
         self.assertEqual(len(cached.items), 10)  # nothing past the page is ranked to find more
@@ -335,28 +339,39 @@ class FeedCacheTests(unittest.TestCase):
         self.assertEqual(len(shown), 5)
         self.assertEqual([call.args[0] for call in server.schedule.call_args_list], shown)
 
+    def test_the_main_feed_fetches_the_posts_it_leaves_out(self):
+        server.subscriptions[self.url]['items'] = self.fetched_long_ago(*(
+            dict(self.post, url=f'https://example.com/{i}', estimated_minutes=10 if i % 2 else None)
+            for i in range(40)))
+        result = server.feed('score', limit=10)
+        self.assertEqual((result['total'], result['waiting']), (20, 20))
+        self.assertEqual(len(server.schedule.call_args_list), 20)
+
 if __name__ == "__main__":
     unittest.main()
 
 
-class LengthEnrichmentTests(FeedCacheTests):
+class LengthEnrichmentTests(ServerCase):
+    """Fetching the lengths of posts shown on a subscription's page, which lists the posts missing them."""
+
     def setUp(self):
         super().setUp()
+        del self.post["estimated_minutes"]
 
     def test_missing_subscription_length_is_scheduled_and_used(self):
         ranking.TERMS["length_per_minute"] = -2
-        result = server.feed("score", enrich=True)
+        result = server.feed("score", enrich=True, subscription_url=self.url)
         server.schedule.assert_called_with(self.post["url"], force=True)
         self.assertEqual(result["items"][0]["score"], 0)
         server.cache[self.post["url"]] = {"estimated_minutes": 12, "length_version": 1}
         server.state_version += 1
         server.schedule.reset_mock()
-        result = server.feed("score")
+        result = server.feed("score", subscription_url=self.url)
         self.assertEqual(result["items"][0]["score"], -24)
         server.schedule.assert_not_called()
 
     def test_missing_length_is_not_fetched_with_zero_weight(self):
-        server.feed("score")
+        server.feed("score", subscription_url=self.url)
         server.schedule.assert_not_called()
 
     def test_feed_refresh_preserves_known_runtime(self):
@@ -404,7 +419,7 @@ class LengthEnrichmentTests(FeedCacheTests):
         self.post.update(youtube='abc', date_approx=True)
         ranking.TERMS['length_per_minute'] = -1
         with patch.object(server, 'schedule_video_metadata') as schedule:
-            server.feed('score', enrich=True)
+            server.feed('score', enrich=True, subscription_url=self.url)
         schedule.assert_called_once_with('abc')
         server.schedule.assert_not_called()
 
@@ -429,26 +444,30 @@ class LengthEnrichmentTests(FeedCacheTests):
         posts = [dict(self.post, url=f'https://example.com/{i}', published=100 + i,
                       estimated_minutes=10 if i == 9 else None) for i in range(10)]
         server.subscriptions[self.url]['items'] = self.fetched_long_ago(*posts)
-        server.feed('score', enrich=True)
+        server.feed('score', enrich=True, subscription_url=self.url)
         self.assertEqual([call.args[0] for call in server.schedule.call_args_list],
                          [f'https://example.com/{i}' for i in range(8, -1, -1)])
         server.schedule.reset_mock()
-        server.feed('score')
+        server.feed('score', subscription_url=self.url)
         server.schedule.assert_not_called()
 
     def test_only_when_asked_also_on_a_cached_feed(self):
-        server.feed('score')
+        server.feed('score', subscription_url=self.url)
         server.schedule.assert_not_called()
-        server.feed('score', enrich=True)
+        server.feed('score', enrich=True, subscription_url=self.url)
         server.schedule.assert_called_once_with(self.post['url'], force=True)
 
 
-class AwaitingDetailsTests(FeedCacheTests):
-    """Posts whose details haven't been fetched yet stay out of the main feed until they have. Each
-    test starts with the post's page unread."""
+class MissingDetailsTests(ServerCase):
+    """Posts missing their length or exact date stay out of the main feed until they have them, and
+    their subscription's page lists and counts them. Each test starts with the post's page unread."""
+
+    def setUp(self):
+        super().setUp()
+        del self.post["estimated_minutes"]
+        server.cache.clear()
 
     def test_a_post_enters_the_feed_once_its_details_are_fetched(self):
-        server.cache.clear()
         result = server.feed('score')
         self.assertEqual((result['items'], result['total'], result['waiting']), ([], 0, 1))
         server.schedule.assert_called_once_with(self.post['url'], force=True)  # without being asked
@@ -460,24 +479,33 @@ class AwaitingDetailsTests(FeedCacheTests):
         self.assertEqual(([it['url'] for it in result['items']], result['waiting']), ([self.post['url']], 0))
         self.assertEqual(result['items'][0]['estimated_minutes'], 12)
 
-    def test_a_post_whose_details_are_unavailable_enters_without_them(self):
-        server.cache.clear()
+    def test_a_post_whose_details_are_unavailable_stays_out(self):
         server.cache[self.post['url']] = {"url": self.post['url'], "fetched": time.time(), "length_version": 1,
                                           "error": "timed out"}
-        self.assertEqual(len(server.feed('score')['items']), 1)
+        result = server.feed('score')
+        self.assertEqual((result['items'], result['waiting']), ([], 1))
+
+    def test_the_subscription_lists_and_counts_its_posts_missing_details(self):
+        complete = dict(self.post, url='https://example.com/complete', estimated_minutes=5)
+        server.subscriptions[self.url]['items'] = [self.post, complete]
+        page = server.feed('score', subscription_url=self.url)
+        self.assertEqual([it['url'] for it in page['incomplete']], [self.post['url']])
+        self.assertEqual(len(page['items']), 2)
+        self.assertEqual(server.subscription_status()[0]['missing_details'], 1)
+        server.cache[self.post['url']] = {"url": self.post['url'], "estimated_minutes": 12}  # a fetched length counts
+        self.assertEqual(server.subscription_status()[0]['missing_details'], 0)
 
     def test_youtube_posts_wait_for_their_video_details(self):
-        server.cache.clear()
         self.post['youtube'] = 'abc'
         with patch.object(server, 'schedule_video_metadata') as video:
             self.assertEqual(server.feed('score')['waiting'], 1)
             video.assert_called_once_with('abc')
+        self.post['estimated_minutes'] = 12
         self.post['video_metadata_checked'] = time.time()
         server.state_version += 1
         self.assertEqual(server.feed('score')['waiting'], 0)
 
     def test_complete_posts_and_ones_that_cant_be_fetched_enter_at_once(self):
-        server.cache.clear()
         for post in (dict(self.post, estimated_minutes=5), dict(self.post, scholar=True), dict(self.post, jellyfin=True)):
             server.subscriptions[self.url]['items'] = [post]
             server.state_version += 1
@@ -486,6 +514,15 @@ class AwaitingDetailsTests(FeedCacheTests):
         server.subscriptions[self.url]['items'] = [late]
         server.state_version += 1
         self.assertEqual(server.feed('score')['waiting'], 1)
+
+    def test_an_audio_file_without_a_length_waits_and_is_fetched(self):
+        audio = dict(self.post, url='https://archive.example/a.mp3', audio='https://archive.example/a.mp3')
+        episode = dict(self.post, url='https://pod.example/2', audio='https://cdn.example/2.mp3')
+        server.subscriptions[self.url]['items'] = [audio, episode]
+        result = server.feed('score')
+        self.assertEqual((result['items'], result['waiting']), ([], 2))
+        # The file is read for its length; the episode's page isn't, as its text would give a reading time.
+        server.schedule.assert_called_once_with(audio['url'], force=True)
 
 
 class SiteQueueTests(unittest.TestCase):
