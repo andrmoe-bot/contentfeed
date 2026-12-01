@@ -54,6 +54,8 @@ function row(s) {
     const parts = [
       `${s.posts} post${s.posts === 1 ? "" : "s"}`,
       s.next_up ? el("a", { href: `/subscription?url=${encodeURIComponent(s.url)}&view=next-up` }, `${s.next_up} next up`) : null,
+      s.missing_details ? el("a", { href: `/subscription?url=${encodeURIComponent(s.url)}#missing-details`,
+        title: "Without a length or an exact date, so left out of the main feed" }, `${s.missing_details} missing details`) : null,
       s.latest ? `latest ${ago(s.latest)}` : null,
       `checked ${ago(s.fetched)}`,
       s.older === "loading" ? "loading older videos…" : null,

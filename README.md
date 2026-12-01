@@ -162,9 +162,10 @@ The feed shows 300 items at a time; "Show more" at the bottom loads the next 300
 so older videos are near the end.
 
 The Subscriptions page (`/subscriptions`, linked at the top of the feed) lists every subscription
-with its post count, latest post, last check and any errors. Clicking a subscription opens its page
+with its post count, latest post, last check, how many of its posts are missing details (and so left out
+of the main feed; see Ranking) and any errors. Clicking a subscription opens its page
 (`/subscription?url=...`), with its stats, a view of every "next up" post in it (or choose the Next up view),
-and all its posts. From there you can subscribe, edit
+a "Missing details" section listing the posts without a length or exact date, and all its posts. From there you can subscribe, edit
 tags, check a feed now and unsubscribe. Every change is written straight to `feeds.txt`, keeping
 your comments in it. Unsubscribing also forgets which of its posts you opened or tagged (unless a post is
 also in `links.txt` or another subscription), so subscribing again starts afresh. Removing a
@@ -227,7 +228,11 @@ becomes a post, with no limit of 200, and none is downloaded until you play it. 
 "Download", so each post is described by the table row or list item its link is in: its longest text is the
 title, cut at the first full stop when it's long, with the whole text as the description. A cell holding only
 a date (`1924/06/26`, `1924-06` or `1920`, as its first day) dates the post, or else the first date written
-in the row, and a length in brackets, such as "(4 min.)" or "(13 min 42 sec)", is its length.
+in the row, and a length in brackets, such as "(4 min.)", "(13 min 42 sec)" or "(7 m", is its length. A post
+whose row gives no length gets it from its file, if it's an MP3: only the file's first 64 KB are read, for its
+bitrate (or its frame count, in a variable-bitrate file), and the file's size gives the rest. An episode
+without an `itunes:duration`, or a file whose length can't be read, has no length, so it stays out of the
+main feed (see Ranking).
 
 A link in `links.txt` straight to an audio file gets a player too. The Audio setting gives all of these
 points of their own (see Ranking).
@@ -437,7 +442,7 @@ All scoring terms add their configured signed points; negative values subtract p
 - 0 (off) × the **sum** over everything you opened recently of similarity × the fraction of the 24-hour window remaining since opening; each match contributes on its own, not just the strongest (see below)
 - 0 for its media type: video (YouTube, Jellyfin, NRK TV, pages with a video file), audio (podcast episodes and
   other audio files, see Podcasts and audio), image (a link straight to a picture) or article (anything else). Each has its own setting, which may be negative, to favor or hold back that type.
-- 0 per **minute away from the target content length** by default. Content length adds `weight × |estimated minutes − target minutes|`. Set a negative weight to favor content near the target, or a positive weight to favor content farther away. The target defaults to 0 minutes, preserving existing scores; both the weight and target are configurable in Settings. Runtime metadata is used where available; text is estimated at 200 words per minute (at least one minute). Feed text may be only an excerpt, and page estimates can include surrounding text. Unknown lengths have no adjustment. A post whose length or exact publication time is missing stays out of the main feed until its details have been fetched; the server fetches them in the background as soon as it sees the post, and the status line says how many posts are waiting ("3 posts waiting for details"). If the details turn out to be unavailable, the post enters without them. Posts whose details can't be fetched (tasks, Jellyfin, Google Scholar, audio) enter at once, and a subscription's page lists every post. Fetches wait in a queue per site and run one request at a time per site, so a site with many posts to fetch doesn't hold up others. When the site loads, the posts it shows that are still incomplete are fetched again if they weren't in the last six hours. YouTube updates fetch runtime and exact publication time together. Unavailable data stays unknown and recent attempts are skipped for six hours.
+- 0 per **minute away from the target content length** by default. Content length adds `weight × |estimated minutes − target minutes|`. Set a negative weight to favor content near the target, or a positive weight to favor content farther away. The target defaults to 0 minutes, preserving existing scores; both the weight and target are configurable in Settings. Runtime metadata is used where available; text is estimated at 200 words per minute (at least one minute). Feed text may be only an excerpt, and page estimates can include surrounding text. Unknown lengths have no adjustment. A post whose length or exact publication time is missing stays out of the main feed until its details have been fetched; the server fetches them in the background as soon as it sees the post, and the status line says how many posts are waiting ("3 posts waiting for details"). If the details turn out to be unavailable, the post stays out, and is fetched again every six hours; its subscription's page lists it under "Missing details", and the Subscriptions page counts it. Tasks, Jellyfin and Google Scholar posts, whose details can't be fetched, enter at once. A podcast episode's page isn't fetched, since its text would give a reading time, but an audio file that is a post's own address is (see Podcasts and audio). Fetches wait in a queue per site and run one request at a time per site, so a site with many posts to fetch doesn't hold up others. When a page of the site loads, the posts it shows that are still incomplete (on a subscription's or a post's page) are fetched again if they weren't in the last six hours. YouTube updates fetch runtime and exact publication time together. Unavailable data stays unknown and recent attempts are skipped for six hours.
 - 0 (off) for a **middle author** paper: one in the feed for an author you follow (see Authors) who is
   neither its first nor its last author, when it has at least 4 authors (a second setting). In many fields the
   first author did most of the work and the last led it, so −1000 drops papers the author only helped on, like

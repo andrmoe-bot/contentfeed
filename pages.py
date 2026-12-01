@@ -60,9 +60,9 @@ ROWS = {"tr", "li", "article"}
 CELLS = {"td", "th", "p", "div", "span", "h1", "h2", "h3", "h4", "h5", "h6", "dt", "dd"}
 # A cell that is just a date, as archives write them: 1924/06/26, 1924-06, or 1920
 CELL_DATE = re.compile(r"(\d{4})(?:[-/.](\d{1,2}))?(?:[-/.](\d{1,2}))?")
-# A length written in brackets, as in "(4 min.)", "(13 min 42 sec)", "(Total program 36 min)" or "(25 secs)",
+# A length written in brackets, as in "(4 min.)", "(13 min 42 sec)", "(Total program 36 min)", "(25 secs)" or "(7 m",
 # also where the closing bracket is missing at the end
-LENGTH = re.compile(r"\([^()]*?\b(?:(\d+)\s*min(?:ute)?s?\.?\s*)?(?:(\d+)\s*sec(?:ond)?s?\.?)?\s*(?:\)|$)", re.I)
+LENGTH = re.compile(r"\([^()]*?\b(?:(\d+)\s*m(?:in(?:ute)?s?)?\.?\s*)?(?:(\d+)\s*sec(?:ond)?s?\.?)?\s*(?:\)|$)", re.I)
 SHORT_TITLE = 120
 WORKERS = 6  # posts' pages read at the same time
 MAX_SITEMAPS = 5  # read from a sitemap index

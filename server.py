@@ -38,7 +38,7 @@ import jellyfin
 import nrk
 import pages
 import scholar
-from content_length import page_minutes, youtube_minutes
+from content_length import mp3_minutes, page_minutes, youtube_minutes
 
 import ranking
 import series
@@ -182,20 +182,30 @@ def clean_tags(words: list[str]) -> list[str]:
     return tags
 
 
+MP3_FILE = re.compile(r"\.mp3(/[^/]*)?$", re.I)  # as feeds.AUDIO_FILE, for files served with another type
+AUDIO_HEAD_BYTES = 65536  # enough for an MP3's tags, unless they hold a large picture, and its first frame
+
+
 def fetch_metadata(url: str) -> dict:
     item = {"url": url, "domain": urlparse(url).netloc.removeprefix("www."), "fetched": time.time(), "length_version": 1}
     yt = feeds.youtube_id(url)
     if yt:
         item["youtube"] = yt
         item["image"] = f"https://i.ytimg.com/vi/{yt}/hqdefault.jpg"
+    # Only an audio file's first bytes are read, for the length in its header.
+    headers = {"Range": f"bytes=0-{AUDIO_HEAD_BYTES - 1}"} if feeds.is_audio_url(url) else None
     try:
-        with feeds.open_url(url, "text/html,*/*") as resp:
+        with feeds.open_url(url, "text/html,*/*", headers) as resp:
             ctype = resp.headers.get_content_type()
             final_url = resp.geturl()
             if ctype.startswith("image/"):
                 item["image"] = final_url
             elif ctype.startswith("audio/"):
                 item["audio"] = final_url
+                total = (resp.headers.get("Content-Range") or "").rpartition("/")[2]
+                total = int(total) if total.isdigit() else int(resp.headers.get("Content-Length") or 0)
+                if ctype in ("audio/mpeg", "audio/mp3") or MP3_FILE.search(urlparse(final_url).path):
+                    item["estimated_minutes"] = mp3_minutes(resp.read(AUDIO_HEAD_BYTES), total)
             elif "html" in ctype:
                 charset = resp.headers.get_content_charset() or "utf-8"
                 parser = feeds.MetaParser()
@@ -652,6 +662,9 @@ def subscription_status() -> list[dict]:
             dates = [post_date(it) for it in s.get("items", [])]
             states = [view_state(u) for u in {p["url"] for p in s.get("items", [])}]
             next_up_count = sum(1 for p in s.get("items", []) if p["url"] in next_up_map)
+            missing = sum(missing_details({**p, "estimated_minutes": p.get("estimated_minutes")
+                                           or cache.get(p["url"], {}).get("estimated_minutes")})
+                          for p in s.get("items", []))
             status.append({
                 "url": url,
                 "tags": tags,
@@ -665,6 +678,7 @@ def subscription_status() -> list[dict]:
                 "opened": sum(state["last_viewed"] is not None for state in states),
                 "unseen": sum(state["last_viewed"] is None for state in states),
                 "next_up": next_up_count,
+                "missing_details": missing,  # posts left out of the main feed; see missing_details
                 "color_counts": {color: sum(state["color"] == color for state in states) for color in ranking.TAGS},
                 "last_viewed": max((state["last_viewed"] for state in states if state["last_viewed"] is not None), default=None),
                 "latest": max(dates, default=None),
@@ -1265,32 +1279,32 @@ class CachedRanking:
     ranked: ranking.RankedItems
     change: float | None  # the next mode change it was marked for; see ranking_for
     state_version: int
-    waiting: list[dict]  # the posts left out until their details are fetched; see ranking_for
+    waiting: list[dict]  # the posts left out until they have their details; see ranking_for
 
 
 ranked_cache: dict[tuple, CachedRanking] = {}
 
 
+def missing_details(post: dict) -> bool:
+    """Whether a post lacks its length or exact date, which keeps it out of the main feed. Tasks, Jellyfin
+    and Google Scholar posts never count as missing them: their details can't be fetched."""
+    if post.get("calendar_kind") or post.get("jellyfin") or post.get("scholar"):
+        return False
+    return not post.get("estimated_minutes") or bool(post.get("date_approx"))
+
+
 def details_job(post: dict, cached: dict) -> tuple[str, float] | None:
     """For a post whose length or exact date is missing and can be fetched: (the fetch's job key, when
     it was last fetched, or 0 if never). None for a complete post, or one whose details can't be
-    fetched: tasks, Jellyfin, Google Scholar, which turns away clients that read many of its pages, and audio,
-    whose length its page's text would get wrong."""
-    if (post.get("calendar_kind") or post.get("jellyfin") or post.get("scholar") or post.get("audio")
-            or (post.get("estimated_minutes") and not post.get("date_approx"))):
+    fetched (see missing_details). A podcast episode's page isn't fetched either, since its text would
+    give a reading time, but an audio file that is the post's own address is, for the length in its header."""
+    if not missing_details(post) or (post.get("audio") and post["audio"] != post["url"]):
         return None
     video = post.get("youtube") if post.get("kind") == "subscription" else None
     metadata = cached.get(post["url"], {})
     checked = post.get("video_metadata_checked", 0) if video else (
         metadata.get("fetched", 0) if metadata.get("length_version") == 1 else 0)
     return ("video:" + video if video else post["url"]), checked
-
-
-def awaiting_details(post: dict, cached: dict) -> bool:
-    """Whether a post's details haven't been fetched yet, which keeps it out of the main feed until they
-    have. A post whose details turned out to be unavailable enters the feed without them."""
-    job = details_job(post, cached)
-    return job is not None and not job[1]
 
 
 def enrichment_key(post: dict, cached: dict, pending_keys: set, now: float) -> str | None:
@@ -1406,8 +1420,8 @@ def ranking_for(ranker: str, terms: dict, entries: dict, subs: dict, search: str
                 change: float | None, now: float, complete_only: bool = False) -> tuple[ranking.RankedItems, list[dict]]:
     """The ranked feed and the posts left out of it, from the cache when it's recent and was marked for
     the same next mode change (see mark_past_mode_change), which changes with time alone. With
-    complete_only, as for the main feed, posts whose details haven't been fetched yet are left out (see
-    awaiting_details); they enter once fetching them saves the details, which rebuilds the ranking."""
+    complete_only, as for the main feed, posts missing their length or exact date are left out (see
+    missing_details); they enter once fetching them saves the details, which rebuilds the ranking."""
     with lock:
         key = (ranker, json.dumps(terms, sort_keys=True), json.dumps([entries, subs, search, post_url, complete_only]))
         hit = ranked_cache.get(key)
@@ -1415,10 +1429,9 @@ def ranking_for(ranker: str, terms: dict, entries: dict, subs: dict, search: str
             return hit.ranked, hit.waiting
         version = state_version
         items, new = build_items(entries, subs, now)
-        cached = dict(cache) if complete_only else {}
     if new:
         save_state(affects_feed=False)
-    waiting = [p for p in items if awaiting_details(p, cached)] if complete_only else []
+    waiting = [p for p in items if missing_details(p)] if complete_only else []
     if waiting:
         left_out = {id(p) for p in waiting}
         items = [p for p in items if id(p) not in left_out]
@@ -1490,6 +1503,8 @@ def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict | None = None, *
               "waiting": len(waiting), **context}
     if subscription_url is not None:
         result["next_up"] = ranking.explain_similarities(next_up, ranked.source, terms, now)
+        incomplete = sorted((p for p in ranked.source if missing_details(p)), key=ranking.order, reverse=True)
+        result["incomplete"] = ranking.explain_similarities(incomplete, ranked.source, terms, now)
     return result
 
 
@@ -1805,8 +1820,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, body, CONTENT_TYPES[Path(name).suffix])
 
     def _feed(self, path: str, query: dict):
-        """/api/feed, or with url, /api/post (a post's page) or /api/subscription (one subscription;
-        view=next-up for its next up only)."""
+        """/api/feed, or with url, /api/post (a post's page) or /api/subscription (one subscription, with
+        its next up and the posts missing details; view=next-up for its next up only)."""
         ranker = query.get("ranker", [self.server.ranker])[0]
         if ranker not in ranking.RANKERS:
             return self._json({"error": f"unknown ranker; available: {sorted(ranking.RANKERS)}"}, 400)

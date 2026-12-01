@@ -313,6 +313,7 @@ function render() {
 function renderSubscription() {
   if (!subData) return;
   const nextUp = subData.next_up || [];
+  const incomplete = subData.incomplete || [];
   const isNextUpOnly = currentSubView === "next-up";
   const search = searchEl.value.trim();
   const groups = isNextUpOnly
@@ -325,6 +326,8 @@ function renderSubscription() {
       }]
     : [
         ...(nextUp.length ? [{ id: "next-up", title: "Next up", note: "Next in each series or after what you opened", items: nextUp }] : []),
+        ...(incomplete.length ? [{ id: "missing-details", title: `Missing details (${incomplete.length})`,
+          note: "Posts without a length or an exact date, left out of the main feed until they have them", items: incomplete }] : []),
         { id: "posts", title: nextUp.length ? "All posts" : "Posts", items, empty: search ? "No posts match your search." : "No posts in this subscription yet." },
       ];
   shown = [...new Map(groups.flatMap((g) => g.items).map((it) => [it.url, it])).values()];
@@ -333,7 +336,7 @@ function renderSubscription() {
   for (const group of groups) {
     let section = sections.get(group.id);
     if (!section) {
-      section = el("section", { class: "post-section", "aria-label": group.title },
+      section = el("section", { class: "post-section", id: group.id, "aria-label": group.title },
         el("h2", {}, group.title), el("p", { class: "section-note" }), el("div", { class: "post-section" }));
       sections.set(group.id, section);
     }
@@ -401,7 +404,7 @@ function renderPost() {
   for (const group of groups) {
     let section = sections.get(group.id);
     if (!section) {
-      section = el("section", { class: "post-section", "aria-label": group.title },
+      section = el("section", { class: "post-section", id: group.id, "aria-label": group.title },
         el("h2", {}, group.title), el("p", { class: "section-note" }), el("div", { class: "post-section" }));
       sections.set(group.id, section);
       feedEl.insertBefore(section, group.id === "similar" ? null : sections.get("similar") || null);
@@ -623,7 +626,7 @@ async function fetchFeed({ reorder = false, more = false } = {}) {
       if (reorder || modeChanged) window.scrollTo(0, 0);
     } else {
       refreshCards(postPage ? [data.item, ...data.series.flatMap((g) => g.items), ...data.similar.items]
-        : [...data.items, ...(data.next_up || [])]);
+        : [...data.items, ...(data.next_up || []), ...(data.incomplete || [])]);
       if (postPage) showStatus(data, "");
       else if (subscriptionPage) showSubscription(data, "none");
       else showRanked(data);
@@ -735,7 +738,7 @@ function showPost(data) {
 // posts is "all" to show the subscription's posts in their new order, "more" to add the ones not
 // shown yet, or "none" to keep the posts shown and only update the header.
 function showSubscription(data, posts = "all") {
-  subData = posts === "none" ? { ...data, next_up: subData?.next_up || [] } : data;
+  subData = posts === "none" ? { ...data, next_up: subData?.next_up || [], incomplete: subData?.incomplete || [] } : data;
   const sub = data.subscription;
   if (sub) {
     document.getElementById("subscription-title").textContent = sub.title;
@@ -746,6 +749,7 @@ function showSubscription(data, posts = "all") {
     const stats = [
       ["Posts", sub.posts, "all"],
       ["Next up", sub.next_up, "next-up"],
+      ["Missing details", sub.missing_details, "missing-details"],
       ["Opened", sub.opened], ["Unseen", sub.unseen],
       ...Object.entries(TAGS).map(([tag, name]) => [name, sub.color_counts[tag]]),
       ["Latest post", sub.latest ? ago(sub.latest) : "None yet"],
@@ -755,12 +759,25 @@ function showSubscription(data, posts = "all") {
     document.getElementById("subscription-stats").replaceChildren(...stats.map(([label, value, view]) => {
       const itemEl = el("div", view ? { class: "clickable-stat", title: `View ${label.toLowerCase()}` } : {},
         el("dt", {}, label), el("dd", {}, String(value)));
-      if (view) itemEl.addEventListener("click", () => setSubView(view));
+      if (view === "missing-details") itemEl.addEventListener("click", showMissingDetails);
+      else if (view) itemEl.addEventListener("click", () => setSubView(view));
       return itemEl;
     }));
   }
   if (posts !== "none") items = posts === "more" ? appendNew(items, data.items) : data.items;
   showSubView();
+  if (location.hash === "#missing-details" && !shownMissingDetails) {  // from the Subscriptions page
+    shownMissingDetails = true;
+    showMissingDetails();
+  }
+}
+
+let shownMissingDetails = false;
+
+// The section of posts missing details, in the "All" view, where it is.
+function showMissingDetails() {
+  if (currentSubView !== "all") setSubView("all");
+  document.getElementById("missing-details")?.scrollIntoView({ block: "start" });
 }
 
 document.getElementById("more").addEventListener("click", (e) => {
