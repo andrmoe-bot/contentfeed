@@ -711,6 +711,7 @@ function showPost(data) {
 
 // posts is "all" to show the subscription's posts in their new order, "more" to add the ones not
 // shown yet, or "none" to keep the posts shown and only update the header.
+let subPollTimer;
 function showSubscription(data, posts = "all") {
   subData = posts === "none" ? { ...data, next_up: subData?.next_up || [] } : data;
   const sub = data.subscription;
