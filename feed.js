@@ -746,6 +746,18 @@ function showSubscription(data, posts = "all") {
       el("a", { href: sub.site || sub.url, target: "_blank", rel: "noopener noreferrer" }, "Visit source ↗"),
       sub.tags.length ? ` · ${sub.tags.join(" · ")}` : "",
       sub.error ? ` · Last check failed: ${sub.error}` : "");
+    const addr = el("div", { class: "addr" }, el("a", { href: sub.url, target: "_blank", rel: "noopener noreferrer" }, sub.url));
+    if (sub.page) addr.append(el("br"), "No feed; posts are read from the page");
+    else if (sub.feed_url && sub.feed_url !== sub.url) {
+      addr.append(el("br"), "Feed: ", el("a", { href: sub.feed_url, target: "_blank", rel: "noopener noreferrer" }, sub.feed_url));
+    }
+    const controls = subscriptionControls(sub, () => load(), () => { location.href = "/subscriptions"; });
+    document.getElementById("subscription-manage").replaceChildren(addr,
+      sub.older === "loading" ? el("div", { class: "addr" }, "Loading older videos…") : null,
+      sub.older_error ? el("div", { class: "error" }, `${sub.older_error[0].toUpperCase()}${sub.older_error.slice(1)}; trying again later.`) : null,
+      controls.tagForm, controls.redForm, controls.actions);
+    clearTimeout(subPollTimer);
+    if (sub.checking || sub.older === "loading") subPollTimer = setTimeout(() => load(), 2000);
     const stats = [
       ["Posts", sub.posts, "all"],
       ["Next up", sub.next_up, "next-up"],
@@ -843,6 +855,7 @@ if (subscriptionPage) {
   viewNav.querySelector('[data-view="next-up"]').addEventListener("click", () => setSubView("next-up"));
   feedEl.before(el("div", { class: "bar" }, el("h2", { id: "subscription-title" }, "Subscription")),
     el("div", { class: "bar", id: "subscription-info" }),
+    el("div", { class: "subscription-manage", id: "subscription-manage" }),
     el("dl", { class: "subscription-stats", id: "subscription-stats", "aria-label": "Subscription statistics" }),
     viewNav);
   updateSubViewButtons(0);
