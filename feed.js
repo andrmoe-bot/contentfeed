@@ -36,7 +36,7 @@ let playingCard = null;
 // Fields that change when you open or color an item, or when its subscription gets a new post. They're
 // updated in place, not by rebuilding the card, so a video you just started keeps playing.
 const VIEW_FIELDS = ["color", "last_viewed", "next_after", "series_first", "similar", "sub_last_viewed",
-  "score", "reasons", "score_terms", "recent_match", "recent_matches", "above_matches"];
+  "score", "reasons", "score_terms", "recent_match", "recent_matches", "above_matches", "above_folder_matches"];
 const contentKey = (item) => JSON.stringify(item, (k, v) => (VIEW_FIELDS.includes(k) ? undefined : v));
 
 async function post(path, body) {
@@ -433,6 +433,10 @@ function scoreDetail(item, reason) {
     const match = label.match(/similarity to (\d+) posts? above, (\d+)% total/);
     return match ? `${rate(w.above_similarity_penalty)} × ${match[2]}% similarity · ${match[1]} above` : "";
   }
+  if (label.startsWith("same folder ")) {
+    const match = label.match(/ as (\d+) posts? above, (\d+)% total$/);
+    return match ? `${rate(w.above_similarity_penalty)} × ${match[2]}% similarity · ${match[1]} above at ${rate(w.similar_folder_percent)}% each` : "";
+  }
   if (item.similar && label.includes("% like")) {
     const like = item.similar;
     const remaining = 100 * (1 - like.hours / w.similar_hours);
@@ -460,7 +464,7 @@ function matchBreakdown(match) {
   const totalWeight = available.reduce((sum, c) => sum + c.weight, 0);
   const base = match.base_percent || 0;
   const components = base ? [
-    { label: match.same_series ? "Same series" : "Same subscription", percent: 100, weight: base },
+    { label: match.folder ? `Same folder “${match.folder}”` : match.same_series ? "Same series" : "Same subscription", percent: 100, weight: base },
     ...match.components.map((c) => ({ ...c,
       weight: c.percent == null || !totalWeight ? 0 : (100 - base) * c.weight / totalWeight })),
   ] : match.components;
@@ -485,6 +489,15 @@ function similarityMatches(item, reason) {
     const matches = item.above_matches;
     return el("div", { class: "match-list" },
       el("div", { class: "reason-detail" }, `${matches.length} from same subscription · ${matches.reduce((sum, m) => sum + m.percent, 0)}% combined`),
+      ...matches.slice(0, 3).map(matchBreakdown),
+      matches.length > 3 ? lazyDetails({ class: "additional-matches" },
+        `${matches.length - 3} more match${matches.length === 4 ? "" : "es"}`,
+        () => matches.slice(3).map(matchBreakdown)) : null);
+  }
+  if (reason.label.startsWith("same folder ") && item.above_folder_matches?.length) {
+    const matches = item.above_folder_matches;
+    return el("div", { class: "match-list" },
+      el("div", { class: "reason-detail" }, `${matches.length} from other subscriptions in the folder · ${matches.reduce((sum, m) => sum + m.percent, 0)}% combined`),
       ...matches.slice(0, 3).map(matchBreakdown),
       matches.length > 3 ? lazyDetails({ class: "additional-matches" },
         `${matches.length - 3} more match${matches.length === 4 ? "" : "es"}`,
@@ -521,6 +534,7 @@ function scoreRows(item) {
     el("td", { class: "points" }, fmtPoints(r.points)),
     el("td", {}, el("div", { class: "reason-label" },
         r.label.startsWith("similarity to ") ? "Similar posts above"
+          : r.label.startsWith("same folder ") ? `Posts above in folder ${r.label.match(/^same folder (“.*”) as /)?.[1] || ""}`.trim()
           : item.recent_match && r.label.includes("% like") ? "Similar to recently opened"
           : r.label.replace(/, [\d.]+% penalty remaining$/, "")),
       scoreDetail(item, r) ? el("div", { class: "reason-detail" }, scoreDetail(item, r)) : null,

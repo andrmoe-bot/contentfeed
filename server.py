@@ -89,6 +89,7 @@ TEMPLATES = {
 """,
     "feeds.txt": """\
 # Subscriptions: one per line, optionally followed by tags, like links.txt.
+# A folder:<name> tag puts a subscription in a folder (one each), whose posts count as alike.
 # A line can be an RSS/Atom feed, or a page that has one: a YouTube channel (@handle, /channel/…)
 # or playlist, a subreddit, a blog, a Mastodon profile, and so on. A blog or news page without a feed
 # works too: its posts are read from the page. Lines starting with # are ignored.
@@ -647,7 +648,7 @@ def subscribe(line: str) -> str | None:
     if error:
         save_json(FEED_CACHE_FILE, subscriptions)
         return error
-    append_line(FEEDS_FILE, url, clean_tags(tags))
+    append_line(FEEDS_FILE, url, one_folder(clean_tags(tags)))
     schedule_older(url)
     return None
 
@@ -706,8 +707,14 @@ def replace_line(path: Path, url: str, new_line: str | None) -> bool:
     return False
 
 
+def one_folder(tags: list[str]) -> list[str]:
+    """A subscription's tags with at most one folder: the first "folder:<name>" tag."""
+    folder = ranking.folder_of(tags)
+    return [t for t in tags if not t.startswith(ranking.FOLDER_PREFIX) or t == ranking.FOLDER_PREFIX + str(folder)]
+
+
 def set_subscription_tags(url: str, tags: list[str]) -> bool:
-    return replace_line(FEEDS_FILE, url, " ".join([url, *clean_tags(tags)]))
+    return replace_line(FEEDS_FILE, url, " ".join([url, *one_folder(clean_tags(tags))]))
 
 
 def unsubscribe(url: str) -> bool:
@@ -1390,7 +1397,8 @@ def build_items(entries: dict[str, list[str]], subs: dict[str, list[str]], now: 
             items.append({
                 **post, "youtube_playlists": playlists_by_video.get(post.get("youtube"), []),
                 "estimated_minutes": post.get("estimated_minutes") or cache.get(post["url"], {}).get("estimated_minutes"),
-                "kind": "subscription", "tags": tags, "feed": s["title"], "icon": s.get("icon"),
+                "kind": "subscription", "tags": tags, "folder": ranking.folder_of(tags),
+                "feed": s["title"], "icon": s.get("icon"),
                 "domain": domain(post["url"]),
                 "added": post["first_seen"], "date": post_date(post), "position": -1,
                 "sub_last_viewed": sub_opened.get(sub_url), "sub": sub_url,

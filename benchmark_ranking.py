@@ -16,14 +16,17 @@ import ranking
 NOW = 2_000_000_000
 
 
-def fixture(count=10_000, subscriptions=50, span_days=365, recent=True):
+def fixture(count=10_000, subscriptions=50, span_days=365, recent=True, folders=0):
+    """folders: put the subscriptions in this many folders, round robin; 0 for none."""
     rng = random.Random(831)
     items = []
     for i in range(count):
         sub = f'sub-{i % subscriptions}'
+        folder = f'f{i % subscriptions % folders}' if folders else None
         items.append({
             'url': f'https://example.com/{i}', 'domain': 'example.com', 'title': f'Post {i}', 'sub': sub,
-            'feed': sub, 'kind': 'subscription', 'tags': [], 'position': -1,
+            'feed': sub, 'kind': 'subscription', 'tags': [f'folder:{folder}'] if folder else [], 'position': -1,
+            'folder': folder,
             'date': NOW - rng.random() * span_days * 86400,
             'last_viewed': NOW - rng.randrange(24) * 3600 if recent and i < 2 * subscriptions else None,
             'color': rng.choices(['white', 'green', 'red'], weights=[97, 2, 1])[0],
@@ -33,7 +36,9 @@ def fixture(count=10_000, subscriptions=50, span_days=365, recent=True):
 
 
 def terms(module, mode):
-    values = dict(module.DEFAULT_TERMS, green_bonus_points=20, length_per_minute=-0.1)
+    # Both similarity penalties are off by default; the benchmark is about them, so turn them on.
+    values = dict(module.DEFAULT_TERMS, green_bonus_points=20, length_per_minute=-0.1,
+                  similar_penalty=-40, above_similarity_penalty=-15)
     values['similar_length_weight'] = 1 if mode in ('mixed', 'length') else 0
     values['similar_publish_weight'] = 0 if mode == 'length' else 1
     if mode == 'disabled':
@@ -66,6 +71,7 @@ def main():
     parser.add_argument('--items', type=int, default=10_000)
     parser.add_argument('--subs', type=int, default=50)
     parser.add_argument('--runs', type=int, default=5)
+    parser.add_argument('--folders', type=int, default=0, help='put the subscriptions in this many folders')
     parser.add_argument('--cases', nargs='+', help='run only named cases, such as publish mixed length')
     args = parser.parse_args()
     baseline = None
@@ -73,14 +79,15 @@ def main():
         spec = importlib.util.spec_from_file_location('baseline_ranking', args.baseline)
         baseline = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(baseline)
-    print(f'{args.items} items, {args.subs} subscriptions, median of {args.runs} runs (seconds)')
+    folders = f', {args.folders} folder{"s" if args.folders != 1 else ""}' if args.folders else ''
+    print(f'{args.items} items, {args.subs} subscriptions{folders}, median of {args.runs} runs (seconds)')
     print('case                  old full  old page  new full  new page  page/old')
     for mode, span, recent in [('publish', 365, True), ('publish-dense', 7, True),
                                ('mixed', 365, True), ('length', 365, True),
                                ('publish-no-views', 365, False), ('disabled', 365, True)]:
         if args.cases and mode not in args.cases:
             continue
-        items = fixture(args.items, args.subs, span, recent)
+        items = fixture(args.items, args.subs, span, recent, args.folders)
         seconds = measure(ranking, items, mode, args.runs)
         page = measure(ranking, items, mode, args.runs, first_page=True)
         if baseline:

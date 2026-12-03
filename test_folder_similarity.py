@@ -1,0 +1,225 @@
+"""Folders: a flat similarity between posts of different subscriptions in the same folder."""
+
+import copy
+import random
+import unittest
+from fractions import Fraction
+from unittest.mock import patch
+
+import ranking
+import server
+from test_ranking import NOW, TERMS_ON, brute_force, item
+from test_above_similarity import reference_similarity
+
+
+def post(url, sub, folder=None, date=NOW, age=None, **extra):
+    it = item(url, sub, age=age, date=date)
+    it["folder"] = folder
+    it["tags"] = [f"folder:{folder}"] if folder else []
+    it.update(extra)
+    return it
+
+
+def measures_on(terms):
+    return bool(terms["similar_base_percent"] or terms["similar_series_percent"]
+                or terms["similar_publish_weight"] or terms["similar_length_weight"])
+
+
+def folder_reference(items, terms):
+    """Rescore every remaining item against every placed item, then pick the best. Similarity within
+    a subscription and through a folder are separate reasons, each rounded on its own."""
+    base = ranking.rank("score", items, NOW, dict(terms, above_similarity_penalty=0))
+    positions = {it["url"]: i for i, it in enumerate(items)}
+    remaining, out = copy.deepcopy(base), []
+    amount = Fraction(str(terms["above_similarity_penalty"]))
+    within_on = measures_on(terms)
+    alike = round(terms["similar_folder_percent"])
+    while remaining:
+        candidates = []
+        for it in remaining:
+            within = [reference_similarity(it, other, terms) for other in out
+                      if other.get("sub") == it.get("sub")] if within_on and it.get("sub") else []
+            folder = [other for other in out if it.get("folder") and other.get("folder") == it["folder"]
+                      and other.get("sub") != it.get("sub")] if alike else []
+            within_cents = round(amount * sum(within))
+            folder_cents = round(amount * alike * len(folder))
+            cents = round(it["score"] * 100) + within_cents + folder_cents
+            key = (cents, it["last_viewed"] is None, it["date"], it["position"], -positions[it["url"]])
+            candidates.append((key, it, within, folder, within_cents, folder_cents))
+        key, chosen, within, folder, within_cents, folder_cents = max(candidates, key=lambda entry: entry[0])
+        remaining.remove(chosen)
+        if sum(within) and amount:
+            matches = sum(p > 0 for p in within)
+            chosen["reasons"].append({"label": f"similarity to {matches} post{'s' if matches != 1 else ''} above, "
+                                               f"{sum(within)}% total", "points": ranking.points(within_cents / 100)})
+        if folder and amount:
+            chosen["reasons"].append({"label": f"same folder “{chosen['folder']}” as {len(folder)} "
+                                               f"post{'s' if len(folder) != 1 else ''} above, {alike * len(folder)}% total",
+                                      "points": ranking.points(folder_cents / 100)})
+        chosen["score"] = ranking.points(key[0] / 100)
+        out.append(chosen)
+    return out
+
+
+def summary(ranked):
+    return [(it["url"], it["score"], [(r["label"], r["points"]) for r in it["reasons"]]) for it in ranked]
+
+
+class FolderSimilarityTests(unittest.TestCase):
+    def test_folder_of_takes_the_first_folder_tag(self):
+        self.assertEqual(ranking.folder_of(["music", "folder:space", "folder:news"]), "space")
+        self.assertIsNone(ranking.folder_of(["music", "folder:"]))
+        self.assertIsNone(ranking.folder_of([]))
+
+    def test_saved_tags_keep_one_folder(self):
+        self.assertEqual(server.one_folder(["folder:space", "science", "folder:news", "folder:space"]),
+                         ["folder:space", "science", "folder:space"])
+        self.assertEqual(server.one_folder(["science"]), ["science"])
+
+    def test_similarity_is_flat_across_subscriptions_in_a_folder(self):
+        terms = dict(ranking.DEFAULT_TERMS)
+        a = post("a", "nasa", "space")
+        b = post("b", "esa", "space", date=NOW - 400 * 86400)
+        c = post("c", "hn", "tech")
+        self.assertEqual(ranking.similarity(a, b, terms), (25, "same folder “space”"))
+        self.assertEqual(ranking.similarity(a, c, terms)[0], 0)
+        self.assertEqual(ranking.similarity(a, b, dict(terms, similar_folder_percent=0))[0], 0)
+        # Within a subscription, the folder changes nothing.
+        same = post("d", "nasa", "space", date=NOW - 400 * 86400)
+        self.assertEqual(ranking.similarity(a, same, terms), ranking.similarity(
+            post("a", "nasa"), post("d", "nasa", date=NOW - 400 * 86400), terms))
+        # Links and tasks never have a folder.
+        link = post("e", None)
+        self.assertEqual(ranking.similarity(a, link, terms)[0], 0)
+
+    def test_spreading_shifts_other_subscriptions_in_the_folder(self):
+        terms = dict(TERMS_ON, above_similarity_penalty=-20, similar_folder_percent=50)
+        items = [post("nasa-1", "nasa", "space", date=NOW - 10), post("nasa-2", "nasa", "space", date=NOW - 400 * 86400),
+                 post("esa-1", "esa", "space", date=NOW - 20), post("hn-1", "hn", date=NOW - 30)]
+        ranked = ranking.rank("score", items, NOW, terms)
+        self.assertEqual([it["url"] for it in ranked], ["nasa-1", "hn-1", "esa-1", "nasa-2"])
+        esa = ranked[2]
+        self.assertEqual(esa["score"], -10)
+        self.assertEqual(esa["reasons"][-1], {"label": "same folder “space” as 1 post above, 50% total", "points": -10})
+        nasa = ranked[3]
+        self.assertEqual([r["label"] for r in nasa["reasons"]],
+                         ["similarity to 1 post above, 50% total", "same folder “space” as 1 post above, 50% total"])
+        self.assertEqual(nasa["score"], -20)
+        self.assertEqual(summary(ranked), summary(folder_reference(items, terms)))
+
+    def test_randomized_against_exhaustive_reference(self):
+        rng = random.Random(4242)
+        for case in range(150):
+            subs = [f"s{i}" for i in range(rng.randint(1, 6))]
+            folders = [None, "a", "b"][:rng.randint(1, 3)]
+            folder_of = {s: rng.choice(folders) for s in subs}
+            items = []
+            for i in range(rng.randint(1, 18)):
+                sub = rng.choice(subs + [None]) if rng.random() < 0.9 else None
+                it = post(f"u{i}", sub, folder_of.get(sub) if sub else None,
+                          date=NOW - rng.choice([0, 1, 5, 20, 40]) * 86400 - rng.randrange(3),
+                          age=rng.choice([None, None, None, 2, 30]),
+                          estimated_minutes=rng.choice([None, 5, 10, 30]),
+                          series_ids=rng.choice([[], ["x"]]))
+                it["color"] = rng.choice([None, None, "green", "white"])
+                items.append(it)
+            terms = dict(TERMS_ON, above_similarity_penalty=rng.choice([-15, -7.3, -1, 4]),
+                         similar_folder_percent=rng.choice([0, 10, 25, 33, 100]),
+                         similar_base_percent=rng.choice([0, 50]), similar_series_percent=rng.choice([0, 75]),
+                         similar_publish_weight=rng.choice([0, 1]), similar_length_weight=rng.choice([0, 1]))
+            with self.subTest(case=case):
+                self.assertEqual(summary(ranking.rank("score", items, NOW, terms)),
+                                 summary(folder_reference(items, terms)))
+                lazy = ranking.rank("score", items, NOW, terms, lazy=True)
+                self.assertEqual(summary(lazy.read(len(items))), summary(folder_reference(items, terms)))
+
+    def test_without_folders_the_folder_code_never_runs(self):
+        rng = random.Random(7)
+        items = [post(f"u{i}", f"s{i % 5}", date=NOW - rng.random() * 90 * 86400) for i in range(60)]
+        for terms in (TERMS_ON, dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0,
+                                     similar_publish_weight=0, similar_length_weight=0)):
+            off = ranking.rank("score", items, NOW, dict(terms, similar_folder_percent=0))
+            with patch.object(ranking, "recent_folder_index", side_effect=AssertionError("indexed folders")):
+                on = ranking.rank("score", items, NOW, dict(terms, similar_folder_percent=0))
+            self.assertEqual(summary(off), summary(on))
+            # With the setting on but no folders, the ranking is the same and spreading has no folders to group.
+            self.assertEqual(summary(ranking.rank("score", items, NOW, terms)), summary(off))
+        # With every measure off and no folders, it's a plain sort, as before folders existed.
+        plain = dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0,
+                     similar_publish_weight=0, similar_length_weight=0)
+        with patch.object(ranking, "spread_by_similarity", side_effect=AssertionError("spread")):
+            ranking.rank("score", items, NOW, plain)
+
+    def test_recently_opened_post_in_the_folder(self):
+        terms = dict(TERMS_ON, similar_penalty=-40, similar_folder_percent=25)
+        opened = post("esa-1", "esa", "space", age=12)
+        other = post("nasa-1", "nasa", "space", date=NOW - 400 * 86400)
+        elsewhere = post("hn-1", "hn", date=NOW - 400 * 86400)
+        ranking.similar_to_recent([opened, other, elsewhere], NOW, terms)
+        self.assertEqual(other["similar"]["percent"], 25)
+        self.assertEqual(other["similar"]["strength"], 12.5)
+        self.assertEqual(other["similar"]["why"], "same folder “space”")
+        self.assertIsNone(elsewhere["similar"])
+        self.assertEqual(opened["similar"]["why"], "itself")
+
+    def test_recent_matches_against_all_pairs(self):
+        rng = random.Random(99)
+        for case in range(100):
+            subs = [f"s{i}" for i in range(rng.randint(1, 6))]
+            folder_of = {sub: rng.choice([None, "a", "b"]) for sub in subs}
+            items = []
+            for i in range(rng.randint(1, 25)):
+                sub = rng.choice(subs + [None])
+                items.append(post(f"u{i}", sub, folder_of.get(sub), date=NOW - rng.choice([0, 3, 40]) * 86400,
+                                  age=rng.choice([None, None, 1, 6, 30]), estimated_minutes=rng.choice([None, 10, 20])))
+            terms = dict(TERMS_ON, similar_folder_percent=rng.choice([0, 25, 60]),
+                         similar_length_weight=rng.choice([0, 1]))
+            expected = copy.deepcopy(items)
+            brute_force(expected, terms)
+            ranking.similar_to_recent(items, NOW, terms)
+            with self.subTest(case=case):
+                for got, want in zip(items, expected):
+                    if want["similar"] is None:
+                        self.assertIsNone(got["similar"])
+                        continue
+                    self.assertEqual(got["similar"]["matches"], want["similar"]["matches"])
+                    self.assertAlmostEqual(got["similar"]["total"], want["similar"]["total"])
+                    self.assertEqual(got["similar"]["strength"], want["similar"]["strength"])
+                    self.assertEqual(got["similar"]["percent"], want["similar"]["percent"])
+
+    def test_folder_alone_matches_only_across_subscriptions(self):
+        terms = dict(TERMS_ON, similar_penalty=-40, similar_base_percent=0, similar_series_percent=0,
+                     similar_publish_weight=0, similar_length_weight=0, similar_folder_percent=25)
+        opened = post("esa-1", "esa", "space", age=12)
+        sibling = post("esa-2", "esa", "space")
+        other = post("nasa-1", "nasa", "space")
+        ranking.similar_to_recent([opened, sibling, other], NOW, terms)
+        self.assertIsNone(opened["similar"])
+        self.assertIsNone(sibling["similar"])
+        self.assertEqual(other["similar"]["percent"], 25)
+
+    def test_explanations_list_folder_matches(self):
+        terms = dict(TERMS_ON, above_similarity_penalty=-20, similar_folder_percent=50, similar_penalty=-40)
+        items = [post("nasa-1", "nasa", "space", age=3), post("esa-1", "esa", "space", date=NOW - 5)]
+        ranked = ranking.rank("score", items, NOW, terms)
+        explained = ranking.explain_similarities(ranked, ranked, terms, NOW)
+        esa = next(it for it in explained if it["url"] == "esa-1")
+        self.assertEqual([m["url"] for m in esa["recent_matches"]], ["nasa-1"])
+        self.assertEqual(esa["recent_matches"][0]["folder"], "space")
+
+    def test_explanations_for_folder_matches_above(self):
+        terms = dict(TERMS_ON, above_similarity_penalty=-20, similar_folder_percent=50)
+        items = [post("nasa-1", "nasa", "space", date=NOW - 1), post("esa-1", "esa", "space", date=NOW - 5)]
+        ranked = ranking.rank("score", items, NOW, terms)
+        explained = ranking.explain_similarities(ranked, ranked, terms, NOW)
+        match = explained[1]["above_folder_matches"]
+        self.assertEqual(len(match), 1)
+        self.assertEqual((match[0]["url"], match[0]["percent"], match[0]["base_percent"], match[0]["folder"]),
+                         ("nasa-1", 50, 50, "space"))
+
+    def test_percent_is_limited_like_the_other_bases(self):
+        self.assertEqual(ranking.TERM_LIMITS["similar_folder_percent"], {"min": 0, "max": 100, "integer": False})
+
+
+if __name__ == "__main__":
+    unittest.main()

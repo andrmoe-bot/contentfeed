@@ -53,3 +53,31 @@ benchmark also runs without a baseline file and uses only the standard library.
 
 The benchmark now reports a baseline's first-page time when its module supports resumable
 rankings. A baseline without that feature still uses its old eager full-ranking path.
+
+Folders
+-------
+
+Measured with 27,000 items in 94 subscriptions (production's size) and 188 recently viewed items, reading the
+first 10 posts (the most the feed shows with a post limit of 10), median of interleaved runs:
+
+| Setup | Publish time, recent views | Publish time, no views |
+|---|---:|---:|
+| `main` before folders (30 interleaved runs) | 1.110 s | 0.538 s |
+| No folders (same runs) | 1.108 s | 0.541 s |
+
+With folders, from one set of 7 runs each:
+
+| Setup | Publish time, recent views | Publish time, no views |
+|---|---:|---:|
+| No folders | 1.215 s | 0.633 s |
+| 10 folders | 1.219 s | 0.675 s |
+| One folder for all 94 | 1.188 s | 0.649 s |
+
+Without a subscription in a folder, no folder code runs beyond a few checks. A post's folder match to what you opened
+recently depends only on its subscription, so it's summed once per subscription rather than once per post: before
+that, one folder for everything added 1.2 s per page. Feed spreading moves a whole subscription per folder match, one
+heap push for each other subscription in the folder, so ranking the whole feed with one folder for everything takes
+13.7 s instead of 10.5 s; 10 folders take the same time as none. A page never ranks the whole feed.
+
+`benchmark_ranking.py` now turns both similarity penalties on, since they're off by default and the benchmark measured
+nothing of them without that, and takes `--folders N` to put the subscriptions in N folders.

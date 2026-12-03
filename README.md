@@ -455,7 +455,7 @@ All scoring terms add their configured signed points; negative values subtract p
 - 0 (off) × the **sum of similarities to posts above it**. At −15, a 100% match contributes −15,
   a 50% match contributes −7.5, and two 50% matches contribute −15 together. It uses the same
   publish-time and content-length weights as recent-view similarity, without a viewing-time fade.
-  Different subscriptions do not match. “Similar posts above” replaces the fixed repeat penalty;
+  Different subscriptions match only through a folder (see below). “Similar posts above” replaces the fixed repeat penalty;
   existing saved repeat amounts are carried over to the new setting.
 
 - −20 per minute a post would run past the next mode change, while the calendar is set to change it (see Modes)
@@ -496,6 +496,14 @@ How alike two items are, from 0 to 100%:
   what makes a series), used instead of the subscription base when it's higher. A measured 60%
   match between two episodes of a show becomes `75% + 25% × 60% = 90%`. Set it at or below the
   subscription base to ignore series.
+- **Folder:** 25% by default for posts from two different subscriptions in the same folder,
+  whenever they were published and however long they are. A subscription goes in a folder with
+  a `folder:<name>` tag on its line in `feeds.txt` (`https://www.nasa.gov/feed/ folder:space`),
+  or in its tags on the Subscriptions page. Each subscription is in at most one folder: saving
+  tags keeps the first `folder:` tag, and only the first one counts if a line has several. Below
+  posts above it from other subscriptions in its folder, a post gets its own reason, such as
+  “same folder “space” as 3 posts above, 75% total”, separate from similarity within its
+  subscription. Set it to 0 to turn folders off.
 
 - **Publish time:** 100% for posts published together, falling evenly to 0% at the configured
   window (30 days by default). A week apart is 77%, two weeks 53%.
@@ -510,10 +518,10 @@ How alike two items are, from 0 to 100%:
   separate from similarity.
 - If either length is unknown or invalid, length is left out along with its weight; with no
   available component, distinct same-subscription posts keep the subscription base.
-- Only posts from the same subscription match. Tags don't affect similarity. When length is
+- Only posts from the same subscription match, apart from folders. Other tags don't affect similarity. When length is
   enabled, posts can still gain similarity beyond the subscription base outside the publish-time window.
-- Every item is 100% like itself, even without a known length. Set both bases and both weights to 0 to disable the
-  similarity penalties entirely, including for opened items.
+- Every item is 100% like itself, even without a known length. Set both bases, the folder
+  percent and both weights to 0 to disable the similarity penalties entirely, including for opened items.
 
 The similarity penalty fades linearly to zero over 24 hours, updated in whole hours. Every
 recently opened match adds its own similarity × remaining fraction, so the penalty is the sum
