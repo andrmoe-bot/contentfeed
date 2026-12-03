@@ -20,11 +20,12 @@ article a.link:hover h2 { color: var(--accent); }
 .subscription-manage .addr { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .subscription-manage .addr a { color: inherit; }
 .subscription-manage .error { font-size: 13px; color: var(--error); overflow-wrap: anywhere; }
-.tag-edit, .red-edit, .subscription-manage .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.tag-edit label, .red-edit { font-size: 13px; color: var(--muted); }
-.tag-edit input { flex: 1 1 180px; padding: 6px 8px; }
+.folder-edit label { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+.folder-edit select { border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 14px; padding: 6px 8px; }
+.red-edit, .subscription-manage .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.red-edit { font-size: 13px; color: var(--muted); }
 .subscription-manage .red-edit input { width: 5em; flex: none; padding: 6px 8px; }
-.tag-edit button, .red-edit button, .subscription-manage .actions button { padding: 6px 10px; font-size: 14px; }
+.red-edit button, .subscription-manage .actions button { padding: 6px 10px; font-size: 14px; }
 .red-edit select { border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 14px; padding: 6px 8px; }
 button.danger { color: var(--error); }
 button:disabled { opacity: .5; cursor: default; }
@@ -52,8 +53,6 @@ p { margin: 0; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3;
   .via-author { color: #9fdcb3; border-color: #2f6b45; background: #13261a; }
   .via-cites { color: #cdb8f2; border-color: #574181; background: #1e1630; }
 }
-.tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.tags span { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
 /* The card's footer: its links on the left, when it was viewed and its color dots on the right */
 .card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 44px;
   padding: 4px 6px 4px 16px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }

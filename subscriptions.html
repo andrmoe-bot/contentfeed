@@ -14,7 +14,7 @@
     <nav><a href="/">← Back to feed</a></nav>
   </div>
   <form class="bar" id="add">
-    <input id="url" type="text" autocomplete="off" placeholder="Paste a link or feed, optionally followed by tags" required>
+    <input id="url" type="text" autocomplete="off" placeholder="Paste a link or feed" required>
     <button class="primary" type="submit" value="subscribe" title="Follow a feed, CalDAV calendar, .ics link, YouTube channel, blog, NRK TV series, Jellyfin server… (feeds.txt)">Subscribe</button>
     <button type="submit" value="link" title="Add this page to links.txt">Add link</button>
     <button type="button" id="refresh" title="Re-fetch every link and check every subscription now">Refresh all</button>
@@ -22,13 +22,17 @@
     <p id="message" role="status"></p>
   </form>
   <div class="tools">
-    <input id="filter" type="search" placeholder="Search subscriptions by name, address or tag" aria-label="Search subscriptions">
+    <input id="filter" type="search" placeholder="Search subscriptions by name, address or folder" aria-label="Search subscriptions">
     <select id="sort" aria-label="Sort subscriptions">
       <option value="file">Order in feeds.txt</option>
       <option value="name">Name</option>
       <option value="latest">Latest post</option>
       <option value="problems">Problems first</option>
     </select>
+    <form id="new-folder" class="new-folder">
+      <input id="folder-name" type="text" autocomplete="off" placeholder="New folder name" aria-label="New folder name" required>
+      <button type="submit">New folder</button>
+    </form>
   </div>
 </header>
 <main id="list"></main>

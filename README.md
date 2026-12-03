@@ -106,9 +106,9 @@ sandboxing; comment out the sandboxing block in the unit file.
 
 ## Links and subscriptions
 
-In the data directory, `links.txt` holds single links and `feeds.txt` holds subscriptions. In both, each line is a URL
-optionally followed by space-separated tags (`https://example.com music longread`), and lines
-starting with `#` are comments.
+In the data directory, `links.txt` holds single links and `feeds.txt` holds subscriptions. In both, each line is a URL, and lines
+starting with `#` are comments. Anything after a URL on its line is ignored, such as the tags older
+versions had.
 
 A subscription can be an RSS or Atom feed, a CalDAV calendar collection or shared `.ics` link, or a page that has one: a YouTube channel
 (`youtube.com/@handle`, `/channel/…`) or playlist, a subreddit, a blog, a Mastodon profile and so on.
@@ -165,8 +165,8 @@ The Subscriptions page (`/subscriptions`, linked at the top of the feed) lists e
 with its post count, latest post, last check, how many of its posts are missing details (and so left out
 of the main feed; see Ranking) and any errors. Clicking a subscription opens its page
 (`/subscription?url=...`), with its stats, a view of every "next up" post in it (or choose the Next up view),
-a "Missing details" section listing the posts without a length or exact date, and all its posts. From there you can subscribe, edit
-tags, check a feed now and unsubscribe. Every change is written straight to `feeds.txt`, keeping
+a "Missing details" section listing the posts without a length or exact date, and all its posts. From there you can subscribe, move a
+subscription to another folder, check a feed now and unsubscribe. Every change is written straight to `feeds.txt`, keeping
 your comments in it. Unsubscribing also forgets which of its posts you opened or tagged (unless a post is
 also in `links.txt` or another subscription), so subscribing again starts afresh. Removing a
 subscription by editing `feeds.txt` keeps that history.
@@ -177,12 +177,35 @@ count as 30 days and years as 365. Posts you've already tagged keep their tag, a
 date are left alone. It can't be undone in one step: click the red dot on a post in the feed to remove
 its tag.
 
-You can also add links and subscriptions (with tags) from the box at the top of the Subscriptions
-page; they are appended to the files. To remove a link, edit `links.txt`. Changes to either file
+You can also add links and subscriptions from the box at the top of the Subscriptions
+page; links are appended to `links.txt`, and subscriptions go above the first folder in `feeds.txt`. To remove a link, edit `links.txt`. Changes to either file
 show up within about 30 seconds.
 
 Page details for links are fetched once; subscription posts are kept between checks. "Refresh all"
 re-fetches links and checks every subscription now.
+
+### Folders
+
+Subscriptions can be sorted into folders, each in at most one. Posts from subscriptions in the same
+folder count as alike (see the Folder similarity setting), and the Subscriptions page lists them by
+folder. There, **New folder** makes an empty folder, each folder has **Rename** and **Delete**
+(its subscriptions stay, in no folder), and each subscription's **Folder** menu moves it, or makes a
+new folder for it.
+
+In `feeds.txt`, a folder is a line with its name in brackets. The subscriptions below it, up to the
+next folder, are in it; those above the first folder are in none. A folder can be empty:
+
+```
+https://hnrss.org/frontpage
+
+[Space]
+https://www.nasa.gov/feed/
+https://www.esa.int/rssfeeds/Our_Activities
+
+[Comics]
+```
+
+New subscriptions go above the first folder. Two lines with the same name are one folder.
 
 ## Pages without a feed
 
@@ -425,17 +448,16 @@ become its Past the mode change points.
 ## Ranking
 
 Feed order comes from a ranker in `ranking.py`. Rankers never learn from how you use the
-feed; they only use what you wrote (tags, which file or subscription an item came from, the site,
+feed; they only use what you wrote (which file, subscription or folder an item came from, the site,
 the tags you gave items), the numbers in titles, dates (when a post was published, or when a link was added) and when you
 last opened an item. A ranker returns reasons with points, such as
-`("tagged music", 2)`; the score is their sum. Click "Score" on any card to see its reasons.
+`("tagged “show again soon”", 10)`; the score is their sum. Click "Score" on any card to see its reasons.
 
 All scoring terms add their configured signed points; negative values subtract points. Similarity weights, time windows and counts remain nonnegative. The default, `score`, adds up these points. With the default settings:
 
 - +30 for **next up**: the post after the one you opened most recently in its subscription. That's
   the next part of its series (see below) or, if it has none, the post published next. Jellyfin
-  series go in episode order. Tag a subscription `latest` in feeds.txt to turn next up off for it,
-  such as a news feed.
+  series go in episode order.
 - −30 for anything you've opened, including next up
 - 0 if nothing from its subscription has been opened yet, such as one you just subscribed to
 - −30 for a later part of a series when you haven't opened anything before it (see below)
@@ -481,7 +503,7 @@ follows "S01E04". Only the numbers are compared, not the words, and only between
 apart in the subscription; numbers of 1000 or more, such as years, don't count. Posts that follow
 each other make a series, whose first part is the one that follows nothing. So "part 3" is held back
 until you've opened part 1 or 2, and after you open part 2, part 3 is next up. Jellyfin episodes
-and NRK TV episodes are in series by episode order instead, and NRK TV's news and other dated programs have no series. Subscriptions tagged `latest` have no series. Because words aren't compared, unrelated posts are
+and NRK TV episodes are in series by episode order instead, and NRK TV's news and other dated programs have no series. Because words aren't compared, unrelated posts are
 sometimes taken for a series, such as "Q&A #2" after "Chapter 1"; the card says which post it
 thinks starts the series.
 
@@ -497,13 +519,10 @@ How alike two items are, from 0 to 100%:
   match between two episodes of a show becomes `75% + 25% × 60% = 90%`. Set it at or below the
   subscription base to ignore series.
 - **Folder:** 25% by default for posts from two different subscriptions in the same folder,
-  whenever they were published and however long they are. A subscription goes in a folder with
-  a `folder:<name>` tag on its line in `feeds.txt` (`https://www.nasa.gov/feed/ folder:space`),
-  or in its tags on the Subscriptions page. Each subscription is in at most one folder: saving
-  tags keeps the first `folder:` tag, and only the first one counts if a line has several. Below
-  posts above it from other subscriptions in its folder, a post gets its own reason, such as
-  “same folder “space” as 3 posts above, 75% total”, separate from similarity within its
-  subscription. Set it to 0 to turn folders off.
+  whenever they were published and however long they are (see Folders). Below posts above it
+  from other subscriptions in its folder, a post gets its own reason, such as “same folder
+  “Space” as 3 posts above, 75% total”, separate from similarity within its subscription. Set it
+  to 0 to turn folders off.
 
 - **Publish time:** 100% for posts published together, falling evenly to 0% at the configured
   window (30 days by default). A week apart is 77%, two weeks 53%.
@@ -518,7 +537,7 @@ How alike two items are, from 0 to 100%:
   separate from similarity.
 - If either length is unknown or invalid, length is left out along with its weight; with no
   available component, distinct same-subscription posts keep the subscription base.
-- Only posts from the same subscription match, apart from folders. Other tags don't affect similarity. When length is
+- Only posts from the same subscription match, apart from folders. When length is
   enabled, posts can still gain similarity beyond the subscription base outside the publish-time window.
 - Every item is 100% like itself, even without a known length. Set both bases, the folder
   percent and both weights to 0 to disable the similarity penalties entirely, including for opened items.

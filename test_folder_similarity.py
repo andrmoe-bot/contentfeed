@@ -1,4 +1,4 @@
-"""Folders: a flat similarity between posts of different subscriptions in the same folder."""
+"""Folders: sections of feeds.txt, and a flat similarity between posts of different subscriptions in the same folder."""
 
 import copy
 import random
@@ -10,12 +10,12 @@ import ranking
 import server
 from test_ranking import NOW, TERMS_ON, brute_force, item
 from test_above_similarity import reference_similarity
+from test_server import ServerCase
 
 
 def post(url, sub, folder=None, date=NOW, age=None, **extra):
     it = item(url, sub, age=age, date=date)
     it["folder"] = folder
-    it["tags"] = [f"folder:{folder}"] if folder else []
     it.update(extra)
     return it
 
@@ -66,16 +66,6 @@ def summary(ranked):
 
 
 class FolderSimilarityTests(unittest.TestCase):
-    def test_folder_of_takes_the_first_folder_tag(self):
-        self.assertEqual(ranking.folder_of(["music", "folder:space", "folder:news"]), "space")
-        self.assertIsNone(ranking.folder_of(["music", "folder:"]))
-        self.assertIsNone(ranking.folder_of([]))
-
-    def test_saved_tags_keep_one_folder(self):
-        self.assertEqual(server.one_folder(["folder:space", "science", "folder:news", "folder:space"]),
-                         ["folder:space", "science", "folder:space"])
-        self.assertEqual(server.one_folder(["science"]), ["science"])
-
     def test_similarity_is_flat_across_subscriptions_in_a_folder(self):
         terms = dict(ranking.DEFAULT_TERMS)
         a = post("a", "nasa", "space")
@@ -223,3 +213,95 @@ class FolderSimilarityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+NASA, ESA, HN, XKCD = ("https://nasa.example/feed", "https://esa.example/feed",
+                       "https://hn.example/feed", "https://xkcd.example/feed")
+
+
+class FolderFileTests(ServerCase):
+    """Folders as [Name] sections of feeds.txt, and the APIs that change them."""
+
+    def write(self, *lines):
+        server.FEEDS_FILE.write_text("\n".join(lines) + "\n")
+
+    def lines(self):
+        return server.FEEDS_FILE.read_text().splitlines()
+
+    def test_sections_make_folders(self):
+        self.write("# My subscriptions", HN, "", "[ Space  news ]", NASA + " science", "# agencies", ESA,
+                   "", "[Comics]", "", "[Space  news]", XKCD, "[]", "not a [heading]")
+        folders, of = server.read_folders()
+        self.assertEqual(folders, ["Space news", "Comics"])
+        self.assertEqual(of, {NASA: "Space news", ESA: "Space news", XKCD: "Space news"})
+        # Folder lines aren't subscriptions, and words after a URL are ignored.
+        self.assertEqual(server.read_entries(server.FEEDS_FILE), [HN, NASA, ESA, XKCD])
+
+    def test_add_folder(self):
+        self.write(HN, "", "")
+        self.assertIsNone(server.add_folder("  Space [news] "))
+        self.assertEqual(self.lines(), [HN, "", "[Space news]"])
+        self.assertEqual(server.add_folder("space NEWS"), "There's already a folder called space NEWS.")
+        self.assertEqual(server.add_folder(" [ ] "), "A folder needs a name.")
+        server.FEEDS_FILE.write_text("")
+        self.assertIsNone(server.add_folder("Comics"))
+        self.assertEqual(self.lines(), ["[Comics]"])
+
+    def test_move_a_subscription(self):
+        self.write(HN, NASA, "", "[Space]", ESA, "", "[Comics]", XKCD)
+        self.assertIsNone(server.set_subscription_folder(NASA, "Space"))
+        self.assertEqual(self.lines(), [HN, "", "[Space]", ESA, NASA, "", "[Comics]", XKCD])
+        self.assertIsNone(server.set_subscription_folder(XKCD, None))
+        self.assertEqual(self.lines(), [HN, XKCD, "", "[Space]", ESA, NASA, "", "[Comics]"])
+        # A new folder is made at the end; the name's case follows an existing folder's.
+        self.assertIsNone(server.set_subscription_folder(HN, "Tech"))
+        self.assertIsNone(server.set_subscription_folder(XKCD, "space"))
+        self.assertEqual(self.lines(), ["", "[Space]", ESA, NASA, XKCD, "", "[Comics]", "", "[Tech]", HN])
+        self.assertEqual(server.set_subscription_folder("https://gone.example/feed", "Space"),
+                         "That subscription is no longer in feeds.txt.")
+
+    def test_new_subscriptions_go_above_the_first_folder(self):
+        self.write("# list", HN, "", "[Space]", NASA)
+        server.insert_subscription(ESA, None)
+        self.assertEqual(self.lines(), ["# list", HN, ESA, "", "[Space]", NASA])
+
+    def test_words_after_a_url_are_not_saved(self):
+        self.assertTrue(server.add_link("https://link.example/page music longread"))
+        self.assertEqual(server.LINKS_FILE.read_text().splitlines(), ["https://link.example/page"])
+        self.assertEqual(server.read_entries(), ["https://link.example/page"])
+
+    def test_rename_folder(self):
+        self.write("[Space]", NASA, "[Comics]", XKCD, "[Space]", ESA)
+        self.assertIsNone(server.rename_folder("Space", "Outer  space"))
+        self.assertEqual(self.lines(), ["[Outer space]", NASA, "[Comics]", XKCD, "[Outer space]", ESA])
+        self.assertEqual(server.rename_folder("Comics", "outer SPACE"), "There's already a folder called outer SPACE.")
+        self.assertEqual(server.rename_folder("Nope", "x"), "There's no folder called Nope.")
+        self.assertIsNone(server.rename_folder("Comics", "comics"))  # only its case
+        self.assertEqual(server.read_folders()[0], ["Outer space", "comics"])
+
+    def test_remove_folder_keeps_its_subscriptions(self):
+        self.write(HN, "", "[Space]", NASA, "# agencies", ESA, "", "[Comics]", XKCD)
+        self.assertIsNone(server.remove_folder("Space"))
+        self.assertEqual(self.lines(), [HN, NASA, "# agencies", ESA, "", "[Comics]", XKCD])
+        self.assertEqual(server.read_folders(), (["Comics"], {XKCD: "Comics"}))
+        self.assertEqual(server.remove_folder("Space"), "There's no folder called Space.")
+
+    def test_apis_report_folders(self):
+        self.write(self.url, "", "[Space]", "", "[Comics]")
+        body, status = server.folders_api({"add": "Tech"})
+        self.assertEqual((status, body["folders"]), (200, ["Space", "Comics", "Tech"]))
+        body, status = server.subscription_folder_api({"url": self.url, "folder": "Comics"})
+        self.assertEqual(status, 200)
+        self.assertEqual([(s["url"], s["folder"]) for s in body["subscriptions"]], [(self.url, "Comics")])
+        body, status = server.folders_api({"remove": "Nope"})
+        self.assertEqual((status, body["error"]), (400, "There's no folder called Nope."))
+        body, status = server.subscription_folder_api({"url": self.url, "folder": ""})
+        self.assertIsNone(body["subscriptions"][0]["folder"])
+        self.assertEqual(server.folders_api({})[1], 400)
+
+    def test_posts_get_their_folder_and_moving_reranks(self):
+        self.write("[Space]", self.url)
+        items = server.feed("score")["items"]
+        self.assertEqual([it["folder"] for it in items], ["Space"])
+        self.write("[Comics]", self.url)  # the same subscriptions, in another folder
+        self.assertEqual([it["folder"] for it in server.feed("score")["items"]], ["Comics"])

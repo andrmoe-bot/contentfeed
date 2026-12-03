@@ -15,7 +15,7 @@ TERMS_ON = dict(ranking.DEFAULT_TERMS, similar_penalty=-40, above_similarity_pen
 def item(url, sub=None, age=None, date=NOW):
     return {"url": url, "title": url, "sub": sub, "date": date,
             "last_viewed": None if age is None else NOW - age * 3600,
-            "tags": [], "kind": "subscription" if sub else "link",
+            "kind": "subscription" if sub else "link",
             "feed": sub, "position": -1, "color": None}
 
 
@@ -177,12 +177,6 @@ class SimilarityTests(unittest.TestCase):
         ranking.similar_to_recent([first, second], NOW, TERMS_ON)
         self.assertEqual(first["similar"]["why"], "itself")
         self.assertEqual(second["similar"]["why"], "itself")
-
-    def test_shared_tags_do_not_match(self):
-        first, second = item("first", "a"), item("second", "b", 0)
-        first["tags"] = second["tags"] = ["science"]
-        ranking.similar_to_recent([first, second], NOW, TERMS_ON)
-        self.assertIsNone(first["similar"])
 
     def test_only_same_subscription_is_compared_at_scale(self):
         items = [item(str(i), str(i // 200)) for i in range(12000)]

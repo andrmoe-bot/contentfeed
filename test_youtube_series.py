@@ -235,10 +235,3 @@ class PlaylistIntegrationTests(server_tests.FeedCacheTests):
         self.assertEqual(ranked['b']['next_after'], 'First')
         self.assertIsNone(ranked['b']['series_first'])
 
-    def test_latest_tag_disables_playlist_score_adjustments(self):
-        first = dict(self.post, youtube='a', title='First', url='https://www.youtube.com/watch?v=a', video_metadata_checked=1)
-        second = dict(self.post, youtube='b', title='Second', url='https://www.youtube.com/watch?v=b', video_metadata_checked=1)
-        server.FEEDS_FILE.write_text(self.url + ' latest')
-        server.subscriptions[self.url].update(items=[second, first], youtube_playlists=[{'id': 'PL', 'videos': ['a', 'b']}])
-        ranked = {p['youtube']: p for p in server.feed('score')['items']}
-        self.assertEqual(ranked['a']['score'], ranked['b']['score'])

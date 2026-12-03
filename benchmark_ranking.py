@@ -25,7 +25,7 @@ def fixture(count=10_000, subscriptions=50, span_days=365, recent=True, folders=
         folder = f'f{i % subscriptions % folders}' if folders else None
         items.append({
             'url': f'https://example.com/{i}', 'domain': 'example.com', 'title': f'Post {i}', 'sub': sub,
-            'feed': sub, 'kind': 'subscription', 'tags': [f'folder:{folder}'] if folder else [], 'position': -1,
+            'feed': sub, 'kind': 'subscription', 'tags': [], 'position': -1,
             'folder': folder,
             'date': NOW - rng.random() * span_days * 86400,
             'last_viewed': NOW - rng.randrange(24) * 3600 if recent and i < 2 * subscriptions else None,

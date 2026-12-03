@@ -56,21 +56,37 @@ function say(text, isError = false) {
 
 const AGE_UNITS = { days: 86400, weeks: 7 * 86400, months: 30 * 86400, years: 365 * 86400 };
 
-// A subscription's controls, shared by the Subscriptions page and a subscription's own page: edit its tags,
-// check it now, tag its old posts "don't show again" and unsubscribe. onUpdate gets the new list of
-// subscriptions after each change; onRemoved is called instead after unsubscribing, if given.
-function subscriptionControls(s, onUpdate, onRemoved) {
-  // Tags: saved when you press Save or Enter.
-  const tagInput = el("input", { type: "text", value: s.tags.join(" "), placeholder: "no tags", "aria-label": `Tags for ${s.title}` });
-  const saveBtn = el("button", { type: "submit", disabled: "" }, "Save");
-  tagInput.addEventListener("input", () => { saveBtn.disabled = tagInput.value.trim() === s.tags.join(" "); });
-  const tagForm = el("form", { class: "tag-edit" }, el("label", {}, "Tags"), tagInput, saveBtn);
-  tagForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const { ok, data } = await api("/api/subscriptions/tags", { url: s.url, tags: tagInput.value.split(/[\s,]+/) });
-    say(ok ? `Saved tags for ${s.title}.` : "Couldn't save tags; is it still in feeds.txt?", !ok);
-    if (data.subscriptions) onUpdate(data.subscriptions);
+const NEW_FOLDER = "\u0000new";
+
+// A subscription's controls, shared by the Subscriptions page and a subscription's own page: move it to
+// another folder (of folders, the names of all of them), check it now, tag its old posts
+// "don't show again" and unsubscribe. onUpdate gets the new list of subscriptions and the folders after
+// each change; onRemoved is called instead after unsubscribing, if given.
+function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
+  // Folder: moved as soon as you choose one. "New folder…" asks for its name.
+  const folderSelect = el("select", { "aria-label": `Folder for ${s.title}` },
+    el("option", { value: "" }, "No folder"),
+    ...folders.map((f) => el("option", { value: f }, f)),
+    el("option", { value: NEW_FOLDER }, "New folder…"));
+  folderSelect.value = s.folder || "";
+  folderSelect.addEventListener("change", async () => {
+    let folder = folderSelect.value;
+    if (folder === NEW_FOLDER) {
+      folder = (prompt(`Name of the new folder for ${s.title}:`) || "").trim();
+      if (!folder) {
+        folderSelect.value = s.folder || "";
+        return;
+      }
+    }
+    folderSelect.disabled = true;
+    const { ok, data } = await api("/api/subscriptions/folder", { url: s.url, folder });
+    folderSelect.disabled = false;
+    say(ok ? (folder ? `Moved ${s.title} to ${folder}.` : `Moved ${s.title} out of ${s.folder}.`)
+      : `Couldn't move ${s.title}: ${data.error || "unknown error"}`, !ok);
+    if (!ok) folderSelect.value = s.folder || "";
+    if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
   });
+  const folderForm = el("div", { class: "folder-edit" }, el("label", {}, "Folder", folderSelect));
 
   const checkBtn = el("button", { type: "button" }, s.checking ? "Checking…" : "Check now");
   if (s.checking) checkBtn.disabled = true;
@@ -79,7 +95,7 @@ function subscriptionControls(s, onUpdate, onRemoved) {
     checkBtn.textContent = "Checking…";
     const { ok, data } = await api("/api/subscriptions/check", { url: s.url });
     if (!ok) say("That subscription is no longer in feeds.txt.", true);
-    if (data.subscriptions) onUpdate(data.subscriptions);
+    if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
   });
 
   // Tag posts older than an age "don't show again" (red), which adds its points (−1000 by default).
@@ -95,7 +111,7 @@ function subscriptionControls(s, onUpdate, onRemoved) {
     const { ok, data } = await api("/api/subscriptions/red", { url: s.url, age: ageInput.value * AGE_UNITS[unitSelect.value] });
     say(ok ? `Tagged ${data.marked} post${data.marked === 1 ? "" : "s"} in ${s.title} ${older} “don't show again”.`
       : "Couldn't tag posts; is it still in feeds.txt?", !ok);
-    if (data.subscriptions) onUpdate(data.subscriptions);
+    if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
   });
 
   const removeBtn = el("button", { type: "button", class: "danger" }, "Unsubscribe");
@@ -104,8 +120,8 @@ function subscriptionControls(s, onUpdate, onRemoved) {
     const { ok, data } = await api("/api/subscriptions/remove", { url: s.url });
     say(ok ? `Unsubscribed from ${s.title}.` : "Couldn't unsubscribe; it may already be gone.", !ok);
     if (ok && onRemoved) return onRemoved();
-    if (data.subscriptions) onUpdate(data.subscriptions);
+    if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
   });
 
-  return { tagForm, redForm, actions: el("div", { class: "actions" }, checkBtn, removeBtn) };
+  return { folderForm, redForm, actions: el("div", { class: "actions" }, checkBtn, removeBtn) };
 }

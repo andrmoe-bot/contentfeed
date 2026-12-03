@@ -13,7 +13,7 @@ TERMS = dict(ranking.DEFAULT_TERMS, middle_author_points=-1000)
 
 def paper(names, *followed, cut=False):
     return {"url": "https://arxiv.org/abs/2401.00001", "title": "A paper", "sub": "s", "date": NOW,
-            "last_viewed": None, "tags": [], "kind": "subscription", "feed": "s", "position": -1,
+            "last_viewed": None, "kind": "subscription", "feed": "s", "position": -1,
             "authors": names, "authors_cut": cut,
             "via": [{"kind": "author", "name": name, "sub": "s"} for name in followed]}
 
