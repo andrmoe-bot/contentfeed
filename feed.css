@@ -15,6 +15,18 @@ article a.link:hover h2 { color: var(--accent); }
 .subscription-stats div { min-width: 100px; }
 .subscription-stats dt { color: var(--muted); font-size: 13px; }
 .subscription-stats dd { margin: 0; font-size: 16px; }
+.subscription-manage { max-width: 720px; margin: 0 auto; padding: 0 16px 12px; display: grid; gap: 8px; }
+.subscription-manage .addr { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.subscription-manage .addr a { color: inherit; }
+.subscription-manage .error { font-size: 13px; color: var(--error); overflow-wrap: anywhere; }
+.tag-edit, .red-edit, .subscription-manage .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.tag-edit label, .red-edit { font-size: 13px; color: var(--muted); }
+.tag-edit input { flex: 1 1 180px; padding: 6px 8px; }
+.red-edit input { width: 5em; padding: 6px 8px; }
+.tag-edit button, .red-edit button, .subscription-manage .actions button { padding: 6px 10px; font-size: 14px; }
+.red-edit select { border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 14px; padding: 6px 8px; }
+button.danger { color: var(--error); }
+button:disabled { opacity: .5; cursor: default; }
 .subscription-views { max-width: 720px; margin: 0 auto; padding: 0 16px 12px; display: flex; gap: 8px; }
 .view-btn { padding: 6px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 14px; cursor: pointer; }
 .view-btn.active { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
