@@ -266,7 +266,6 @@ function card(item) {
     paperReasons(item),
     el("h2", {}, title),
     item.description ? el("p", {}, item.description) : null,
-    item.tags.length ? el("div", { class: "tags" }, ...item.tags.map((t) => el("span", {}, t))) : null,
   );
   const link = el("a", { class: "link", href: item.url, target: "_blank", rel: "noopener noreferrer" }, body);
   link.addEventListener("click", () => opened(item));
@@ -759,18 +758,18 @@ function showSubscription(data, posts = "all") {
     document.getElementById("subscription-title").textContent = sub.title;
     document.getElementById("subscription-info").replaceChildren(
       el("a", { href: sub.site || sub.url, target: "_blank", rel: "noopener noreferrer" }, "Visit source ↗"),
-      sub.tags.length ? ` · ${sub.tags.join(" · ")}` : "",
+      sub.folder ? ` · in ${sub.folder}` : "",
       sub.error ? ` · Last check failed: ${sub.error}` : "");
     const addr = el("div", { class: "addr" }, el("a", { href: sub.url, target: "_blank", rel: "noopener noreferrer" }, sub.url));
     if (sub.page) addr.append(el("br"), "No feed; posts are read from the page");
     else if (sub.feed_url && sub.feed_url !== sub.url) {
       addr.append(el("br"), "Feed: ", el("a", { href: sub.feed_url, target: "_blank", rel: "noopener noreferrer" }, sub.feed_url));
     }
-    const controls = subscriptionControls(sub, () => load(), () => { location.href = "/subscriptions"; });
+    const controls = subscriptionControls(sub, () => load(), () => { location.href = "/subscriptions"; }, data.folders || []);
     document.getElementById("subscription-manage").replaceChildren(...[addr,
       sub.older === "loading" ? el("div", { class: "addr" }, "Loading older videos…") : null,
       sub.older_error ? el("div", { class: "error" }, `${sub.older_error[0].toUpperCase()}${sub.older_error.slice(1)}; trying again later.`) : null,
-      controls.tagForm, controls.redForm, controls.actions].filter(Boolean));
+      controls.folderForm, controls.redForm, controls.actions].filter(Boolean));
     clearTimeout(subPollTimer);
     if (sub.checking || sub.older === "loading") subPollTimer = setTimeout(() => load(), 2000);
     const stats = [

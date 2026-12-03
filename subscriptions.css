@@ -6,7 +6,27 @@ select {
   padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
   background: var(--card); color: var(--text); font: inherit;
 }
-main { gap: 12px; }
+main { gap: 12px; width: 100%; box-sizing: border-box; }
+.new-folder { display: flex; gap: 8px; flex: 1 1 100%; }
+.new-folder input { flex: 1 1 200px; }
+.folder > .folder-items, .folder > .folder-empty { margin-top: 12px; }
+.folder > summary {
+  display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 4px 0;
+  font-weight: 600; font-size: 17px; list-style: none;
+}
+.folder > summary::-webkit-details-marker { display: none; }
+.folder > summary::before { content: "▸"; color: var(--muted); width: 1em; transition: transform .15s; }
+.folder[open] > summary::before { transform: rotate(90deg); }
+.folder-count { color: var(--muted); font-weight: 400; font-size: 14px; }
+.folder-actions { margin-left: auto; display: flex; gap: 6px; }
+.folder-actions button { padding: 4px 8px; font-size: 13px; font-weight: 400; }
+.folder-items { display: grid; gap: 12px; }
+.folder-empty {
+  border: 1px dashed var(--border); border-radius: 12px; padding: 16px; text-align: center;
+  color: var(--muted); font-size: 14px;
+}
+.folder-edit label { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+.folder-edit select { padding: 6px 8px; font-size: 14px; }
 .sub {
   background: var(--card); border: 1px solid var(--border); border-radius: 12px;
   padding: 12px 16px; display: grid; gap: 8px; min-width: 0;
@@ -19,11 +39,8 @@ main { gap: 12px; }
 .addr, .stats { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .addr a, .stats a { color: inherit; }
 .error { font-size: 13px; color: var(--error); overflow-wrap: anywhere; }
-.tag-edit { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.tag-edit label { font-size: 13px; color: var(--muted); }
-.tag-edit input { flex: 1 1 180px; padding: 6px 8px; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.actions button, .tag-edit button, .red-edit button { padding: 6px 10px; font-size: 14px; }
+.actions button, .red-edit button { padding: 6px 10px; font-size: 14px; }
 .red-edit { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 13px; color: var(--muted); }
 .red-edit input { width: 5em; padding: 6px 8px; }
 .red-edit select { padding: 6px 8px; font-size: 14px; }

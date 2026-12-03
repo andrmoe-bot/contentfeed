@@ -134,10 +134,11 @@ class PostPageTests(unittest.TestCase):
         page = server.feed('score', 300, subscription_url=self.sub)
         self.assertEqual(set(self.urls(page['next_up'])), {s1[1]['url'], s2[0]['url']})
 
+        # Words after a URL, such as the "latest" tag older versions had, are ignored.
         server.FEEDS_FILE.write_text(self.sub + ' latest')
         server.ranked_cache.clear()
         page = server.feed('score', 300, subscription_url=self.sub)
-        self.assertEqual(page['next_up'], [])
+        self.assertEqual(set(self.urls(page['next_up'])), {s1[1]['url'], s2[0]['url']})
 
     def test_numbered_series_order_and_similarity(self):
         page = self.page()

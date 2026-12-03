@@ -2,7 +2,7 @@
 
 Rankers are deliberately simple and explainable: they never learn from how the feed is used.
 A ranker looks at one item (with the time now and the score settings) and returns its reasons, each a (label, points) pair, such as
-("tagged music", 2). An item's score is the sum of its points, the feed is sorted by score
+("tagged “show again soon”", 10). An item's score is the sum of its points, the feed is sorted by score
 (highest first; on ties, unopened first, then newest), and every card shows its reasons on the page.
 
 Each item has its page metadata (url, title, description, domain, ...) plus these inputs:
@@ -11,7 +11,6 @@ Each item has its page metadata (url, title, description, domain, ...) plus thes
     date         unix time: when a link was added, or when a post was published
     date_approx  True for older YouTube videos, whose date is only known as "3 years ago"
     added        unix time the server first saw the link or post
-    tags         words written after the URL on its line in links.txt or feeds.txt, lowercased
     feed         the subscription's title (posts only)
     position     index in links.txt (0 = first line); -1 for posts
     last_viewed  unix time you last opened it, or None. Tags don't count as opening it.
@@ -21,9 +20,9 @@ Each item has its page metadata (url, title, description, domain, ...) plus thes
                  if this post comes right after that one ("what's next"): the next part of its series
                  (see series.py) or else the next published; otherwise None
     series_first for a later part of a series of which you haven't opened anything before it: the
-                 first part's title; otherwise None. Both are None for subscriptions tagged "latest".
+                 first part's title; otherwise None.
     sub          for a post: its subscription's address; None for links
-    folder       for a post: its subscription's folder (see folder_of), or None
+    folder       for a post: the folder its subscription is in, or None (see server.read_folders)
     sub_last_viewed  for a post: unix time you last opened any post in its subscription, or None
     series_ids   for a post: the ids of the series it's part of within its subscription (see series.py),
                  empty if none
@@ -34,8 +33,8 @@ rank() adds one more, "similar": the item you opened recently that this one is m
 "total" and "matches", the summed strength and count of every recent match (see similarity), or
 None. The similar_penalty is based on the sum, not on the strongest match alone.
 
-Folders: a subscription is in at most one folder, written as a "folder:<name>" tag on its line in
-feeds.txt. Posts from two subscriptions in the same folder are similar_folder_percent alike, a flat
+Folders: a subscription is in at most one folder, the [Name] section of feeds.txt it's listed
+in. Posts from two subscriptions in the same folder are similar_folder_percent alike, a flat
 percentage, whatever their publish times or lengths. Every post in a subscription is equally like
 the posts of its folder's other subscriptions, so feed spreading shifts a whole subscription at
 once rather than comparing posts (see spread_by_similarity). Without folders, nothing changes.
@@ -80,7 +79,7 @@ DEFAULT_TERMS = {
     "similar_hours": 24,  # penalty fades linearly to zero this many hours after opening
     "similar_base_percent": 50,  # same-subscription baseline; other similarity fills the remainder
     "similar_series_percent": 75,  # baseline for posts in the same series; never below the subscription's
-    "similar_folder_percent": 25,  # posts from two subscriptions in the same folder (see folder_of)
+    "similar_folder_percent": 25,  # posts from two subscriptions in the same folder
     "similar_publish_weight": 1,  # relative weight of publication-time similarity
     "similar_length_weight": 0,  # relative weight of duration similarity; 0 keeps the old behavior
     "similar_days": 30,  # posts from the same subscription are alike if published within this many days
@@ -244,17 +243,6 @@ def series_of(item: dict) -> frozenset:
 def same_series(item: dict, other: dict) -> bool:
     """Whether two posts of a subscription share a series."""
     return not series_of(item).isdisjoint(series_of(other))
-
-
-FOLDER_PREFIX = "folder:"
-
-
-def folder_of(tags: list[str]) -> str | None:
-    """A subscription's folder: the name in its first "folder:<name>" tag, or None."""
-    for tag in tags:
-        if tag.startswith(FOLDER_PREFIX) and tag != FOLDER_PREFIX:
-            return tag[len(FOLDER_PREFIX):]
-    return None
 
 
 def folder_percent(terms: dict) -> int:

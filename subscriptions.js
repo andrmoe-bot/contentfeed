@@ -2,10 +2,12 @@ const listEl = document.getElementById("list");
 const filterEl = document.getElementById("filter");
 const sortEl = document.getElementById("sort");
 let subs = [];
+let folders = [];  // every folder's name, in feeds.txt order, including empty ones
 let pollTimer;
 
-function show(list) {
+function show(list, folderList = folders) {
   subs = list;
+  folders = folderList || [];
   render();
   // While a check is running, look again shortly so its result appears.
   clearTimeout(pollTimer);
@@ -14,7 +16,7 @@ function show(list) {
 
 async function load() {
   const { data } = await api("/api/subscriptions");
-  show(data.subscriptions || []);
+  show(data.subscriptions || [], data.folders || []);
 }
 
 function sorted(list) {
@@ -29,18 +31,95 @@ function sorted(list) {
 
 function render() {
   const q = filterEl.value.trim().toLowerCase();
-  const shown = sorted(subs).filter((s) => !q || [s.title, s.url, s.feed_url || "", ...s.tags].some((v) => v.toLowerCase().includes(q)));
+  const shown = sorted(subs).filter((s) => !q || [s.title, s.url, s.feed_url || "", s.folder || ""].some((v) => v.toLowerCase().includes(q)));
   const failing = subs.filter((s) => s.error).length;
   document.title = `Subscriptions (${subs.length})`;
   document.querySelector("h1").textContent = `Subscriptions (${subs.length})` + (failing ? ` · ${failing} failing` : "");
-  if (!subs.length) {
+  if (!subs.length && !folders.length) {
     listEl.replaceChildren(el("div", { class: "empty" }, "No subscriptions yet. Paste a feed or channel above."));
-  } else if (!shown.length) {
-    listEl.replaceChildren(el("div", { class: "empty" }, "No subscriptions match that filter."));
+  } else if (!folders.length) {
+    // Without folders, the list is as it always was.
+    listEl.replaceChildren(shown.length ? el("div", { class: "folder-items" }, ...shown.map(row))
+      : el("div", { class: "empty" }, "No subscriptions match that filter."));
   } else {
-    listEl.replaceChildren(...shown.map(row));
+    // A section for each folder, empty ones too, then the subscriptions in none. While searching,
+    // only folders with a match are shown, and empty ones whose name matches.
+    const sections = [...folders.map((f) => [f, shown.filter((s) => s.folder === f)]),
+      [null, shown.filter((s) => !s.folder || !folders.includes(s.folder))]]
+      .filter(([f, list]) => list.length || (f !== null && (!q || f.toLowerCase().includes(q))));
+    listEl.replaceChildren(...(sections.length ? sections.map(([f, list]) => folderSection(f, list, q))
+      : [el("div", { class: "empty" }, "No subscriptions match that filter.")]));
   }
 }
+
+// Which folders you've folded up, kept in this browser; "" is No folder.
+const FOLDED_KEY = "subscriptions.folded";
+function folded() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(FOLDED_KEY)) || []);
+  } catch {
+    return new Set();
+  }
+}
+
+function setFolded(key, isFolded) {
+  const keys = folded();
+  if (isFolded) keys.add(key); else keys.delete(key);
+  try { localStorage.setItem(FOLDED_KEY, JSON.stringify([...keys])); } catch { /* private browsing */ }
+}
+
+function folderSection(folder, list, q) {
+  const key = folder ?? "";
+  const count = `${list.length}${q ? " matching" : ""}`;
+  const summary = el("summary", {},
+    el("span", { class: "folder-name" }, folder ?? "No folder"),
+    el("span", { class: "folder-count" }, count));
+  if (folder !== null) {
+    const rename = el("button", { type: "button", title: `Rename ${folder}` }, "Rename");
+    const remove = el("button", { type: "button", class: "danger", title: `Delete ${folder}` }, "Delete");
+    // Buttons inside the summary mustn't also fold it up.
+    rename.addEventListener("click", (e) => { e.preventDefault(); renameFolder(folder); });
+    remove.addEventListener("click", (e) => { e.preventDefault(); removeFolder(folder); });
+    summary.append(el("span", { class: "folder-actions" }, rename, remove));
+  }
+  const details = el("details", { class: "folder" }, summary,
+    list.length ? el("div", { class: "folder-items" }, ...list.map(row))
+      : el("div", { class: "folder-empty" }, "Nothing in this folder yet. Choose it in a subscription's Folder menu to move it here."));
+  details.open = !folded().has(key);
+  details.addEventListener("toggle", () => setFolded(key, !details.open));
+  return details;
+}
+
+async function folderAction(body, done) {
+  const { ok, data } = await api("/api/folders", body);
+  say(ok ? done : `Couldn't change the folder: ${data.error || "unknown error"}`, !ok);
+  if (data.subscriptions) show(data.subscriptions, data.folders);
+  return ok;
+}
+
+async function renameFolder(folder) {
+  const to = (prompt(`Rename the folder ${folder} to:`, folder) || "").trim();
+  if (!to || to === folder) return;
+  if (await folderAction({ rename: folder, to }, `Renamed ${folder} to ${to}.`) && folded().has(folder)) {
+    setFolded(folder, false);
+    setFolded(to, true);
+    render();
+  }
+}
+
+function removeFolder(folder) {
+  const n = subs.filter((s) => s.folder === folder).length;
+  const what = n ? `Its ${n} subscription${n === 1 ? "" : "s"} will stay, in no folder.` : "It's empty.";
+  if (!confirm(`Delete the folder ${folder}? ${what}`)) return;
+  folderAction({ remove: folder }, `Deleted the folder ${folder}.`);
+}
+
+document.getElementById("new-folder").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("folder-name");
+  const name = input.value.trim();
+  if (await folderAction({ add: name }, `Made the folder ${name}.`)) input.value = "";
+});
 
 function row(s) {
   const icon = s.icon ? el("img", { src: s.icon, alt: "" }) : null;
@@ -74,7 +153,7 @@ function row(s) {
     addr.append(el("br"), "Feed: ", el("a", { href: s.feed_url, target: "_blank", rel: "noopener noreferrer" }, s.feed_url));
   }
 
-  const { tagForm, redForm, actions } = subscriptionControls(s, show);
+  const { folderForm, redForm, actions } = subscriptionControls(s, show, undefined, folders);
 
   return el("section", { class: s.error ? "sub failed" : "sub" },
     el("div", { class: "title" }, icon, el("a", { href: `/subscription?url=${encodeURIComponent(s.url)}` }, s.title)),
@@ -82,7 +161,7 @@ function row(s) {
     statsEl,
     s.error ? el("div", { class: "error" }, `Last check failed: ${s.error}`) : null,
     s.older_error ? el("div", { class: "error" }, `${s.older_error[0].toUpperCase()}${s.older_error.slice(1)}; trying again later.`) : null,
-    tagForm,
+    folderForm,
     redForm,
     actions,
   );

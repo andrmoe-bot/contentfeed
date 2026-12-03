@@ -3,7 +3,7 @@
 
 All personal data lives in the data directory (--data-dir, default ./data), never in the code:
 links.txt holds single links and feeds.txt holds subscriptions (RSS/Atom feeds, or pages that have
-one, such as YouTube channels, or blogs without a feed). Both have one URL per line, optionally followed by tags; lines
+one, such as YouTube channels, or blogs without a feed). Both have one URL per line; lines
 starting with "#" are comments. They are created with instructions on first run.
 
 For each link the server fetches the page once and extracts title, description, image and site
@@ -83,13 +83,13 @@ LINKS_FILE = FEEDS_FILE = CACHE_FILE = FEED_CACHE_FILE = STATE_FILE = SETTINGS_F
 OLD_STATE_FILES = {"added": "added.json", "viewed": "viewed.json", "skipped": "skipped.json", "color": "colors.json"}
 TEMPLATES = {
     "links.txt": """\
-# One link per line, optionally followed by tags: https://example.com music longread
-# Lines starting with # are ignored.
+# One link per line. Lines starting with # are ignored.
 # Newest links go at the bottom; they show up first in the feed.
 """,
     "feeds.txt": """\
-# Subscriptions: one per line, optionally followed by tags, like links.txt.
-# A folder:<name> tag puts a subscription in a folder (one each), whose posts count as alike.
+# Subscriptions: one per line.
+# A line like [Space] starts a folder: the subscriptions below it, up to the next one, are in it, and
+# their posts count as alike. Subscriptions above the first folder are in none.
 # A line can be an RSS/Atom feed, or a page that has one: a YouTube channel (@handle, /channel/…)
 # or playlist, a subreddit, a blog, a Mastodon profile, and so on. A blog or news page without a feed
 # works too: its posts are read from the page. Lines starting with # are ignored.
@@ -149,38 +149,30 @@ def set_data_dir(path: Path):
             (path / name).write_text(text, encoding="utf-8")
 
 
-_entries_read: dict[Path, tuple[tuple, dict[str, list[str]]]] = {}  # path -> (file stamp, entries)
+_entries_read: dict[Path, tuple[tuple, list[str]]] = {}  # path -> (file stamp, entries)
 
 
-def read_entries(path: Path | None = None) -> dict[str, list[str]]:
-    """url -> tags, in file order (links.txt by default). A line is a URL followed by optional tags.
-    The lists are read on almost every request, so they're parsed again only when the file changes."""
+def read_entries(path: Path | None = None) -> list[str]:
+    """The URLs, each once, in file order (links.txt by default). A line's first word is its URL; any
+    words after it, such as the tags older versions had, are ignored. The lists are read on almost every
+    request, so they're parsed again only when the file changes."""
     path = path or LINKS_FILE
     try:
         info = path.stat()
     except FileNotFoundError:
-        return {}
+        return []
     stamp = (info.st_mtime_ns, info.st_size, info.st_ino)
     known = _entries_read.get(path)
     if known is None or known[0] != stamp:
-        entries: dict[str, list[str]] = {}
-        for line in path.read_text(encoding="utf-8").splitlines():
-            url, *tags = line.split() or [""]
-            if url.startswith("#") or urlparse(url).scheme not in ("http", "https") or url in entries:
-                continue
-            entries[url] = clean_tags(tags)
-        known = _entries_read[path] = (stamp, entries)
-    return {url: list(tags) for url, tags in known[1].items()}
+        urls = (line_url(line) for line in path.read_text(encoding="utf-8").splitlines())
+        known = _entries_read[path] = (stamp, list(dict.fromkeys(url for url in urls if url)))
+    return list(known[1])
 
 
-def clean_tags(words: list[str]) -> list[str]:
-    """Tags are lowercase words without a leading '#'; commas also separate them."""
-    tags = []
-    for word in " ".join(words).replace(",", " ").split():
-        tag = word.lstrip("#").lower()
-        if tag and tag not in tags:
-            tags.append(tag)
-    return tags
+def line_url(line: str) -> str | None:
+    """The web address a line of links.txt or feeds.txt starts with, or None for comments and other lines."""
+    url = (line.split() or [""])[0]
+    return url if urlparse(url).scheme in ("http", "https") else None
 
 
 MP3_FILE = re.compile(r"\.mp3(/[^/]*)?$", re.I)  # as feeds.AUDIO_FILE, for files served with another type
@@ -632,8 +624,8 @@ def schedule_older(url: str):
 
 
 def subscribe(line: str) -> str | None:
-    """Add a feeds.txt line (a URL optionally followed by tags). Returns an error message, or None."""
-    url, *tags = line.split() or [""]
+    """Add a subscription to feeds.txt, above the first folder. Returns an error message, or None."""
+    url = (line.split() or [""])[0]
     if urlparse(url).scheme not in ("http", "https"):
         return "That isn't a web address."
     if urlparse(url).username is not None or urlparse(url).password is not None:
@@ -648,7 +640,7 @@ def subscribe(line: str) -> str | None:
     if error:
         save_json(FEED_CACHE_FILE, subscriptions)
         return error
-    append_line(FEEDS_FILE, url, one_folder(clean_tags(tags)))
+    insert_subscription(url, None)
     schedule_older(url)
     return None
 
@@ -657,8 +649,9 @@ def subscription_status() -> list[dict]:
     status = []
     with lock:
         subs = read_entries(FEEDS_FILE)
+        folder_of = read_folders()[1]
         next_up_map, _ = series_state(subs)
-        for url, tags in subs.items():
+        for url in subs:
             s = subscriptions.get(url, {})
             dates = [post_date(it) for it in s.get("items", [])]
             states = [view_state(u) for u in {p["url"] for p in s.get("items", [])}]
@@ -668,7 +661,7 @@ def subscription_status() -> list[dict]:
                           for p in s.get("items", []))
             status.append({
                 "url": url,
-                "tags": tags,
+                "folder": folder_of.get(url),
                 "title": s.get("title") or url,
                 "site": s.get("site"),
                 "icon": s.get("icon"),
@@ -703,18 +696,180 @@ def replace_line(path: Path, url: str, new_line: str | None) -> bool:
                 else:
                     lines[i] = new_line
                 path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                if path == FEEDS_FILE:
+                    forget_feeds_read()
                 return True
     return False
 
 
-def one_folder(tags: list[str]) -> list[str]:
-    """A subscription's tags with at most one folder: the first "folder:<name>" tag."""
-    folder = ranking.folder_of(tags)
-    return [t for t in tags if not t.startswith(ranking.FOLDER_PREFIX) or t == ranking.FOLDER_PREFIX + str(folder)]
+# Folders are sections of feeds.txt: a line like [Space] starts one, and the subscriptions below it, up
+# to the next, are in it. Subscriptions above the first are in no folder. So each subscription is in at
+# most one, a folder can be empty, and folders are listed in file order. Lines of the same name are one folder.
+FOLDER_LINE = re.compile(r"\s*\[([^\]]*\S[^\]]*)\]\s*")
+_folders_read: tuple[tuple, tuple[list[str], dict[str, str]]] | None = None
 
 
-def set_subscription_tags(url: str, tags: list[str]) -> bool:
-    return replace_line(FEEDS_FILE, url, " ".join([url, *one_folder(clean_tags(tags))]))
+def folder_heading(line: str) -> str | None:
+    """The folder a line starts, such as "Space" for "[Space]", or None."""
+    m = FOLDER_LINE.fullmatch(line)
+    return " ".join(m.group(1).split()) if m else None
+
+
+def parse_folders(lines: list[str]) -> tuple[list[str], dict[str, str]]:
+    """The folders in file order, and the folder of each subscription in one."""
+    folders: dict[str, None] = {}
+    of: dict[str, str] = {}
+    current = None
+    for line in lines:
+        if (name := folder_heading(line)) is not None:
+            current = name
+            folders[name] = None
+            continue
+        url = line_url(line)
+        if current and url and url not in of:
+            of[url] = current
+    return list(folders), of
+
+
+def read_folders() -> tuple[list[str], dict[str, str]]:
+    """parse_folders for feeds.txt, read again only when the file changes."""
+    global _folders_read
+    try:
+        info = FEEDS_FILE.stat()
+        stamp = (str(FEEDS_FILE), info.st_mtime_ns, info.st_size, info.st_ino)
+        if _folders_read is None or _folders_read[0] != stamp:
+            _folders_read = (stamp, parse_folders(FEEDS_FILE.read_text(encoding="utf-8").splitlines()))
+    except OSError:  # no feeds.txt yet
+        return [], {}
+    folders, of = _folders_read[1]
+    return list(folders), dict(of)
+
+
+def folder_name(name: str) -> str | None:
+    """A folder name as a heading can hold it: one line, single spaces, no brackets. None if empty."""
+    name = " ".join(str(name).replace("[", " ").replace("]", " ").split())
+    return name or None
+
+
+def section_end(lines: list[str], folder: str | None) -> int | None:
+    """Where a line goes at the end of a folder (None: above the first folder), after its last non-blank
+    line; None if there's no such folder. The last section of a folder that has several."""
+    starts = [i for i, line in enumerate(lines) if folder_heading(line) is not None]
+    if folder is None:
+        start, end = -1, starts[0] if starts else len(lines)
+    else:
+        own = [i for i in starts if folder_heading(lines[i]) == folder]
+        if not own:
+            return None
+        start = own[-1]
+        end = next((i for i in starts if i > start), len(lines))
+    while end - 1 > start and not lines[end - 1].strip():
+        end -= 1
+    return end
+
+
+def write_feeds(change) -> str | None:
+    """Change feeds.txt's lines in place with change(lines), which returns an error message or None."""
+    with lock:
+        lines = FEEDS_FILE.read_text(encoding="utf-8").splitlines() if FEEDS_FILE.exists() else []
+        if error := change(lines):
+            return error
+        FEEDS_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        forget_feeds_read()
+    return None
+
+
+def forget_feeds_read():
+    """Read feeds.txt again next time, after writing it: moving a line keeps its size, and a quick
+    rewrite can keep its time, so the file can look unchanged."""
+    global _folders_read
+    _folders_read = None
+    _entries_read.pop(FEEDS_FILE, None)
+
+
+def insert_line(lines: list[str], line: str, folder: str | None):
+    """Put a line at the end of a folder, making the folder if it isn't there, or above the first folder."""
+    at = section_end(lines, folder)
+    if at is None:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines.extend(["", f"[{folder}]"])
+        at = len(lines)
+    lines.insert(at, line)
+
+
+def insert_subscription(line: str, folder: str | None):
+    write_feeds(lambda lines: insert_line(lines, line, folder))
+
+
+def add_folder(name: str) -> str | None:
+    """Start a new, empty folder at the end of feeds.txt. Returns an error message, or None."""
+    folder = folder_name(name)
+    if not folder:
+        return "A folder needs a name."
+
+    def change(lines):
+        if any(f.casefold() == folder.casefold() for f in parse_folders(lines)[0]):
+            return f"There's already a folder called {folder}."
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines.extend(["", f"[{folder}]"] if lines else [f"[{folder}]"])
+    return write_feeds(change)
+
+
+def rename_folder(old: str, new: str) -> str | None:
+    """Rename a folder. Returns an error message, or None."""
+    folder = folder_name(new)
+    if not folder:
+        return "A folder needs a name."
+
+    def change(lines):
+        folders = parse_folders(lines)[0]
+        if old not in folders:
+            return f"There's no folder called {old}."
+        if any(f.casefold() == folder.casefold() and f != old for f in folders):
+            return f"There's already a folder called {folder}."
+        for i, line in enumerate(lines):
+            if folder_heading(line) == old:
+                lines[i] = f"[{folder}]"
+    return write_feeds(change)
+
+
+def remove_folder(name: str) -> str | None:
+    """Remove a folder. Its subscriptions, and comments, move above the first folder, in no folder."""
+    def change(lines):
+        if name not in parse_folders(lines)[0]:
+            return f"There's no folder called {name}."
+        kept, moved, inside = [], [], False
+        for line in lines:
+            if (heading := folder_heading(line)) is not None:
+                inside = heading == name
+                if inside:
+                    continue
+            (moved if inside else kept).append(line)
+        while moved and not moved[-1].strip():
+            moved.pop()
+        lines[:] = kept
+        at = section_end(lines, None)
+        lines[at:at] = moved
+    return write_feeds(change)
+
+
+def set_subscription_folder(url: str, name: str | None) -> str | None:
+    """Move a subscription's line to the end of a folder, making the folder if it's new, or with no
+    name above the first folder. Returns an error message, or None."""
+    folder = folder_name(name) if name else None
+
+    def change(lines):
+        at = next((i for i, line in enumerate(lines) if (line.split() or [""])[0] == url), None)
+        if at is None:
+            return "That subscription is no longer in feeds.txt."
+        if parse_folders(lines)[1].get(url) == folder:
+            return None
+        line = lines.pop(at)
+        existing = next((f for f in parse_folders(lines)[0] if folder and f.casefold() == folder.casefold()), folder)
+        insert_line(lines, line, existing)
+    return write_feeds(change)
 
 
 def unsubscribe(url: str) -> bool:
@@ -1220,8 +1375,8 @@ def load_settings():
             mode_choice["name"] = find_mode(chosen)["name"]
 
 
-def series_state(subs: dict[str, list[str]]) -> tuple[dict[str, str], dict[str, str]]:
-    """For the subscriptions (url -> tags), except those tagged "latest". Call with lock held. Returns:
+def series_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """For the subscriptions. Call with lock held. Returns:
     - next up, as {its url: the opened post's title}: for each subscription, the post after the one
       you opened most recently: the next part of its series, or else the next published. A subscription
       whose posts belong to series of their own, such as a Jellyfin server's TV shows, has a next post
@@ -1230,9 +1385,7 @@ def series_state(subs: dict[str, list[str]]) -> tuple[dict[str, str], dict[str, 
     See series.py for what makes a series."""
     next_up, unstarted = {}, {}
     started = set()
-    for sub_url, tags in subs.items():
-        if "latest" in tags:  # you only want the latest posts from it, so neither applies
-            continue
+    for sub_url in subs:
         for group in series.groups(subscriptions.get(sub_url, {})):
             posts, prev = group["posts"], group["prev"]
             opened = [(t, i) for i, p in enumerate(posts) if (t := viewed.get(p["url"]))]
@@ -1361,19 +1514,20 @@ def paper_reason(s: dict, sub_url: str) -> dict | None:
     return None
 
 
-def build_items(entries: dict[str, list[str]], subs: dict[str, list[str]], now: float) -> tuple[list[dict], list[str]]:
+def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[dict], list[str]]:
     """The links and subscriptions' posts as feed items (see ranking.py for their fields), each url once,
     and the links seen for the first time. Call with lock held."""
     new = [url for url in entries if url not in added]
     added.update({url: now for url in new})
     items = [
-        {**cache.get(url, {"url": url, "loading": True}), "kind": "link", "tags": tags,
+        {**cache.get(url, {"url": url, "loading": True}), "kind": "link",
          "added": added[url], "date": added[url], "position": i, "sub": None}
-        for i, (url, tags) in enumerate(entries.items())
+        for i, url in enumerate(entries)
     ]
     seen = set(entries)
     next_after, series_first = series_state(subs)
     sub_opened = last_opened(subs)
+    folder_of = read_folders()[1]
     # A paper can be in several subscriptions, such as by an author you follow and citing a paper you follow;
     # its card says each reason, though it is one post, in the first subscription that has it.
     reasons = {}
@@ -1383,13 +1537,13 @@ def build_items(entries: dict[str, list[str]], subs: dict[str, list[str]], now: 
             for post in s.get("items", []):
                 if reason not in reasons.setdefault(post["url"], []):
                     reasons[post["url"]].append(reason)
-    for sub_url, tags in subs.items():
+    for sub_url in subs:
         s = subscriptions.get(sub_url, {})
         playlists_by_video = {}
         for playlist in s.get("youtube_playlists", []):
             for video in playlist["videos"]:
                 playlists_by_video.setdefault(video, []).append(playlist["id"])
-        in_series = {} if "latest" in tags else series.memberships(s)
+        in_series = series.memberships(s)
         for post in s.get("items", []):
             if post["url"] in seen:
                 continue
@@ -1397,7 +1551,7 @@ def build_items(entries: dict[str, list[str]], subs: dict[str, list[str]], now: 
             items.append({
                 **post, "youtube_playlists": playlists_by_video.get(post.get("youtube"), []),
                 "estimated_minutes": post.get("estimated_minutes") or cache.get(post["url"], {}).get("estimated_minutes"),
-                "kind": "subscription", "tags": tags, "folder": ranking.folder_of(tags),
+                "kind": "subscription", "folder": folder_of.get(sub_url),
                 "feed": s["title"], "icon": s.get("icon"),
                 "domain": domain(post["url"]),
                 "added": post["first_seen"], "date": post_date(post), "position": -1,
@@ -1431,7 +1585,9 @@ def ranking_for(ranker: str, terms: dict, entries: dict, subs: dict, search: str
     complete_only, as for the main feed, posts missing their length or exact date are left out (see
     missing_details); they enter once fetching them saves the details, which rebuilds the ranking."""
     with lock:
-        key = (ranker, json.dumps(terms, sort_keys=True), json.dumps([entries, subs, search, post_url, complete_only]))
+        # Folders are part of it: moving or renaming one can leave the subscriptions as they were.
+        key = (ranker, json.dumps(terms, sort_keys=True),
+               json.dumps([entries, subs, read_folders()[1], search, post_url, complete_only]))
         hit = ranked_cache.get(key)
         if hit and now - hit.built < RANKED_TTL and hit.change == change and hit.state_version == state_version:
             return hit.ranked, hit.waiting
@@ -1466,8 +1622,8 @@ def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict | None = None, *
     if subscription_url is not None:
         if subscription_url not in subs:
             return {"error": "Subscription not found"}
-        entries = {}
-        subs = {subscription_url: subs[subscription_url]}
+        entries = []
+        subs = [subscription_url]
     for url in entries:
         schedule(url)
     for url in subs:
@@ -1522,7 +1678,7 @@ def pending_count() -> int:
 
 
 def matches_search(post: dict, search: str) -> bool:
-    text = " ".join([*(str(post.get(k) or "") for k in ("title", "description", "url", "feed", "site", "tags")),
+    text = " ".join([*(str(post.get(k) or "") for k in ("title", "description", "url", "feed", "site")),
                      *(reason["name"] for reason in post.get("via") or [])]).casefold()
     return all(word in text for word in search.casefold().split())
 
@@ -1568,20 +1724,20 @@ def post_details(source: list[dict], url: str, ranker: str, limit: int, terms: d
             "pending": pending_count(), "ranker": ranker}
 
 
-def append_line(path: Path, url: str, tags: list[str]):
+def append_line(path: Path, line: str):
     with lock:
         text = path.read_text(encoding="utf-8") if path.exists() else ""
         if text and not text.endswith("\n"):
             text += "\n"
-        path.write_text(text + " ".join([url, *tags]) + "\n", encoding="utf-8")
+        path.write_text(text + line + "\n", encoding="utf-8")
 
 
 def add_link(line: str) -> bool:
-    """Append a links.txt line: a URL optionally followed by tags."""
-    url, *tags = line.split() or [""]
+    """Add a URL to the end of links.txt."""
+    url = (line.split() or [""])[0]
     if urlparse(url).scheme not in ("http", "https") or url in read_entries():
         return False
-    append_line(LINKS_FILE, url, clean_tags(tags))
+    append_line(LINKS_FILE, url)
     schedule(url)
     return True
 
@@ -1850,6 +2006,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(result, 404)
         if path == "/api/subscription":
             result["subscription"] = next((s for s in subscription_status() if s["url"] == url), None)
+            result["folders"] = read_folders()[0]
             if query.get("view") == ["next-up"]:
                 result["items"] = result.get("next_up", [])
                 result["total"] = len(result["items"])
@@ -1931,17 +2088,34 @@ def ok(done: bool, failed: int = 404, **extra) -> tuple[dict, int]:
 
 
 def with_status(done: bool) -> tuple[dict, int]:
-    return ok(done, subscriptions=subscription_status())
+    return ok(done, subscriptions=subscription_status(), folders=read_folders()[0])
+
+
+def folder_result(error: str | None) -> tuple[dict, int]:
+    return {"ok": not error, "error": error, "subscriptions": subscription_status(),
+            "folders": read_folders()[0]}, 400 if error else 200
+
+
+def folders_api(body):
+    """{"add": name}, {"rename": name, "to": new name} or {"remove": name}."""
+    if "add" in body:
+        return folder_result(add_folder(str(body["add"])))
+    if "rename" in body:
+        return folder_result(rename_folder(str(body["rename"]), str(body.get("to", ""))))
+    if "remove" in body:
+        return folder_result(remove_folder(str(body["remove"])))
+    return folder_result("expected add, rename or remove")
+
+
+def subscription_folder_api(body):
+    """{"url": subscription, "folder": name, or "" or null for none}."""
+    folder = body.get("folder")
+    return folder_result(set_subscription_folder(str(body.get("url", "")), str(folder) if folder else None))
 
 
 def subscribe_api(body):
     error = subscribe(str(body.get("url", "")))
     return ok(not error, 400, error=error)
-
-
-def subscription_tags_api(body):
-    tags = body.get("tags", [])
-    return with_status(set_subscription_tags(str(body.get("url", "")), [str(t) for t in tags] if isinstance(tags, list) else [str(tags)]))
 
 
 def mark_red_api(body):
@@ -1996,14 +2170,16 @@ def jellyfin_play_api(query):
 
 FEED_APIS = ("/api/feed", "/api/post", "/api/subscription")
 GET_APIS = {
-    "/api/subscriptions": lambda query: ({"subscriptions": subscription_status(), "interval_minutes": feed_interval / 60}, 200),
+    "/api/subscriptions": lambda query: ({"subscriptions": subscription_status(), "folders": read_folders()[0],
+                                          "interval_minutes": feed_interval / 60}, 200),
     "/api/settings": lambda query: (settings(), 200),
     "/api/jellyfin/play": jellyfin_play_api,
 }
 POST_APIS = {
     "/api/links": lambda body: ok(add_link(str(body.get("url", ""))), 400),
     "/api/subscriptions": subscribe_api,
-    "/api/subscriptions/tags": subscription_tags_api,
+    "/api/subscriptions/folder": subscription_folder_api,
+    "/api/folders": folders_api,
     "/api/subscriptions/remove": lambda body: with_status(unsubscribe(str(body.get("url", "")))),
     "/api/subscriptions/check": lambda body: with_status(check_subscription(str(body.get("url", "")))),
     "/api/subscriptions/red": mark_red_api,

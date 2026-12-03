@@ -74,7 +74,7 @@ const SETTINGS = [
   { group: "similarity", measure: true, key: "similar_series_percent", label: "Same series", after: "% alike",
     hint: "Used instead for posts in one series, when higher." },
   { group: "similarity", measure: true, key: "similar_folder_percent", label: "Same folder", after: "% alike",
-    hint: "For posts from two subscriptions in the same folder, whenever they were published. Put a subscription in a folder with a folder:name tag; it can be in one." },
+    hint: "For posts from two subscriptions in the same folder, whenever they were published. Make folders on the Subscriptions page." },
   { group: "similarity", measure: true, key: "similar_days", label: "Publish window", before: "alike within", after: "days" },
   { group: "similarity", measure: true, key: "similar_publish_weight", label: "Publish time weight", after: "",
     hint: "Within one subscription." },
