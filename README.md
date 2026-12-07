@@ -455,12 +455,12 @@ last opened an item. A ranker returns reasons with points, such as
 
 All scoring terms add their configured signed points; negative values subtract points. Similarity weights, time windows and counts remain nonnegative. The default, `score`, adds up these points. With the default settings:
 
-- +30 for **next up**: the post after the one you opened most recently in its subscription. That's
+- 0 for **next up**: the post after the one you opened most recently in its subscription. That's
   the next part of its series (see below) or, if it has none, the post published next. Jellyfin
   series go in episode order.
-- −30 for anything you've opened, including next up
+- −3 for anything you've opened, including next up
 - 0 if nothing from its subscription has been opened yet, such as one you just subscribed to
-- −30 for a later part of a series when you haven't opened anything before it (see below)
+- 0 for a later part of a series when you haven't opened anything before it (see below)
 - 0 (off) × the **sum** over everything you opened recently of similarity × the fraction of the 24-hour window remaining since opening; each match contributes on its own, not just the strongest (see below)
 - 0 for its media type: video (YouTube, Jellyfin, NRK TV, pages with a video file), audio (podcast episodes and
   other audio files, see Podcasts and audio), image (a link straight to a picture) or article (anything else). Each has its own setting, which may be negative, to favor or hold back that type.
@@ -546,11 +546,11 @@ The similarity penalty fades linearly to zero over 24 hours, updated in whole ho
 recently opened match adds its own similarity × remaining fraction, so the penalty is the sum
 over all of them: two 50% matches opened 12 hours ago together cost the same as one 100% match
 done. With Like something opened at −40, after you
-watch a video, its channel's next one (published a week later) starts at next up 30 − 35.2;
+watch a video, its channel's next one (published a week later) starts at −35.2 (next up adds 0 by default);
 after 12 hours, that penalty is only 17.6. These examples use the default 50% subscription base
 and publish-time-only measured similarity.
-Something you've opened then starts at −70 (−30 for opened and −40 for being like itself),
-reaches −50 after 12 hours, and −30 after 24 hours. Both similarity penalties are 0, so off, by
+Something you've opened then starts at −43 (−3 for opened and −40 for being like itself),
+reaches −23 after 12 hours, and −3 after 24 hours. Both similarity penalties are 0, so off, by
 default.
 
 The feed is built from the top down, choosing the highest current score after accounting for

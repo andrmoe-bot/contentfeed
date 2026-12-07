@@ -72,8 +72,8 @@ DEFAULT = "score"
 # Terms of the "score" ranker, in points. These are the defaults; you can change them in the feed's score panel, and server.py keeps your
 # values in settings.json. Not every term is a weight: bonuses are flat points, and windows, counts and the event lead time are durations.
 DEFAULT_TERMS = {
-    "next_up_bonus": 30,  # the post after the one you opened most recently in a subscription
-    "seen_bonus": -30,  # items you've opened; below 0 puts them under unopened ones
+    "next_up_bonus": 0,  # the post after the one you opened most recently in a subscription
+    "seen_bonus": -3,  # items you've opened; below 0 puts them under unopened ones
     "new_sub_bonus": 0,  # for posts from a subscription you've never opened anything from
     "similar_penalty": 0,  # added per 100% combined similarity to what you opened recently (see similarity):
     "similar_hours": 24,  # penalty fades linearly to zero this many hours after opening
@@ -83,10 +83,10 @@ DEFAULT_TERMS = {
     "similar_publish_weight": 1,  # relative weight of publication-time similarity
     "similar_length_weight": 0,  # relative weight of duration similarity; 0 keeps the old behavior
     "similar_days": 30,  # posts from the same subscription are alike if published within this many days
-    "series_penalty": -30,  # added to a later part of a series when you haven't opened anything before it
+    "series_penalty": 0,  # added to a later part of a series when you haven't opened anything before it
     "above_similarity_penalty": 0,  # added per 100% similarity to each post above it
     "event_lead_minutes": 0,  # a mode turns on this many minutes before an event it's on for
-    "task_deadline_bonus": 200,  # maximum points for a task due now
+    "task_deadline_bonus": 20,  # maximum points for a task due now
     "task_deadline_days": 30,  # the deadline points ramp up from 0 this many days before the deadline
     "task_bonus": 0,  # fixed points added to every task
     "task_priority_bonus": 0,  # points for a priority-1 task, scaled down to 1/9 of them at priority 9

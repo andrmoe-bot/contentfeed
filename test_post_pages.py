@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import ranking
 import server
+from test_ranking import OLD_POINTS
 
 
 class PostPageTests(unittest.TestCase):
@@ -27,7 +28,7 @@ class PostPageTests(unittest.TestCase):
         stack.enter_context(patch.object(server, 'state_version', 0))
         stack.enter_context(patch.object(server, 'schedule'))
         stack.enter_context(patch.object(server, 'schedule_subscription'))
-        stack.enter_context(patch.object(ranking, 'TERMS', dict(ranking.DEFAULT_TERMS)))
+        stack.enter_context(patch.object(ranking, 'TERMS', dict(ranking.DEFAULT_TERMS, **OLD_POINTS)))
         # One mode, on whatever the calendar holds, whose settings are ranking.TERMS.
         stack.enter_context(patch.object(server, "modes", [{"name": "Normal", "when": dict.fromkeys(server.SITUATIONS, True),
                                                       "terms": ranking.TERMS}]))

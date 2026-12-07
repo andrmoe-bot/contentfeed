@@ -9,7 +9,9 @@ import ranking
 
 NOW = 2_000_000
 # These tests were written with both similarity penalties and page-load fetching on; they're off by default.
-TERMS_ON = dict(ranking.DEFAULT_TERMS, similar_penalty=-40, above_similarity_penalty=-15)
+# They also keep the opened, next-up, series and deadline points from before those defaults were lowered.
+OLD_POINTS = dict(seen_bonus=-30, next_up_bonus=30, series_penalty=-30, task_deadline_bonus=200)
+TERMS_ON = dict(ranking.DEFAULT_TERMS, similar_penalty=-40, above_similarity_penalty=-15, **OLD_POINTS)
 
 
 def item(url, sub=None, age=None, date=NOW):
