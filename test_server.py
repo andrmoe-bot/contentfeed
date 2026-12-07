@@ -255,12 +255,12 @@ class FeedCacheTests(ServerCase):
         old = dict(ranking.DEFAULT_TERMS)
         for key in ("green_points", "white_points", "red_points"):
             del old[key]
-        for green, expected in ((0, 10), (25, 25)):
+        for green, expected in ((0, 1), (25, 25)):
             with self.subTest(green=green):
                 server.save_json(server.SETTINGS_FILE, {"version": 1, "terms": dict(old, green_bonus_points=green)})
                 server.load_settings()
                 self.assertEqual((server.terms_for("Normal")["green_points"], server.terms_for("Normal")["white_points"], server.terms_for("Normal")["red_points"]),
-                                 (expected, -50, -1000))
+                                 (expected, -5, -100))
 
     def test_settings_are_saved_with_their_version_and_served_with_limits(self):
         self.assertIsNone(server.save_settings(dict(ranking.DEFAULT_TERMS, task_bonus=5)))

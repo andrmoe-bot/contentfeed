@@ -40,7 +40,7 @@ class ModeChangeTermTests(unittest.TestCase):
     def test_running_past_the_mode_change_costs_points_per_minute(self):
         post = dict(item("post", "feed"), estimated_minutes=45, past_mode_change=15)
         reasons = dict(ranking.score(post, NOW, LEAD_30))
-        self.assertEqual(reasons["runs 15 minutes past the mode change"], -300)
+        self.assertEqual(reasons["runs 15 minutes past the mode change"], -30)
         off = dict(LEAD_30, past_mode_change_per_minute=0)
         self.assertFalse(any("past the mode change" in label for label, _ in ranking.score(post, NOW, off)))
         fits = dict(post, past_mode_change=None)

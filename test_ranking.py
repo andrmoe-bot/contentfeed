@@ -65,7 +65,7 @@ class ViewedPenaltyTests(unittest.TestCase):
 
 class TagTests(unittest.TestCase):
     def test_each_tag_only_adds_its_points(self):
-        defaults = {"green": 10, "white": -50, "red": -1000}
+        defaults = {"green": 1, "white": -5, "red": -100}
         for tag, points in defaults.items():
             for age in (None, 48):
                 with self.subTest(tag=tag, age=age):
@@ -81,7 +81,7 @@ class TagTests(unittest.TestCase):
 
     def test_tasks_get_tag_points_too(self):
         task = dict(item('task'), calendar_kind='task', color='red')
-        self.assertEqual(ranking.score(task, NOW, TERMS_ON)[-1], ("tagged “don't show again”", -1000))
+        self.assertEqual(ranking.score(task, NOW, TERMS_ON)[-1], ("tagged “don't show again”", -100))
 
 
 class AgeTests(unittest.TestCase):

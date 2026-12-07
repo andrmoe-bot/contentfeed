@@ -90,9 +90,9 @@ DEFAULT_TERMS = {
     "task_deadline_days": 30,  # the deadline points ramp up from 0 this many days before the deadline
     "task_bonus": 0,  # fixed points added to every task
     "task_priority_bonus": 0,  # points for a priority-1 task, scaled down to 1/9 of them at priority 9
-    "green_points": 10,  # the tags on each card (see TAGS)
-    "white_points": -50,
-    "red_points": -1000,
+    "green_points": 1,  # the tags on each card (see TAGS)
+    "white_points": -5,
+    "red_points": -100,
     "youtube_shorts_bonus": 0,
     "video_bonus": 0,  # for each media type (see media_type); below 0 is a penalty
     "audio_bonus": 0,
@@ -103,7 +103,7 @@ DEFAULT_TERMS = {
     "middle_author_points": 0,  # for a paper whose authors you follow are all neither first nor last author
     "middle_author_min_count": 4,  # ...when it has at least this many authors
     "age_per_year": 0,  # signed points per fractional 365-day year since publication (or addition for links)
-    "past_mode_change_per_minute": -20,  # signed points per minute a post would run past the next mode change
+    "past_mode_change_per_minute": -2,  # signed points per minute a post would run past the next mode change
     "post_limit": 10_000_000,  # most posts the feed shows; the maximum (LIMIT) means no limit, 0 an empty feed
 }
 TERMS = dict(DEFAULT_TERMS)
