@@ -95,6 +95,23 @@ function colorDots(item) {
   }));
 }
 
+// A next up post's card has a button to stop it being next up. It's next up again only if you open
+// another post that makes it so.
+async function notNextUp(item) {
+  item = latest(item);
+  item.next_after = null;
+  for (const c of cards.values()) if (c.url === item.url) showViewState(c.el, item);
+  await post("/api/not-next-up", { url: item.url }).catch(() => {});
+  load();
+}
+
+function notNextUpButton(item) {
+  if (!item.next_after) return null;
+  const button = el("button", { type: "button", class: "not-next-up", title: `Stop showing this as next up after “${item.next_after}”` }, "Not next up");
+  button.addEventListener("click", () => notNextUp(item));
+  return button;
+}
+
 // Rebuilding the playing card replaces its player with the play button, which stops playback.
 function stopPlayback() {
   if (!playingCard) return;
@@ -290,7 +307,7 @@ function card(item) {
 // The score, color and last-viewed line change without rebuilding the card, so a playing video keeps playing.
 function showViewState(art, item) {
   const text = item.last_viewed ? `Viewed ${ago(item.last_viewed)}` : "";
-  art.querySelector(".viewed").replaceChildren(el("span", {}, text), colorDots(item));
+  art.querySelector(".viewed").replaceChildren(...[el("span", {}, text), notNextUpButton(item), colorDots(item)].filter(Boolean));
   const old = art.querySelector(".why"), details = why(item);
   if (old.outerHTML === details.outerHTML) return;
   details.open = old.open;
@@ -657,7 +674,8 @@ async function fetchFeed({ reorder = false, more = false } = {}) {
 // place. Cards the answer leaves out (such as posts past the mode change) keep what they had.
 function refreshCards(fresh) {
   const byUrl = new Map(fresh.map((it) => [it.url, it]));
-  for (const item of shown) {
+  // A post can have a card in two groups, such as Next up and All posts, each with its own copy.
+  for (const item of new Set([...shown, ...[...cards.values()].map((c) => c.item)])) {
     const now = byUrl.get(item.url);
     if (now) for (const k of VIEW_FIELDS) item[k] = now[k];
   }
