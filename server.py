@@ -125,6 +125,7 @@ cache: dict[str, dict] = {}
 added: dict[str, float] = {}  # url -> unix time the server first saw the link
 viewed: dict[str, float] = {}  # url -> unix time you last opened it
 colors: dict[str, str] = {}  # url -> the tag you gave it (see ranking.TAGS); most items have none
+not_next_up: dict[str, float] = {}  # url -> unix time you said it isn't next up (see series_state)
 # Modes, each with its own settings, saved in settings.json. With no mode on, the feed is empty.
 def starting_modes() -> list[dict]:
     """The modes before you change any: Normal, with the default settings, on in free time."""
@@ -247,11 +248,11 @@ def load_json(path: Path) -> dict:
 
 def save_state(*, affects_feed: bool = True):
     """Save what you did with each item to state.json, as
-    {"version": 1, "items": {url: {"added": time, "viewed": time, "color": tag}}},
+    {"version": 1, "items": {url: {"added": time, "viewed": time, "color": tag, "not_next_up": time}}},
     each field only when it has a value."""
     with lock:
         items: dict[str, dict] = {}
-        for field, values in (("added", added), ("viewed", viewed), ("color", colors)):
+        for field, values in (("added", added), ("viewed", viewed), ("color", colors), ("not_next_up", not_next_up)):
             for url, value in values.items():
                 items.setdefault(url, {})[field] = value
     save_json(STATE_FILE, {"version": 1, "items": items}, affects_feed=affects_feed)
@@ -260,7 +261,7 @@ def save_state(*, affects_feed: bool = True):
 def load_state():
     """Read state.json, or the files it replaced, which are kept as .bak once it's written."""
     skipped: dict[str, float] = {}
-    maps = {"added": added, "viewed": viewed, "skipped": skipped, "color": colors}
+    maps = {"added": added, "viewed": viewed, "skipped": skipped, "color": colors, "not_next_up": not_next_up}
     if STATE_FILE.exists():
         for url, fields in load_json(STATE_FILE).get("items", {}).items():
             for field, value in fields.items():
@@ -883,6 +884,7 @@ def unsubscribe(url: str) -> bool:
         for post in posts:
             viewed.pop(post, None)
             colors.pop(post, None)
+            not_next_up.pop(post, None)
     save_json(FEED_CACHE_FILE, subscriptions)
     save_state()
     return True
@@ -975,6 +977,17 @@ def update_video_metadata(video: str):
 
 def schedule_video_metadata(video: str):
     submit_once(update_video_metadata, video, site="www.youtube.com")
+
+
+def set_not_next_up(url: str) -> bool:
+    """Stop url being next up, until you open another post that makes it next up again. Opening it
+    doesn't change this. Only for items in the feed."""
+    if not is_known(url):
+        return False
+    with lock:
+        not_next_up[url] = time.time()
+    save_state()
+    return True
 
 
 def set_color(url: str, color: str) -> bool:
@@ -1380,7 +1393,8 @@ def series_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
     - next up, as {its url: the opened post's title}: for each subscription, the post after the one
       you opened most recently: the next part of its series, or else the next published. A subscription
       whose posts belong to series of their own, such as a Jellyfin server's TV shows, has a next post
-      in each series, in episode order.
+      in each series, in episode order. A post you said isn't next up stays off until you open a
+      post after you said so that makes it next up again.
     - later parts of a series none of whose earlier parts you've opened, as {url: the first part's title}.
     See series.py for what makes a series."""
     next_up, unstarted = {}, {}
@@ -1390,10 +1404,10 @@ def series_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
             posts, prev = group["posts"], group["prev"]
             opened = [(t, i) for i, p in enumerate(posts) if (t := viewed.get(p["url"]))]
             if opened:
-                i = max(opened)[1]
+                t, i = max(opened)
                 after = [p for p in posts if prev.get(p["url"]) is posts[i]]
                 nxt = after[0] if after else posts[i - 1] if i > 0 else None
-                if nxt:
+                if nxt and not_next_up.get(nxt["url"], 0) <= t:
                     next_up.setdefault(nxt["url"], posts[i]["title"] or posts[i]["url"])
             # For each part: (the series' first part, whether it or anything before it was opened)
             state = {}
@@ -2184,6 +2198,7 @@ POST_APIS = {
     "/api/subscriptions/check": lambda body: with_status(check_subscription(str(body.get("url", "")))),
     "/api/subscriptions/red": mark_red_api,
     "/api/viewed": lambda body: ok(set_viewed(str(body.get("url", "")))),
+    "/api/not-next-up": lambda body: ok(set_not_next_up(str(body.get("url", "")))),
     "/api/color": lambda body: ok(set_color(str(body.get("url", "")), str(body.get("color", "")))),
     "/api/settings": settings_api,
     "/api/modes": modes_api,

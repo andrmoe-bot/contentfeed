@@ -22,7 +22,7 @@ class PostPageTests(unittest.TestCase):
         root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         for name in ('LINKS_FILE', 'FEEDS_FILE', 'STATE_FILE'):
             stack.enter_context(patch.object(server, name, root / name))
-        for name in ('subscriptions', 'cache', 'added', 'viewed', 'colors', 'ranked_cache'):
+        for name in ('subscriptions', 'cache', 'added', 'viewed', 'colors', 'not_next_up', 'ranked_cache'):
             stack.enter_context(patch.object(server, name, {}))
         stack.enter_context(patch.object(server, 'pending', set()))
         stack.enter_context(patch.object(server, 'state_version', 0))
@@ -140,6 +140,25 @@ class PostPageTests(unittest.TestCase):
         server.ranked_cache.clear()
         page = server.feed('score', 300, subscription_url=self.sub)
         self.assertEqual(set(self.urls(page['next_up'])), {s1[1]['url'], s2[0]['url']})
+
+    def test_not_next_up_lasts_until_you_open_another_post(self):
+        s1 = [dict(url=f'https://example.com/s1/{i}', series='S1', episode=[1, i],
+                   title=f'Show 1 Ep {i}', first_seen=100, published=i * 100) for i in (3, 2, 1)]
+        server.subscriptions[self.sub]['items'] = s1
+        next_up = lambda: self.urls(server.feed('score', 300, subscription_url=self.sub)['next_up'])
+        server.viewed[s1[2]['url']] = 100  # Ep 1
+        self.assertEqual(next_up(), [s1[1]['url']])
+        self.assertFalse(server.set_not_next_up('https://example.com/missing'))
+        with patch.object(server.time, 'time', return_value=200):
+            self.assertTrue(server.set_not_next_up(s1[1]['url']))
+        self.assertEqual(next_up(), [])
+        self.assertEqual(json.loads(server.STATE_FILE.read_text())['items'][s1[1]['url']], {'not_next_up': 200})
+        server.not_next_up.clear()
+        server.load_state()
+        self.assertEqual(server.not_next_up, {s1[1]['url']: 200})
+        server.viewed[s1[2]['url']] = 300  # Ep 1 again: Ep 2 is next up again
+        server.ranked_cache.clear()
+        self.assertEqual(next_up(), [s1[1]['url']])
 
     def test_numbered_series_order_and_similarity(self):
         page = self.page()

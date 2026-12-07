@@ -457,7 +457,8 @@ All scoring terms add their configured signed points; negative values subtract p
 
 - 0 for **next up**: the post after the one you opened most recently in its subscription. That's
   the next part of its series (see below) or, if it has none, the post published next. Jellyfin
-  series go in episode order.
+  series go in episode order. A next up post's card has a **Not next up** button: the post stops
+  being next up until you open another post that makes it next up again.
 - −3 for anything you've opened, including next up
 - 0 if nothing from its subscription has been opened yet, such as one you just subscribed to
 - 0 for a later part of a series when you haven't opened anything before it (see below)
