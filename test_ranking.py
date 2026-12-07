@@ -9,7 +9,9 @@ import ranking
 
 NOW = 2_000_000
 # These tests were written with both similarity penalties and page-load fetching on; they're off by default.
-TERMS_ON = dict(ranking.DEFAULT_TERMS, similar_penalty=-40, above_similarity_penalty=-15)
+# They also keep the opened, next-up, series and deadline points from before those defaults were lowered.
+OLD_POINTS = dict(seen_bonus=-30, next_up_bonus=30, series_penalty=-30, task_deadline_bonus=200)
+TERMS_ON = dict(ranking.DEFAULT_TERMS, similar_penalty=-40, above_similarity_penalty=-15, **OLD_POINTS)
 
 
 def item(url, sub=None, age=None, date=NOW):
@@ -63,7 +65,7 @@ class ViewedPenaltyTests(unittest.TestCase):
 
 class TagTests(unittest.TestCase):
     def test_each_tag_only_adds_its_points(self):
-        defaults = {"green": 10, "white": -50, "red": -1000}
+        defaults = {"green": 1, "white": -5, "red": -100}
         for tag, points in defaults.items():
             for age in (None, 48):
                 with self.subTest(tag=tag, age=age):
@@ -79,7 +81,7 @@ class TagTests(unittest.TestCase):
 
     def test_tasks_get_tag_points_too(self):
         task = dict(item('task'), calendar_kind='task', color='red')
-        self.assertEqual(ranking.score(task, NOW, TERMS_ON)[-1], ("tagged “don't show again”", -1000))
+        self.assertEqual(ranking.score(task, NOW, TERMS_ON)[-1], ("tagged “don't show again”", -100))
 
 
 class AgeTests(unittest.TestCase):

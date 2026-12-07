@@ -172,7 +172,7 @@ also in `links.txt` or another subscription), so subscribing again starts afresh
 subscription by editing `feeds.txt` keeps that history.
 
 To catch up on a subscription without its back catalog, "Tag posts older than" tags every post
-published before that age "don't show again" (red), so they get its points (−1000 by default). Months
+published before that age "don't show again" (red), so they get its points (−100 by default). Months
 count as 30 days and years as 365. Posts you've already tagged keep their tag, and posts without a
 date are left alone. It can't be undone in one step: click the red dot on a post in the feed to remove
 its tag.
@@ -382,9 +382,9 @@ the one playing in another card.
 
 Each card has three dots in its bottom corner, each showing the points it adds:
 
-- **green, "show again soon"**: +10 by default
-- **white, "maybe later"**: −50 by default
-- **red, "don't show again"**: −1000 by default
+- **green, "show again soon"**: +1 by default
+- **white, "maybe later"**: −5 by default
+- **red, "don't show again"**: −100 by default
 
 A tag only adds its points to the item's score; change them in the score panel (see Ranking). Tagging
 an item doesn't count as opening it, so it neither gets the "seen" points nor makes the post after it
@@ -416,9 +416,9 @@ time ends when it begins. Free time itself doesn't use a lead time.
 
 While the calendar is set to change the mode (see when below), a post whose estimated length would run
 past the change gets the mode's **Past the mode change** points (under **Mode changes**) for each
-minute it would (−20 per minute by default, rounded up to whole minutes), so a post running 1 minute
+minute it would (−2 per minute by default, rounded up to whole minutes), so a post running 1 minute
 over drops a little and a two-hour film sinks to the bottom. With a Work mode on from 09:00, at 08:30
-a 45-minute video gets −300. Nothing is left out. Like the rest of the order, this is worked out
+a 45-minute video gets −30. Nothing is left out. Like the rest of the order, this is worked out
 when the feed is shown, not as time passes. The post you're viewing (the one you opened last) is
 exempt, so reloading while you watch doesn't push it down. Posts without an estimated length and
 tasks get no points, and neither does anything while you've picked a mode, as it doesn't change. To
@@ -455,32 +455,32 @@ last opened an item. A ranker returns reasons with points, such as
 
 All scoring terms add their configured signed points; negative values subtract points. Similarity weights, time windows and counts remain nonnegative. The default, `score`, adds up these points. With the default settings:
 
-- +30 for **next up**: the post after the one you opened most recently in its subscription. That's
+- 0 for **next up**: the post after the one you opened most recently in its subscription. That's
   the next part of its series (see below) or, if it has none, the post published next. Jellyfin
   series go in episode order.
-- −30 for anything you've opened, including next up
+- −3 for anything you've opened, including next up
 - 0 if nothing from its subscription has been opened yet, such as one you just subscribed to
-- −30 for a later part of a series when you haven't opened anything before it (see below)
+- 0 for a later part of a series when you haven't opened anything before it (see below)
 - 0 (off) × the **sum** over everything you opened recently of similarity × the fraction of the 24-hour window remaining since opening; each match contributes on its own, not just the strongest (see below)
 - 0 for its media type: video (YouTube, Jellyfin, NRK TV, pages with a video file), audio (podcast episodes and
   other audio files, see Podcasts and audio), image (a link straight to a picture) or article (anything else). Each has its own setting, which may be negative, to favor or hold back that type.
 - 0 per **minute away from the target content length** by default. Content length adds `weight × |estimated minutes − target minutes|`. Set a negative weight to favor content near the target, or a positive weight to favor content farther away. The target defaults to 0 minutes, preserving existing scores; both the weight and target are configurable in Settings. Runtime metadata is used where available; text is estimated at 200 words per minute (at least one minute). Feed text may be only an excerpt, and page estimates can include surrounding text. Unknown lengths have no adjustment. A post whose length or exact publication time is missing stays out of the main feed until its details have been fetched; the server fetches them in the background as soon as it sees the post, and the status line says how many posts are waiting ("3 posts waiting for details"). If the details turn out to be unavailable, the post stays out, and is fetched again every six hours; its subscription's page lists it under "Missing details", and the Subscriptions page counts it. Tasks, Jellyfin and Google Scholar posts, whose details can't be fetched, enter at once. A podcast episode's page isn't fetched, since its text would give a reading time, but an audio file that is a post's own address is (see Podcasts and audio). Fetches wait in a queue per site and run one request at a time per site, so a site with many posts to fetch doesn't hold up others. When a page of the site loads, the posts it shows that are still incomplete (on a subscription's or a post's page) are fetched again if they weren't in the last six hours. YouTube updates fetch runtime and exact publication time together. Unavailable data stays unknown and recent attempts are skipped for six hours.
 - 0 (off) for a **middle author** paper: one in the feed for an author you follow (see Authors) who is
   neither its first nor its last author, when it has at least 4 authors (a second setting). In many fields the
-  first author did most of the work and the last led it, so −1000 drops papers the author only helped on, like
-  the red tag. Where several authors you follow wrote it, each must be in the middle. Names are matched by surname and
+  first author did most of the work and the last led it, so a negative value holds back papers the author only
+  helped on. Where several authors you follow wrote it, each must be in the middle. Names are matched by surname and
   first initial, ignoring case and accents. arXiv lists every author; Google Scholar's profile page shows only
   the first few, then "...", so any shown author but the first is in the middle, and an author it leaves out
   isn't counted. Neither is a paper from before this setting existed, until its feed is checked again, nor a
   field that lists authors alphabetically, where the place says nothing.
-- +10 if tagged "show again soon" (green), −50 if "maybe later" (white), −1000 if "don't show again" (red)
+- +1 if tagged "show again soon" (green), −5 if "maybe later" (white), −100 if "don't show again" (red)
 - 0 (off) × the **sum of similarities to posts above it**. At −15, a 100% match contributes −15,
   a 50% match contributes −7.5, and two 50% matches contribute −15 together. It uses the same
   publish-time and content-length weights as recent-view similarity, without a viewing-time fade.
   Different subscriptions match only through a folder (see below). “Similar posts above” replaces the fixed repeat penalty;
   existing saved repeat amounts are carried over to the new setting.
 
-- −20 per minute a post would run past the next mode change, while the calendar is set to change it (see Modes)
+- −2 per minute a post would run past the next mode change, while the calendar is set to change it (see Modes)
 
 Equal scores are ordered unopened first, then newest first, so with nothing else going on the
 feed is newest first.
@@ -546,11 +546,11 @@ The similarity penalty fades linearly to zero over 24 hours, updated in whole ho
 recently opened match adds its own similarity × remaining fraction, so the penalty is the sum
 over all of them: two 50% matches opened 12 hours ago together cost the same as one 100% match
 done. With Like something opened at −40, after you
-watch a video, its channel's next one (published a week later) starts at next up 30 − 35.2;
+watch a video, its channel's next one (published a week later) starts at −35.2 (next up adds 0 by default);
 after 12 hours, that penalty is only 17.6. These examples use the default 50% subscription base
 and publish-time-only measured similarity.
-Something you've opened then starts at −70 (−30 for opened and −40 for being like itself),
-reaches −50 after 12 hours, and −30 after 24 hours. Both similarity penalties are 0, so off, by
+Something you've opened then starts at −43 (−3 for opened and −40 for being like itself),
+reaches −23 after 12 hours, and −3 after 24 hours. Both similarity penalties are 0, so off, by
 default.
 
 The feed is built from the top down, choosing the highest current score after accounting for

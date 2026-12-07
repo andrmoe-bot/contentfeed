@@ -131,7 +131,8 @@ class SimilaritySettingsTests(unittest.TestCase):
                 self.assertNotIn('enrich_count', defaults)  # details are fetched for every page
                 self.assertEqual(defaults['task_bonus'], 0)
                 self.assertEqual(defaults['event_lead_minutes'], 0)
-                self.assertEqual(defaults['task_deadline_bonus'], 200)
+                self.assertEqual(defaults['task_deadline_bonus'], 20)
+                self.assertEqual((defaults['next_up_bonus'], defaults['series_penalty'], defaults['seen_bonus']), (0, 0, -3))
                 for key in ('similar_penalty', 'above_similarity_penalty', 'task_priority_bonus'):
                     self.assertEqual(defaults[key], 0, key)  # off unless you turn them on
                 self.assertIsNone(candidate()['similar'])
