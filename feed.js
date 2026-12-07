@@ -545,8 +545,11 @@ function lazyDetails(attrs, summary, children) {
   return details;
 }
 
+// Biggest contribution first, bonus or penalty alike; ties keep the ranker's order.
 function scoreRows(item) {
-  const rows = item.reasons.filter((r) => r.points !== 0).map((r) => el("tr", {},
+  const reasons = item.reasons.filter((r) => r.points !== 0)
+    .sort((a, b) => Math.abs(b.points) - Math.abs(a.points));
+  const rows = reasons.map((r) => el("tr", {},
     el("td", { class: "points" }, fmtPoints(r.points)),
     el("td", {}, el("div", { class: "reason-label" },
         r.label.startsWith("similarity to ") ? "Similar posts above"
