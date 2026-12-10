@@ -21,12 +21,11 @@ class CalendarScoringTests(unittest.TestCase):
     def test_task_priority_is_a_multiple_of_the_priority_and_defaults_to_off(self):
         self.assertEqual(ranking.DEFAULT_TERMS["task_priority_bonus"], 0)
         terms = dict(TERMS_ON, task_deadline_bonus=0, task_priority_bonus=10)
-        for priority, expected in ((1, 10), (5, 50), (9, 90), (None, 0), (0, 0)):
+        for priority, expected in ((1, 10), (5, 50), (9, 90)):
             task = dict(item("task"), calendar_kind="task", priority=priority)
-            reasons = ranking.score(task, NOW, terms)
-            self.assertEqual(sum(points for _, points in reasons), expected)
-            if expected:
-                self.assertEqual(reasons, [(f"priority {priority}", expected)])
+            self.assertEqual(ranking.score(task, NOW, terms), [(f"priority {priority}", expected)])
+        for task in (dict(item("task"), calendar_kind="task", priority=None), dict(item("task"), calendar_kind="task")):
+            self.assertEqual(ranking.score(task, NOW, terms), [("no priority, counted as 9", 90)])
         task = dict(item("task"), calendar_kind="task", priority=1)
         self.assertEqual(ranking.score(task, NOW, TERMS_ON), [])
         self.assertEqual(ranking.score(task, NOW, dict(terms, task_priority_bonus=-10)), [("priority 1", -10)])
