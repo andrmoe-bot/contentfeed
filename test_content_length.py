@@ -70,3 +70,16 @@ class ContentLengthTests(unittest.TestCase):
             result = feeds.video_metadata('abc')
         self.assertEqual(result['estimated_minutes'], 2)
         self.assertEqual(result['published'], feeds.parse_date('2020-01-01'))
+
+    def test_watch_page_of_a_stream_that_hasnt_started_says_upcoming(self):
+        import io
+        from unittest.mock import patch
+        import feeds
+        body = (b'<meta itemprop="datePublished" content="2016-09-11">'
+                b'{"videoDetails":{"videoId":"abc","title":"Live Stream","lengthSeconds":"0",'
+                b'"isLiveContent":true,"isUpcoming":true}}')
+        with patch.object(feeds, 'open_url', return_value=io.BytesIO(body)):
+            result = feeds.video_metadata('abc')
+        self.assertEqual(result, {'published': feeds.parse_date('2016-09-11'), 'upcoming': True})
+        with patch.object(feeds, 'open_url', return_value=io.BytesIO(body.replace(b'"0"', b'"5400"'))):
+            self.assertNotIn('upcoming', feeds.video_metadata('abc'))

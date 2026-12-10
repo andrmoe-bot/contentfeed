@@ -589,10 +589,14 @@ def older_videos(feed_url: str, limit: int = MAX_OLDER_VIDEOS) -> list[dict]:
 
 
 YT_DATE = re.compile(rb'itemprop="datePublished" content="([^"]+)"')
+# A live stream that hasn't started, such as a channel's standing "Live Stream" slot: its videoDetails
+# say isUpcoming, and it has no runtime until it has been streamed.
+YT_UPCOMING = re.compile(rb'"videoDetails":\{"videoId":"[\w-]+".{0,20000}?"isUpcoming":true', re.S)
 
 
 def video_metadata(video_id: str) -> dict:
-    """Read exact publication time and runtime together from one watch-page request."""
+    """Read exact publication time and runtime together from one watch-page request, and
+    {"upcoming": True} for a live stream that hasn't started."""
     result = {}
     try:
         with open_url(f"https://www.youtube.com/watch?v={video_id}&hl=en", "text/html") as r:
@@ -610,6 +614,8 @@ def video_metadata(video_id: str) -> dict:
                 # Don't stop at the date: runtime may be in a later chunk.
                 if len(result) == 2:
                     break
+            if "estimated_minutes" not in result and YT_UPCOMING.search(page):
+                result["upcoming"] = True
     except OSError:
         pass
     return result

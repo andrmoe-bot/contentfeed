@@ -424,8 +424,9 @@ def merge_posts(old: list[dict], new: list[dict], now: float) -> list[dict]:
     for p in new:
         if not p.get("estimated_minutes") and merged.get(post_key(p), {}).get("estimated_minutes"):
             p = {**p, "estimated_minutes": merged[post_key(p)]["estimated_minutes"]}
-        if merged.get(post_key(p), {}).get("video_metadata_checked"):
-            p = {**p, "video_metadata_checked": merged[post_key(p)]["video_metadata_checked"]}
+        for field in ("video_metadata_checked", "upcoming"):
+            if merged.get(post_key(p), {}).get(field):
+                p = {**p, field: merged[post_key(p)][field]}
         merged[post_key(p)] = {**p, "first_seen": first_seen.get(post_key(p), now)}
     posts = sorted(merged.values(), key=post_date, reverse=True)
     return posts[:MAX_POSTS_KEPT]
@@ -653,7 +654,7 @@ def subscription_status() -> list[dict]:
         folder_of = read_folders()[1]
         next_up_map, _ = series_state(subs)
         for url in subs:
-            s = subscriptions.get(url, {})
+            s = listed(subscriptions.get(url, {}))
             dates = [post_date(it) for it in s.get("items", [])]
             states = [view_state(u) for u in {p["url"] for p in s.get("items", [])}]
             next_up_count = sum(1 for p in s.get("items", []) if p["url"] in next_up_map)
@@ -924,7 +925,7 @@ def known_urls() -> set[str]:
     subs = read_entries(FEEDS_FILE)
     with lock:
         for sub_url in subs:
-            urls.update(post["url"] for post in subscriptions.get(sub_url, {}).get("items", []))
+            urls.update(post["url"] for post in listed(subscriptions.get(sub_url, {}))["items"])
     return urls
 
 
@@ -934,7 +935,7 @@ def is_known(url: str) -> bool:
         return True
     subs = read_entries(FEEDS_FILE)
     with lock:
-        return any(post["url"] == url for sub_url in subs for post in subscriptions.get(sub_url, {}).get("items", []))
+        return any(post["url"] == url for sub_url in subs for post in listed(subscriptions.get(sub_url, {}))["items"])
 
 
 def set_viewed(url: str) -> bool:
@@ -964,6 +965,10 @@ def update_video_metadata(video: str):
                 if post.get("youtube") != video:
                     continue
                 post["video_metadata_checked"] = now
+                if metadata.get("upcoming"):
+                    post["upcoming"] = True
+                else:
+                    post.pop("upcoming", None)
                 if metadata.get("estimated_minutes"):
                     post["estimated_minutes"] = metadata["estimated_minutes"]
                 if post.get("date_approx") and metadata.get("published"):
@@ -1011,7 +1016,7 @@ def mark_older_red(url: str, age: float) -> int | None:
         return None
     cutoff = time.time() - age
     with lock:
-        posts = [p["url"] for p in subscriptions.get(url, {}).get("items", [])
+        posts = [p["url"] for p in listed(subscriptions.get(url, {}))["items"]
                  if p["published"] and p["published"] < cutoff and p["url"] not in colors]
         for post in posts:
             colors[post] = "red"
@@ -1400,7 +1405,7 @@ def series_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
     next_up, unstarted = {}, {}
     started = set()
     for sub_url in subs:
-        for group in series.groups(subscriptions.get(sub_url, {})):
+        for group in series.groups(listed(subscriptions.get(sub_url, {}))):
             posts, prev = group["posts"], group["prev"]
             opened = [(t, i) for i, p in enumerate(posts) if (t := viewed.get(p["url"]))]
             if opened:
@@ -1430,7 +1435,7 @@ def last_opened(subs) -> dict[str, float]:
     """For each subscription you've opened a post of, when you last did. Call with lock held."""
     out = {}
     for sub_url in subs:
-        times = [t for p in subscriptions.get(sub_url, {}).get("items", []) if (t := viewed.get(p["url"]))]
+        times = [t for p in listed(subscriptions.get(sub_url, {}))["items"] if (t := viewed.get(p["url"]))]
         if times:
             out[sub_url] = max(times)
     return out
@@ -1461,8 +1466,9 @@ ranked_cache: dict[tuple, CachedRanking] = {}
 
 def missing_details(post: dict) -> bool:
     """Whether a post lacks its length or exact date, which keeps it out of the main feed. Tasks, Jellyfin
-    and Google Scholar posts never count as missing them: their details can't be fetched."""
-    if post.get("calendar_kind") or post.get("jellyfin") or post.get("scholar"):
+    and Google Scholar posts never count as missing them: their details can't be fetched, nor do live
+    streams that haven't started, which are left out everywhere (see upcoming_posts)."""
+    if post.get("calendar_kind") or post.get("jellyfin") or post.get("scholar") or post.get("upcoming"):
         return False
     return not post.get("estimated_minutes") or bool(post.get("date_approx"))
 
@@ -1472,7 +1478,7 @@ def details_job(post: dict, cached: dict) -> tuple[str, float] | None:
     it was last fetched, or 0 if never). None for a complete post, or one whose details can't be
     fetched (see missing_details). A podcast episode's page isn't fetched either, since its text would
     give a reading time, but an audio file that is the post's own address is, for the length in its header."""
-    if not missing_details(post) or (post.get("audio") and post["audio"] != post["url"]):
+    if not (missing_details(post) or post.get("upcoming")) or (post.get("audio") and post["audio"] != post["url"]):
         return None
     video = post.get("youtube") if post.get("kind") == "subscription" else None
     metadata = cached.get(post["url"], {})
@@ -1491,6 +1497,23 @@ def enrichment_key(post: dict, cached: dict, pending_keys: set, now: float) -> s
     if key in pending_keys or (checked and now - checked < 6 * 3600):
         return None
     return key
+
+
+def listed(s: dict) -> dict:
+    """A subscription without its live streams that haven't started, which count for nothing until
+    they have been streamed: they are on no page, in no count, series or next up (see upcoming_posts)."""
+    if not any(p.get("upcoming") for p in s.get("items", [])):
+        return {**s, "items": s.get("items", [])}
+    return {**s, "items": [p for p in s.get("items", []) if not p.get("upcoming")]}
+
+
+def upcoming_posts(subs: list[str]) -> list[dict]:
+    """The subscriptions' live streams that haven't started (see feeds.video_metadata). They have no
+    length, so they are left out of every page, and checked again like posts missing details, to enter
+    once they have been streamed."""
+    with lock:
+        return [{**p, "kind": "subscription"} for url in subs
+                for p in subscriptions.get(url, {}).get("items", []) if p.get("upcoming")]
 
 
 def enrich_posts(ranked: list[dict]):
@@ -1552,7 +1575,7 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
                 if reason not in reasons.setdefault(post["url"], []):
                     reasons[post["url"]].append(reason)
     for sub_url in subs:
-        s = subscriptions.get(sub_url, {})
+        s = listed(subscriptions.get(sub_url, {}))
         playlists_by_video = {}
         for playlist in s.get("youtube_playlists", []):
             for video in playlist["videos"]:
@@ -1661,8 +1684,9 @@ def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict | None = None, *
     ranked, waiting = ranking_for(ranker, terms, entries, subs, search, post_url, mode["until"], now, complete_only=main)
     # Posts left out of the main feed are fetched on every request, not only on page load, so they
     # enter it as soon as they can; enrich_posts skips those already queued.
-    if waiting:
-        enrich_posts(waiting)
+    # So are live streams that haven't started, which are on no page, to enter once streamed.
+    if to_fetch := [*waiting, *upcoming_posts(subs)]:
+        enrich_posts(to_fetch)
     if post_url is not None:
         return {**post_details(ranked.source, post_url, ranker, limit, terms, now, enrich=enrich, search=search), **context}
     # The post limit applies to the main feed, not to a subscription's page, where you browse its posts.
