@@ -1,0 +1,92 @@
+import time
+import unittest
+from unittest.mock import patch
+
+import server
+from test_server import ServerCase
+
+YEAR = 365 * 86400
+
+
+class TagRuleTests(ServerCase):
+    """Tagging a subscription's posts that meet a rule on one of their details."""
+
+    def setUp(self):
+        super().setUp()
+        now = time.time()
+        self.old_video = {"url": "https://www.youtube.com/watch?v=a", "title": "An Old Talk", "youtube": "a",
+                          "description": "About tides", "published": now - 3 * YEAR, "estimated_minutes": 90,
+                          "first_seen": now}
+        self.new_episode = {"url": "https://example.com/ep.mp3", "title": "New episode", "audio": "https://example.com/ep.mp3",
+                            "description": "", "published": now - 86400, "estimated_minutes": 30, "first_seen": now}
+        self.paper = {"url": "https://arxiv.org/abs/1", "title": "A paper", "description": "Tidal models",
+                      "authors": ["Ada Lovelace", "Alan Turing"], "published": None, "first_seen": now}
+        self.posts = [self.old_video, self.new_episode, self.paper]
+        server.subscriptions[self.url]["items"] = self.posts
+
+    def tag(self, field, op, value, color="red"):
+        body, status = server.tag_posts_api({"url": self.url, "field": field, "op": op, "value": value, "tag": color})
+        self.assertEqual(status, 200, body)
+        return body["marked"]
+
+    def tagged(self):
+        return {p["url"]: server.colors[p["url"]] for p in self.posts if p["url"] in server.colors}
+
+    def test_each_field_and_comparison(self):
+        cases = [
+            ("age", "over", YEAR, [self.old_video]),  # the paper has no date
+            ("age", "under", YEAR, [self.new_episode]),
+            ("length", "over", 60, [self.old_video]),  # the paper's length isn't known
+            ("length", "under", 60, [self.new_episode]),
+            ("title", "contains", "old", [self.old_video]),  # ignoring case
+            ("title", "lacks", "OLD", [self.new_episode, self.paper]),
+            ("description", "contains", "tid", [self.old_video, self.paper]),
+            ("description", "lacks", "tid", [self.new_episode]),  # an empty description has no text
+            ("author", "contains", "turing", [self.paper]),
+            ("author", "lacks", "turing", []),  # only the paper has an author list
+            ("address", "contains", "youtube.com", [self.old_video]),
+            ("type", "is", "audio", [self.new_episode]),
+            ("type", "isnt", "video", [self.new_episode, self.paper]),
+        ]
+        for field, op, value, expected in cases:
+            with self.subTest(field=field, op=op):
+                server.colors.clear()
+                self.assertEqual(self.tag(field, op, value), len(expected))
+                self.assertEqual(self.tagged(), {p["url"]: "red" for p in expected})
+
+    def test_chooses_the_tag(self):
+        self.tag("type", "is", "video", "white")
+        self.assertEqual(self.tagged(), {self.old_video["url"]: "white"})
+
+    def test_tagged_posts_keep_their_tag(self):
+        server.colors[self.old_video["url"]] = "green"
+        self.assertEqual(self.tag("length", "over", 0), 1)
+        self.assertEqual(self.tagged(), {self.old_video["url"]: "green", self.new_episode["url"]: "red"})
+
+    def test_length_from_the_page_cache(self):
+        del self.new_episode["estimated_minutes"]
+        server.cache[self.new_episode["url"]] = {"estimated_minutes": 45}
+        self.assertEqual(self.tag("length", "over", 40), 2)
+
+    def test_rejects_bad_rules(self):
+        for body in ({"field": "colour", "op": "is", "value": "x"},
+                     {"field": "age", "op": "contains", "value": "x"},
+                     {"field": "age", "op": "over", "value": "soon"},
+                     {"field": "length", "op": "under", "value": -1},
+                     {"field": "title", "op": "contains", "value": "  "},
+                     {"field": "type", "op": "is", "value": "podcast"},
+                     {"field": "title", "op": "contains", "value": "x", "tag": "blue"}):
+            with self.subTest(body=body):
+                _, status = server.tag_posts_api({"url": self.url, "tag": "red", **body})
+                self.assertEqual(status, 400)
+        self.assertEqual(server.colors, {})
+
+    def test_unknown_subscription(self):
+        body, status = server.tag_posts_api({"url": "https://elsewhere.example/feed", "field": "title",
+                                             "op": "contains", "value": "a", "tag": "red"})
+        self.assertEqual(status, 404)
+        self.assertEqual(server.colors, {})
+
+
+if __name__ == "__main__":
+    unittest.main()

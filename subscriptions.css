@@ -40,10 +40,12 @@ main { gap: 12px; width: 100%; box-sizing: border-box; }
 .addr a, .stats a { color: inherit; }
 .error { font-size: 13px; color: var(--error); overflow-wrap: anywhere; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.actions button, .red-edit button { padding: 6px 10px; font-size: 14px; }
-.red-edit { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 13px; color: var(--muted); }
-.red-edit input { width: 5em; padding: 6px 8px; }
-.red-edit select { padding: 6px 8px; font-size: 14px; }
+.actions button, .tag-edit button { padding: 6px 10px; font-size: 14px; }
+.tag-edit { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 13px; color: var(--muted); }
+.tag-edit input { width: 5em; padding: 6px 8px; }
+.tag-edit input[type="text"] { width: 10em; flex: none; }
+.tag-value { display: contents; }
+.tag-edit select { padding: 6px 8px; font-size: 14px; }
 button:disabled { opacity: .5; cursor: default; }
 button.danger { color: var(--error); }
 .empty { text-align: center; color: var(--muted); padding: 48px 0; }

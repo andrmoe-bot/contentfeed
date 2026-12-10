@@ -1004,17 +1004,89 @@ def set_color(url: str, color: str) -> bool:
     return True
 
 
-def mark_older_red(url: str, age: float) -> int | None:
-    """Tag the subscription's posts published more than age seconds ago red, except ones you've tagged.
-    Posts without a date are left alone. Returns how many turned red, or None if it isn't subscribed."""
+# Rules for tagging a subscription's posts at once, by their details: a field, a comparison and a value.
+# Numbers are compared by size (age in seconds since it was published, length in minutes), text by
+# whether it contains the value, ignoring case, and a post's type (see post_type) by equality.
+TAG_RULE_FIELDS = {"age": "number", "length": "number", "title": "text", "description": "text",
+                   "author": "text", "address": "text", "type": "type"}
+TAG_RULE_OPS = {"number": ("over", "under"), "text": ("contains", "lacks"), "type": ("is", "isnt")}
+POST_TYPES = ("video", "audio", "text")
+
+
+def post_type(post: dict) -> str:
+    """"video" for a YouTube post, "audio" for a podcast episode, otherwise "text"."""
+    return "video" if post.get("youtube") else "audio" if post.get("audio") else "text"
+
+
+def tag_rule(body: dict) -> dict | str:
+    """The rule {"field", "op", "value"} in a request, checked (see TAG_RULE_FIELDS), or what's wrong with it."""
+    field, op, value = body.get("field"), body.get("op"), body.get("value")
+    kind = TAG_RULE_FIELDS.get(field) if isinstance(field, str) else None
+    if not kind:
+        return f"field must be one of {', '.join(TAG_RULE_FIELDS)}"
+    if op not in TAG_RULE_OPS[kind]:
+        return f"op for {field} must be one of {', '.join(TAG_RULE_OPS[kind])}"
+    if kind == "number":
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            value = -1
+        if not 0 <= value < float("inf"):
+            return f"value for {field} must be a number, 0 or more"
+    elif kind == "type":
+        if value not in POST_TYPES:
+            return f"value for type must be one of {', '.join(POST_TYPES)}"
+    elif not isinstance(value, str) or not value.strip():
+        return f"value for {field} must be some text"
+    else:
+        value = value.strip()
+    return {"field": field, "op": op, "value": value}
+
+
+def post_field(post: dict, field: str, now: float):
+    """A post's value for a rule's field, or None when the post doesn't have it: posts without a date
+    have no age, ones whose length isn't known yet no length, and ones without an author list (only
+    arXiv's feeds have them) no author. Call with lock held."""
+    if field == "age":
+        return now - post["published"] if post.get("published") else None
+    if field == "length":
+        return post.get("estimated_minutes") or cache.get(post["url"], {}).get("estimated_minutes")
+    if field == "author":
+        return "\n".join(post["authors"]) if post.get("authors") else None
+    if field == "address":
+        return post["url"]
+    if field == "type":
+        return post_type(post)
+    return post.get(field) or ""
+
+
+def rule_matches(rule: dict, post: dict, now: float) -> bool:
+    """Whether a post meets a rule (see tag_rule). A post without the field never does. Call with lock held."""
+    have = post_field(post, rule["field"], now)
+    if have is None:
+        return False
+    op, value = rule["op"], rule["value"]
+    if op in ("over", "under"):
+        return have > value if op == "over" else have < value
+    if op in ("is", "isnt"):
+        return (have == value) == (op == "is")
+    return (value.casefold() in have.casefold()) == (op == "contains")
+
+
+def tag_matching(url: str, rule: dict, color: str) -> int | None:
+    """Tag the subscription's posts that meet the rule (see tag_rule) with color (see ranking.TAGS),
+    except ones you've already tagged, which keep their tag. Returns how many were tagged, or None if
+    it isn't subscribed."""
+    if color not in ranking.TAGS:
+        raise ValueError(f"unknown tag {color!r}")
     if url not in read_entries(FEEDS_FILE):
         return None
-    cutoff = time.time() - age
+    now = time.time()
     with lock:
         posts = [p["url"] for p in subscriptions.get(url, {}).get("items", [])
-                 if p["published"] and p["published"] < cutoff and p["url"] not in colors]
+                 if p["url"] not in colors and rule_matches(rule, p, now)]
         for post in posts:
-            colors[post] = "red"
+            colors[post] = color
     save_state()
     return len(posts)
 
@@ -2132,14 +2204,15 @@ def subscribe_api(body):
     return ok(not error, 400, error=error)
 
 
-def mark_red_api(body):
-    try:
-        age = float(body.get("age"))
-    except (TypeError, ValueError):
-        age = -1
-    if not 0 <= age < float("inf"):
-        return {"error": "age must be a number of seconds"}, 400
-    marked = mark_older_red(str(body.get("url", "")), age)
+def tag_posts_api(body):
+    """{"url": subscription, "tag": one of ranking.TAGS, "field", "op", "value"} (see tag_rule)."""
+    rule = tag_rule(body)
+    if isinstance(rule, str):
+        return {"error": rule}, 400
+    color = body.get("tag")
+    if color not in ranking.TAGS:
+        return {"error": f"tag must be one of {', '.join(ranking.TAGS)}"}, 400
+    marked = tag_matching(str(body.get("url", "")), rule, color)
     return ok(marked is not None, marked=marked, subscriptions=subscription_status())
 
 
@@ -2196,7 +2269,7 @@ POST_APIS = {
     "/api/folders": folders_api,
     "/api/subscriptions/remove": lambda body: with_status(unsubscribe(str(body.get("url", "")))),
     "/api/subscriptions/check": lambda body: with_status(check_subscription(str(body.get("url", "")))),
-    "/api/subscriptions/red": mark_red_api,
+    "/api/subscriptions/tag": tag_posts_api,
     "/api/viewed": lambda body: ok(set_viewed(str(body.get("url", "")))),
     "/api/not-next-up": lambda body: ok(set_not_next_up(str(body.get("url", "")))),
     "/api/color": lambda body: ok(set_color(str(body.get("url", "")), str(body.get("color", "")))),
