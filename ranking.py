@@ -89,7 +89,7 @@ DEFAULT_TERMS = {
     "task_deadline_bonus": 20,  # maximum points for a task due now
     "task_deadline_days": 30,  # the deadline points ramp up from 0 this many days before the deadline
     "task_bonus": 0,  # fixed points added to every task
-    "task_priority_bonus": 0,  # points for a priority-1 task, scaled down to 1/9 of them at priority 9
+    "task_priority_bonus": 0,  # points per priority number: priority 1 gets them once, priority 9 nine times
     "green_points": 1,  # the tags on each card (see TAGS)
     "white_points": -5,
     "red_points": -100,
@@ -629,7 +629,7 @@ def _task_score(item: dict, now: float, terms: dict) -> Reasons:
                 reasons.append((f"task deadline in {hours_label(hours)}", urgency))
     priority = item.get("priority")
     if priority and terms["task_priority_bonus"]:
-        reasons.append((f"priority {priority}", points(terms["task_priority_bonus"] * (10 - priority) / 9)))
+        reasons.append((f"priority {priority}", points(terms["task_priority_bonus"] * priority)))
     reasons.extend(_similarity_reasons(item, terms))
     if terms["task_bonus"]:
         reasons.append(("task", terms["task_bonus"]))

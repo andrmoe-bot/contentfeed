@@ -60,8 +60,8 @@ const SETTINGS = [
   { group: "tasks", key: "task_deadline_bonus", label: "Deadline", after: "points when due, ramping up over",
     extra: { key: "task_deadline_days", after: "days" },
     hint: "From 0 at the start of the ramp to the full points at the deadline. Overdue tasks keep the full points until they're completed or cancelled in the calendar." },
-  { group: "tasks", key: "task_priority_bonus", label: "Priority", after: "points at priority 1",
-    hint: "A ninth less per level, down to priority 9." },
+  { group: "tasks", key: "task_priority_bonus", label: "Priority", after: "points × priority",
+    hint: "Times the task's priority number, 1 (highest) to 9 (lowest). Use a negative value to favour higher priorities." },
   { group: "tasks", key: "task_bonus", label: "Every task", after: "points" },
 
   { group: "similarity", key: "similar_penalty", label: "Like something opened", after: "points, fading over",
