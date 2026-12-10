@@ -573,6 +573,8 @@ def older_videos(feed_url: str, limit: int = MAX_OLDER_VIDEOS) -> list[dict]:
     now = time.time()
     items, date = [], now
     for v in videos[:limit]:
+        if not v["estimated_minutes"]:  # a live stream that hasn't ended, such as a channel's standing "Live Stream"
+            continue
         # Keep the playlist's order even where several videos share an "ago", such as "3 years ago".
         date = min(parse_ago(v["ago"], now) or date, date - 1)
         items.append({
