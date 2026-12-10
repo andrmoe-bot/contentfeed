@@ -35,3 +35,22 @@ class YoutubeAgeTests(unittest.TestCase):
 
     def test_missing_age_stays_unknown(self):
         self.assertIsNone(feeds.parse_ago('100 views', 2_000_000_000))
+
+
+class OlderVideosTests(unittest.TestCase):
+    def test_a_live_stream_without_a_length_is_left_out(self):
+        import io
+        import json
+        from unittest.mock import patch
+
+        def lockup(vid, duration):
+            return {'lockupViewModel': {
+                'contentId': vid, 'contentType': 'LOCKUP_CONTENT_TYPE_VIDEO',
+                'contentImage': {'thumbnailViewModel': {'overlays': [{'text': duration}] if duration else []}},
+                'metadata': {'title': {'content': vid}, 'metadataParts': [{'text': {'content': '10 years ago'}}]},
+            }}
+        data = {'contents': [lockup('video', '12:00'), lockup('stream', None)]}
+        page = f'"INNERTUBE_CLIENT_VERSION":"2.0"var ytInitialData = {json.dumps(data)};</script>'
+        with patch.object(feeds, 'open_url', return_value=io.BytesIO(page.encode())):
+            items = feeds.older_videos('https://www.youtube.com/feeds/videos.xml?channel_id=UCabc')
+        self.assertEqual([it['youtube'] for it in items], ['video'])

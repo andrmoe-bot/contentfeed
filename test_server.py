@@ -505,35 +505,6 @@ class MissingDetailsTests(ServerCase):
         server.state_version += 1
         self.assertEqual(server.feed('score')['waiting'], 0)
 
-    def test_a_live_stream_that_hasnt_started_is_on_no_page_but_checked_again(self):
-        self.post.update(youtube='abc', estimated_minutes=None)
-        with patch.object(server.feeds, 'video_metadata', return_value={'published': 900000, 'upcoming': True}):
-            server.update_video_metadata('abc')
-        self.assertTrue(self.post['upcoming'])
-        server.state_version += 1
-        main = server.feed('score')
-        self.assertEqual((main['items'], main['waiting']), ([], 0))
-        page = server.feed('score', subscription_url=self.url)
-        self.assertEqual((page['items'], page['incomplete']), ([], []))
-        status = server.subscription_status()[0]
-        self.assertEqual((status['missing_details'], status['posts'], status['unseen']), (0, 0, 0))
-        self.assertFalse(server.is_known(self.post['url']))
-        self.post['video_metadata_checked'] = 1  # six hours on, it is checked again
-        with patch.object(server, 'schedule_video_metadata') as video:
-            server.feed('score')
-        video.assert_called_once_with('abc')
-        # Once streamed, it has a length and enters the feed.
-        with patch.object(server.feeds, 'video_metadata', return_value={'estimated_minutes': 90}):
-            server.update_video_metadata('abc')
-        self.assertNotIn('upcoming', self.post)
-        server.state_version += 1
-        self.assertEqual(len(server.feed('score')['items']), 1)
-
-    def test_a_refreshed_feed_keeps_a_stream_upcoming(self):
-        self.post.update(youtube='abc', upcoming=True)
-        self.refresh({"title": "Example", "items": [dict(self.post, upcoming=None)]})
-        self.assertTrue(server.subscriptions[self.url]['items'][0]['upcoming'])
-
     def test_complete_posts_and_ones_that_cant_be_fetched_enter_at_once(self):
         for post in (dict(self.post, estimated_minutes=5), dict(self.post, scholar=True), dict(self.post, jellyfin=True)):
             server.subscriptions[self.url]['items'] = [post]
