@@ -171,11 +171,19 @@ your comments in it. Unsubscribing also forgets which of its posts you opened or
 also in `links.txt` or another subscription), so subscribing again starts afresh. Removing a
 subscription by editing `feeds.txt` keeps that history.
 
-To catch up on a subscription without its back catalog, "Tag posts older than" tags every post
-published before that age "don't show again" (red), so they get its points (−100 by default). Months
-count as 30 days and years as 365. Posts you've already tagged keep their tag, and posts without a
-date are left alone. It can't be undone in one step: click the red dot on a post in the feed to remove
-its tag.
+"Tag posts" tags every post in a subscription that meets a rule with the tag you choose, such as
+posts older than 1 year "don't show again" (red) to catch up without the back catalog, or videos
+longer than 60 minutes "maybe later" (white). A rule compares one detail of a post:
+
+- **age**: older or newer than a number of days, weeks, months (30 days) or years (365 days)
+- **length**: longer or shorter than a number of minutes
+- **title**, **description**, **author** or **address**: contains or doesn't contain some text, ignoring case
+- **type**: is or isn't a video, audio (a podcast episode) or text
+
+Posts you've already tagged keep their tag, and posts without the detail are left alone: those
+without a date by age rules, those whose length isn't known yet by length rules, and those without
+an author list (only arXiv's posts have one) by author rules. It can't be undone in one step: click
+the dot on a post in the feed to remove its tag.
 
 You can also add links and subscriptions from the box at the top of the Subscriptions
 page; links are appended to `links.txt`, and subscriptions go above the first folder in `feeds.txt`. To remove a link, edit `links.txt`. Changes to either file

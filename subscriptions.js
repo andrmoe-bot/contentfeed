@@ -154,7 +154,7 @@ function row(s) {
     addr.append(el("br"), "Feed: ", el("a", { href: s.feed_url, target: "_blank", rel: "noopener noreferrer" }, s.feed_url));
   }
 
-  const { folderForm, redForm, actions } = subscriptionControls(s, show, undefined, folders);
+  const { folderForm, tagForm, actions } = subscriptionControls(s, show, undefined, folders);
 
   return el("section", { class: s.error ? "sub failed" : "sub" },
     el("div", { class: "title" }, icon, el("a", { href: `/subscription?url=${encodeURIComponent(s.url)}` }, s.title)),
@@ -163,7 +163,7 @@ function row(s) {
     s.error ? el("div", { class: "error" }, `Last check failed: ${s.error}`) : null,
     s.older_error ? el("div", { class: "error" }, `${s.older_error[0].toUpperCase()}${s.older_error.slice(1)}; trying again later.`) : null,
     folderForm,
-    redForm,
+    tagForm,
     actions,
   );
 }

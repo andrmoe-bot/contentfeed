@@ -56,11 +56,27 @@ function say(text, isError = false) {
 
 const AGE_UNITS = { days: 86400, weeks: 7 * 86400, months: 30 * 86400, years: 365 * 86400 };
 
+// What "Tag posts" can compare (see server.TAG_RULE_FIELDS): each detail's kind, its comparisons, and
+// for numbers the unit they're given in.
+const NUMBER_OPS = { over: "is more than", under: "is less than" };
+const TEXT_OPS = { contains: "contains", lacks: "doesn't contain" };
+const TAG_RULE_FIELDS = {
+  age: { label: "age", kind: "number", ops: NUMBER_OPS, unit: "age" },
+  length: { label: "length", kind: "number", ops: NUMBER_OPS, unit: "minutes" },
+  title: { label: "title", kind: "text", ops: TEXT_OPS },
+  description: { label: "description", kind: "text", ops: TEXT_OPS },
+  author: { label: "author", kind: "text", ops: TEXT_OPS },
+  address: { label: "address", kind: "text", ops: TEXT_OPS },
+  type: { label: "type", kind: "type", ops: { is: "is", isnt: "isn't" } },
+};
+const POST_TYPES = { video: "video", audio: "audio", text: "text" };
+const TAG_NAMES = { green: "show again soon", white: "maybe later", red: "don't show again" };
+
 const NEW_FOLDER = "\u0000new";
 
 // A subscription's controls, shared by the Subscriptions page and a subscription's own page: move it to
-// another folder (of folders, the names of all of them), check it now, tag its old posts
-// "don't show again" and unsubscribe. onUpdate gets the new list of subscriptions and the folders after
+// another folder (of folders, the names of all of them), check it now, tag the posts that meet a rule
+// and unsubscribe. onUpdate gets the new list of subscriptions and the folders after
 // each change; onRemoved is called instead after unsubscribing, if given.
 function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
   // Folder: moved as soon as you choose one. "New folder…" asks for its name.
@@ -98,19 +114,52 @@ function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
     if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
   });
 
-  // Tag posts older than an age "don't show again" (red), which adds its points (−1000 by default).
-  const ageInput = el("input", { type: "number", min: "0", step: "any", value: "1", required: "", "aria-label": `Age for ${s.title}` });
+  // Tag the posts that meet a rule on one of their details (see server.tag_rule) with a tag of your
+  // choice. Posts you've already tagged keep their tag.
+  const fieldSelect = el("select", { "aria-label": `Detail for ${s.title}` },
+    ...Object.entries(TAG_RULE_FIELDS).map(([f, { label }]) => el("option", { value: f }, label)));
+  const opSelect = el("select", { "aria-label": "Comparison" });
+  const numberInput = el("input", { type: "number", min: "0", step: "any", value: "1", "aria-label": "Number" });
+  const textInput = el("input", { type: "text", "aria-label": "Text" });
   const unitSelect = el("select", { "aria-label": "Unit" }, ...Object.keys(AGE_UNITS).map((u) => el("option", { value: u }, u)));
   unitSelect.value = "years";
-  const redForm = el("form", { class: "red-edit" }, "Tag posts older than", ageInput, unitSelect,
-    el("button", { type: "submit" }, "Don't show again"));
-  redForm.addEventListener("submit", async (e) => {
+  const typeSelect = el("select", { "aria-label": "Type" }, ...Object.entries(POST_TYPES).map(([t, label]) => el("option", { value: t }, label)));
+  const minutesLabel = el("span", {}, "minutes");
+  const tagSelect = el("select", { "aria-label": "Tag" }, ...Object.entries(TAG_NAMES).map(([c, label]) => el("option", { value: c }, label)));
+  tagSelect.value = "red";
+  const valueSlot = el("span", { class: "tag-value" });
+  function showField() {
+    const { kind, ops, unit } = TAG_RULE_FIELDS[fieldSelect.value];
+    opSelect.replaceChildren(...Object.entries(ops).map(([op, label]) => el("option", { value: op }, label)));
+    numberInput.required = kind === "number";
+    textInput.required = kind === "text";
+    const input = kind === "number" ? numberInput : kind === "text" ? textInput : typeSelect;
+    valueSlot.replaceChildren(input, unit === "age" ? unitSelect : unit === "minutes" ? minutesLabel : "");
+  }
+  fieldSelect.addEventListener("change", showField);
+  showField();
+  const tagForm = el("form", { class: "tag-edit" }, "Tag posts whose", fieldSelect, opSelect, valueSlot,
+    "as", tagSelect, el("button", { type: "submit" }, "Tag"));
+  tagForm.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const older = `older than ${ageInput.value} ${unitSelect.value}`;
-    if (!confirm(`Tag the posts in ${s.title} ${older} “don't show again”? Posts you've already tagged keep their tag.`)) return;
-    const { ok, data } = await api("/api/subscriptions/red", { url: s.url, age: ageInput.value * AGE_UNITS[unitSelect.value] });
-    say(ok ? `Tagged ${data.marked} post${data.marked === 1 ? "" : "s"} in ${s.title} ${older} “don't show again”.`
-      : "Couldn't tag posts; is it still in feeds.txt?", !ok);
+    const field = fieldSelect.value, { kind, unit } = TAG_RULE_FIELDS[field];
+    let value, shown;
+    if (kind === "number") {
+      value = Number(numberInput.value) * (unit === "age" ? AGE_UNITS[unitSelect.value] : 1);
+      shown = `${numberInput.value} ${unit === "age" ? unitSelect.value : "minutes"}`;
+    } else if (kind === "text") {
+      value = textInput.value.trim();
+      shown = `“${value}”`;
+    } else {
+      value = typeSelect.value;
+      shown = POST_TYPES[value];
+    }
+    const rule = `whose ${fieldSelect.selectedOptions[0].textContent} ${opSelect.selectedOptions[0].textContent} ${shown}`;
+    const tag = TAG_NAMES[tagSelect.value];
+    if (!confirm(`Tag the posts in ${s.title} ${rule} as “${tag}”? Posts you've already tagged keep their tag.`)) return;
+    const { ok, data } = await api("/api/subscriptions/tag", { url: s.url, field, op: opSelect.value, value, tag: tagSelect.value });
+    say(ok ? `Tagged ${data.marked} post${data.marked === 1 ? "" : "s"} in ${s.title} ${rule} as “${tag}”.`
+      : `Couldn't tag posts: ${data.error || "is it still in feeds.txt?"}`, !ok);
     if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
   });
 
@@ -123,5 +172,5 @@ function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
     if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
   });
 
-  return { folderForm, redForm, actions: el("div", { class: "actions" }, checkBtn, removeBtn) };
+  return { folderForm, tagForm, actions: el("div", { class: "actions" }, checkBtn, removeBtn) };
 }
