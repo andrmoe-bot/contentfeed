@@ -124,8 +124,8 @@ task keeps the full deadline points, its card says how long overdue it is, and i
 until it's completed or cancelled in the calendar. Tasks also get the
 similar-posts-above penalty against other tasks in the same calendar, and the fixed Task term
 adds points to every task (default 0). The Task priority term gives a task points by its
-calendar priority: all of them at priority 1 (highest), down to a ninth of them at 9 (lowest),
-and none without a priority (default 0). Paste each calendar's own URL into the Subscriptions page
+calendar priority: the term times the priority number, from 1 (highest) to 9 (lowest), so a
+negative value favours higher priorities, and none without a priority (default 0). Paste each calendar's own URL into the Subscriptions page
 to add it; repeat for each calendar you want. A parent collection URL isn't a substitute for an
 individual calendar URL. For private calendars,
 put the login in `caldav.json` in the data directory and keep credentials out of the URL. A login mapped
