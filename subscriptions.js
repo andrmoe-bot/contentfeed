@@ -52,20 +52,20 @@ function render() {
   }
 }
 
-// Which folders you've folded up, kept in this browser; "" is No folder.
-const FOLDED_KEY = "subscriptions.folded";
-function folded() {
+// Which folders you've opened, kept in this browser; "" is No folder. Folders start closed.
+const OPENED_KEY = "subscriptions.opened";
+function opened() {
   try {
-    return new Set(JSON.parse(localStorage.getItem(FOLDED_KEY)) || []);
+    return new Set(JSON.parse(localStorage.getItem(OPENED_KEY)) || []);
   } catch {
     return new Set();
   }
 }
 
-function setFolded(key, isFolded) {
-  const keys = folded();
-  if (isFolded) keys.add(key); else keys.delete(key);
-  try { localStorage.setItem(FOLDED_KEY, JSON.stringify([...keys])); } catch { /* private browsing */ }
+function setOpened(key, isOpen) {
+  const keys = opened();
+  if (isOpen) keys.add(key); else keys.delete(key);
+  try { localStorage.setItem(OPENED_KEY, JSON.stringify([...keys])); } catch { /* private browsing */ }
 }
 
 function folderSection(folder, list, q) {
@@ -85,8 +85,9 @@ function folderSection(folder, list, q) {
   const details = el("details", { class: "folder" }, summary,
     list.length ? el("div", { class: "folder-items" }, ...list.map(row))
       : el("div", { class: "folder-empty" }, "Nothing in this folder yet. Choose it in a subscription's Folder menu to move it here."));
-  details.open = !folded().has(key);
-  details.addEventListener("toggle", () => setFolded(key, !details.open));
+  // While searching, every folder with a match is open, and that isn't remembered.
+  details.open = Boolean(q) || opened().has(key);
+  details.addEventListener("toggle", () => { if (!q) setOpened(key, details.open); });
   return details;
 }
 
@@ -100,9 +101,9 @@ async function folderAction(body, done) {
 async function renameFolder(folder) {
   const to = (prompt(`Rename the folder ${folder} to:`, folder) || "").trim();
   if (!to || to === folder) return;
-  if (await folderAction({ rename: folder, to }, `Renamed ${folder} to ${to}.`) && folded().has(folder)) {
-    setFolded(folder, false);
-    setFolded(to, true);
+  if (await folderAction({ rename: folder, to }, `Renamed ${folder} to ${to}.`) && opened().has(folder)) {
+    setOpened(folder, false);
+    setOpened(to, true);
     render();
   }
 }
