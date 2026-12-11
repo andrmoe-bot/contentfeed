@@ -53,7 +53,7 @@ class ServerTestCase(unittest.TestCase):
         for name in ("LINKS_FILE", "FEEDS_FILE", "CACHE_FILE", "FEED_CACHE_FILE", "STATE_FILE",
                      "SETTINGS_FILE", "JELLYFIN_FILE", "CALDAV_FILE"):
             self.stack.enter_context(patch.object(server, name, root / name, create=True))
-        for name in ("subscriptions", "cache", "added", "viewed", "colors", "ranked_cache", "mode_choice"):
+        for name in ("subscriptions", "cache", "added", "viewed", "colors", "ranked_cache"):
             self.stack.enter_context(patch.object(server, name, {}))
         self.stack.enter_context(patch.object(server, "modes", []))
         self.stack.enter_context(patch.object(server, "pending", set()))
@@ -89,7 +89,6 @@ class ModeTests(ServerTestCase):
     def test_a_new_mode_is_off_until_a_situation_is_turned_on(self):
         self.assertIsNone(server.add_mode("Work"))
         self.assertEqual(server.modes[0]["when"], {"busy": False, "not_busy": False, "free_time": False})
-        self.assertIsNone(server.choose_mode(None))
         now = time.time()
         self.set_events(event("work", now - 60, now + 3600, free=True, title="Work block"))
         self.assertEqual(server.feed("score")["mode"]["name"], None)
@@ -97,7 +96,7 @@ class ModeTests(ServerTestCase):
         result = server.feed("score")["mode"]
         self.assertEqual({k: v for k, v in result.items() if k != "trigger"},
                          {"name": "Work", "source": "calendar", "situation": "not_busy",
-                          "event": "Work block", "until": now + 3600, "next": None})
+                          "event": "Work block", "until": now + 3600, "next": None, "calendar": "Work", "since": None})
         self.assertEqual(server.set_mode_when("Work", {"later": True}), "there's no situation called later")
         self.assertEqual(server.set_mode_when("Work", {"busy": 1}), "each situation must be on (true) or off (false)")
         self.assertEqual(server.set_mode_when("Work", {}), "expected the situations to turn on or off")
@@ -113,13 +112,12 @@ class ModeTests(ServerTestCase):
         server.set_mode_when("Idle", {"free_time": True})
         for name in ("Busy", "Free"):  # events turn their modes on when they start (see LeadTimeTests)
             server.find_mode(name)["terms"]["event_lead_minutes"] = 0
-        self.assertIsNone(server.choose_mode(None))
         now = time.time()
         mode = lambda: server.feed("score")["mode"]
         self.set_events(event("dinner", now + 600, now + 3600))
         self.assertEqual({k: v for k, v in mode().items() if k != "trigger"},
                          {"name": "Idle", "source": "calendar", "situation": "free_time", "event": None,
-                          "until": now + 600, "next": "Busy"})
+                          "until": now + 600, "next": "Busy", "calendar": "Idle", "since": None})
         self.set_events(event("dinner", now - 60, now + 3600, title="Dinner"))
         self.assertEqual((mode()["name"], mode()["event"]), ("Busy", "Dinner"))
         self.set_events(event("work", now - 60, now + 3600, free=True))
@@ -137,7 +135,6 @@ class ModeTests(ServerTestCase):
         server.set_mode_when("Busy", {"busy": True})
         server.set_mode_when("Idle", {"free_time": True})
         server.find_mode("Busy")["terms"]["event_lead_minutes"] = 10
-        self.assertIsNone(server.choose_mode(None))
         now = time.time()
         dinner = dict(event("dinner", now + 300, now + 3600, title="Dinner"), description="At home")
         self.set_events(dinner)
@@ -151,8 +148,7 @@ class ModeTests(ServerTestCase):
         self.assertEqual((mode["name"], mode["trigger"]["title"], mode["until"]), ("Idle", "Dinner", now + 6600))
         self.set_events()
         self.assertEqual(server.feed("score")["mode"]["trigger"], None)
-        self.assertIsNone(server.choose_mode("Busy"))
-        self.assertEqual(server.feed("score")["mode"]["trigger"], None)
+        self.assertEqual(server.feed("score", choice=("Busy", time.time()))["mode"]["trigger"], None)
 
     def test_moving_modes(self):
         for name in ("A", "B", "C"):
@@ -176,10 +172,10 @@ class ModeTests(ServerTestCase):
 
     def test_with_no_mode_on_the_feed_is_empty(self):
         result = server.feed("score")
-        self.assertEqual((result["mode"], result["items"], result["post_limit"], result["total"]), ({"name": None, "source": "none", "situation": None, "event": None, "trigger": None, "until": None, "next": None}, [], 0, 1))
+        self.assertEqual((result["mode"], result["items"], result["post_limit"], result["total"]), ({"name": None, "source": "none", "situation": None, "event": None, "trigger": None, "until": None, "next": None, "calendar": None, "since": None}, [], 0, 1))
         # A subscription's page still lists its posts, ranked with the default settings.
         self.assertEqual(len(server.feed("score", subscription_url=self.feed_url)["items"]), 1)
-        self.assertEqual(server.settings()["mode"], {"name": None, "source": "none", "situation": None, "event": None, "trigger": None, "until": None, "next": None})
+        self.assertEqual(server.settings()["mode"], {"name": None, "source": "none", "situation": None, "event": None, "trigger": None, "until": None, "next": None, "calendar": None, "since": None})
 
     def test_each_mode_ranks_with_its_own_settings(self):
         self.assertIsNone(server.add_mode("Work"))
@@ -187,17 +183,17 @@ class ModeTests(ServerTestCase):
         work = dict(ranking.DEFAULT_TERMS, post_limit=0)
         self.assertIsNone(server.save_settings(work, "Work"))
         self.assertEqual(server.mode_terms("Play"), OWN)  # Play's settings are untouched
-        self.assertIsNone(server.choose_mode("Work"))
-        result = server.feed("score")
+        now = time.time()
+        result = server.feed("score", choice=("Work", now))
         self.assertEqual((result["mode"]["name"], result["items"], result["post_limit"]), ("Work", [], 0))
-        self.assertIsNone(server.choose_mode("play"))
-        self.assertEqual(len(server.feed("score")["items"]), 1)
-        # Without a mode named, settings are saved for the mode in effect.
+        self.assertEqual(len(server.feed("score", choice=("play", now))["items"]), 1)
+        # Without a mode named, settings are saved for the mode the calendar has on.
+        self.assertIsNone(server.set_mode_when("Play", {"free_time": True}))
         self.assertIsNone(server.save_settings(dict(ranking.DEFAULT_TERMS, video_bonus=3)))
         self.assertEqual(server.mode_terms("Play")["video_bonus"], 3)
         self.assertEqual(server.save_settings(work, "Gone"), "there's no mode called Gone")
 
-    def test_a_new_mode_copies_settings_and_a_chosen_mode_beats_the_calendar(self):
+    def test_a_new_mode_copies_settings(self):
         self.assertIsNone(server.add_mode("Base"))
         self.assertIsNone(server.save_settings(dict(ranking.DEFAULT_TERMS, video_bonus=5), "Base"))
         self.assertIsNone(server.add_mode(" Work ", "Base"))
@@ -205,41 +201,68 @@ class ModeTests(ServerTestCase):
         self.assertEqual(server.settings()["modes"][1], {"name": "Work", "when": dict.fromkeys(server.SITUATIONS, False),
                                                          "terms": dict(OWN, video_bonus=5)})
         self.assertEqual(server.mode_terms("Fresh"), OWN)
-        self.assertEqual(server.settings()["mode"], {"name": "Fresh", "source": "chosen", "situation": None,
-                                                     "event": None, "trigger": None, "until": None, "next": None})
+
+    def test_a_chosen_mode_beats_the_calendar_until_it_next_changes_the_mode(self):
+        for name in ("Work", "Play", "Idle"):
+            self.assertIsNone(server.add_mode(name))
         server.set_mode_when("Work", {"not_busy": True})
+        server.set_mode_when("Idle", {"free_time": True})
         now = time.time()
-        self.set_events(event("work", now - 60, now + 3600, free=True, title="Work"))
-        self.assertIsNone(server.choose_mode("Base"))
-        self.assertEqual(server.settings()["mode"]["name"], "Base")
-        self.assertIsNone(server.choose_mode(None))
-        self.assertEqual(server.settings()["mode"]["name"], "Work")
-        self.assertEqual(server.choose_mode("Play"), "there's no mode called Play")
+        self.set_events(event("work", now - 60, now + 3600, free=True, title="Work"),
+                        event("later", now + 7200, now + 9000, free=True, title="Later"))
+        mode = lambda choice, at=now: server.active_mode(server.calendar_events(list(server.subscriptions)), at, choice)
+        self.assertEqual(mode(("play", now)), {"name": "Play", "source": "chosen", "situation": None, "event": None,
+                                               "trigger": None, "until": now + 3600, "next": "Idle",
+                                               "calendar": "Work", "since": now})
+        self.assertEqual(server.settings(("Play", now))["mode"]["name"], "Play")
+        self.assertEqual(server.settings()["mode"]["name"], "Work")  # another page, following the calendar
+        self.assertEqual(server.settings(("Gone", now))["mode"]["name"], "Work")  # a mode since removed
+        # Until the work block ends, then the calendar's mode again, even when chosen just before the end.
+        self.assertEqual(mode(("Play", now), now + 3599)["name"], "Play")
+        self.assertEqual(mode(("Play", now), now + 3600)["name"], "Idle")
+        self.assertEqual(mode(("Play", now + 3599), now + 4000)["name"], "Idle")
+        # Chosen in free time, it stays until the next block of work, past any changes that came before.
+        self.assertEqual(mode(("Play", now + 3600), now + 7199)["name"], "Play")
+        self.assertEqual(mode(("Play", now + 3600), now + 7200)["name"], "Work")
+        # A change added to the calendar later ends it too.
+        self.set_events(event("work", now - 60, now + 600, free=True, title="Work"))
+        self.assertEqual(mode(("Play", now), now + 1200)["name"], "Idle")
+        # Without changes, it stays.
+        self.set_events()
+        self.assertEqual(mode(("Play", now - 30 * 86400))["name"], "Play")
+
+    def test_the_choice_comes_from_the_page(self):
+        now = time.time()
+        self.assertEqual(server.mode_choice("Work", None)[0], "Work")
+        self.assertAlmostEqual(server.mode_choice("Work", "")[1], now, delta=5)
+        self.assertEqual(server.mode_choice("Work", str(now - 60)), ("Work", now - 60))
+        self.assertAlmostEqual(server.mode_choice("Work", now + 600)[1], now, delta=5)  # not in the future
+        for name, since in (("", None), (None, None), (5, None), ("Work", "soon"), ("Work", "nan"), ("Work", [1])):
+            self.assertIsNone(server.mode_choice(name, since), (name, since))
+        self.assertEqual(server.query_choice({"chosen": ["Work"], "since": ["100"]}), ("Work", 100))
+        self.assertIsNone(server.query_choice({}))
+        self.assertEqual(server.body_choice({"chosen": "Work", "since": 100}), ("Work", 100))
 
     def test_mode_names_are_checked(self):
         self.assertIsNone(server.add_mode("Work"))
         for name, error in [("", "a mode needs a name"), ("work", "there's already a mode called work"),
-                            ("Auto", "there's already a mode called Auto"),
                             ("x" * 41, "a mode's name can be at most 40 characters"), (5, "a mode needs a name"),
                             ("a\nb", "a mode's name can't have control characters")]:
             self.assertEqual(server.add_mode(name), error)
 
-    def test_modes_and_the_choice_are_saved_and_loaded(self):
+    def test_modes_are_saved_and_loaded_but_not_a_choice(self):
         self.assertIsNone(server.add_mode("Work"))
         self.assertIsNone(server.save_settings(dict(ranking.DEFAULT_TERMS, task_bonus=100), "Work"))
         saved = json.loads(server.SETTINGS_FILE.read_text())
-        self.assertEqual(saved["mode_choice"], "Work")
+        self.assertNotIn("mode_choice", saved)
         self.assertEqual(saved["modes"][0]["terms"]["task_bonus"], 100)
         self.assertIsNone(server.set_mode_when("Work", {"free_time": True}))
         server.modes.clear()
-        server.mode_choice.clear()
         server.load_settings()
         self.assertEqual(server.mode_terms("Work")["task_bonus"], 100)
-        self.assertEqual(server.mode_choice, {"name": "Work"})
         self.assertEqual(server.find_mode("Work")["when"], {"busy": False, "not_busy": False, "free_time": True})
-        # Removing the chosen mode follows the calendar again.
         self.assertIsNone(server.remove_mode("work"))
-        self.assertEqual((server.modes, server.mode_choice), ([], {}))
+        self.assertEqual(server.modes, [])
         self.assertEqual(server.remove_mode("Work"), "there's no mode called Work")
 
     def test_saved_modes_get_new_terms_and_bad_ones_are_dropped(self):
@@ -257,7 +280,6 @@ class ModeTests(ServerTestCase):
                          [("Work", ["not_busy"]), ("Never", []), ("Focus", ["not_busy"]), ("Idle", ["free_time"]),
                           ("Normal", ["free_time"])])
         self.assertEqual(server.mode_terms("Work"), OWN)
-        self.assertEqual(server.mode_choice, {})
 
     def test_normal_settings_saved_before_modes_held_them_become_the_normal_mode(self):
         server.SETTINGS_FILE.write_text(json.dumps({"version": 2, "terms": dict(ranking.DEFAULT_TERMS, video_bonus=7),
@@ -268,7 +290,6 @@ class ModeTests(ServerTestCase):
                          [("Work", {"busy": True, "not_busy": False, "free_time": False}),
                           ("Normal", {"busy": False, "not_busy": False, "free_time": True})])
         self.assertEqual(server.mode_terms("Normal")["video_bonus"], 7)
-        self.assertEqual(server.mode_choice, {"name": "Normal"})
         # Without saved settings, the modes are the starting ones; with the current version, as saved.
         server.SETTINGS_FILE.unlink()
         server.load_settings()
@@ -278,13 +299,20 @@ class ModeTests(ServerTestCase):
         self.assertEqual(server.modes, [])
 
     def test_modes_api(self):
-        body, code = server.modes_api({"add": "Work"})
-        self.assertEqual((code, body["mode"]["name"], [m["name"] for m in body["modes"]]), (200, "Work", ["Work"]))
-        body, code = server.modes_api({"choose": None})
+        # The page that adds a mode chooses it; other requests keep the page's choice, or none.
+        body, code = server.modes_api({"add": " Work "})
+        self.assertEqual((code, body["mode"]["name"], body["mode"]["source"], [m["name"] for m in body["modes"]]),
+                         (200, "Work", "chosen", ["Work"]))
+        self.assertAlmostEqual(body["mode"]["since"], time.time(), delta=5)
+        body, code = server.modes_api({"move": "Work", "to": 0, "chosen": "Work", "since": 100})
+        self.assertEqual((code, body["mode"]["name"], body["mode"]["since"]), (200, "Work", 100))
+        self.assertEqual(server.modes_api({"add": "Work", "chosen": "Work"})[0]["mode"]["name"], "Work")
+        body, code = server.modes_api({"move": "Work", "to": 0})
         self.assertEqual((code, body["mode"]["source"]), (200, "none"))
+        self.assertEqual(server.modes_api({"choose": "Work"})[1], 400)  # the page chooses, not the server
         self.assertNotIn("terms", body)  # every mode's settings are in modes
-        body, code = server.settings_api({"terms": dict(ranking.DEFAULT_TERMS, white_points=0), "mode": "Work"})
-        self.assertEqual((code, body["modes"][0]["terms"]["white_points"]), (200, 0))
+        body, code = server.settings_api({"terms": dict(ranking.DEFAULT_TERMS, white_points=0), "mode": "Work", "chosen": "Work"})
+        self.assertEqual((code, body["modes"][0]["terms"]["white_points"], body["mode"]["name"]), (200, 0, "Work"))
         body, code = server.modes_api({"when": {"busy": True}, "mode": "Work"})
         self.assertEqual((code, body["modes"][0]["when"]), (200, {"busy": True, "not_busy": False, "free_time": False}))
         self.assertEqual(server.modes_api({"when": {"busy": "no"}, "mode": "Work"})[1], 400)
@@ -305,7 +333,6 @@ class ModeSettingsTests(ServerTestCase):
         super().setUp()
         for name in ("Work", "Play"):
             self.assertIsNone(server.add_mode(name))
-        self.assertIsNone(server.choose_mode("Work"))
 
     def save(self, mode=None, **changes):
         return server.save_settings(dict(ranking.DEFAULT_TERMS, **changes), mode)
@@ -320,7 +347,6 @@ class ModeSettingsTests(ServerTestCase):
         self.assertEqual(server.mode_terms("Play"), OWN)
 
     def test_with_no_mode_on_nothing_is_saved(self):
-        self.assertIsNone(server.choose_mode(None))
         self.assertIsNone(server.feed("score")["mode"]["name"])
         before = [dict(m["terms"]) for m in server.modes]
         self.assertIsNotNone(self.save(video_bonus=99))
@@ -345,10 +371,9 @@ class ModeSettingsTests(ServerTestCase):
         self.assertNotIn("global", saved)
 
     def test_details_are_fetched_for_the_page_whatever_the_mode(self):
-        for choice in ("Work", "Play", None):
-            server.choose_mode(choice)
+        for choice in (("Work", time.time()), ("Play", time.time()), None):
             with patch.object(server, "enrich_posts") as enrich:
-                server.feed("score", enrich=True, subscription_url=self.feed_url)
+                server.feed("score", enrich=True, subscription_url=self.feed_url, choice=choice)
             enrich.assert_called_once()
 
     def load(self, data):
@@ -389,19 +414,17 @@ class LeadTimeTests(ServerTestCase):
         self.now = time.time()
 
     def mode(self, name, situations, lead):
-        """Add a mode on in the situations, with the lead time in minutes, and follow the calendar."""
+        """Add a mode on in the situations, with the lead time in minutes."""
         self.assertIsNone(server.add_mode(name))
         if situations:
             self.assertIsNone(server.set_mode_when(name, dict.fromkeys(situations, True)))
         self.assertIsNone(server.save_settings(dict(ranking.DEFAULT_TERMS, event_lead_minutes=lead), name))
-        self.assertIsNone(server.choose_mode(None))
 
     def at(self, minutes):
         return self.now + minutes * 60
 
     def follow(self, minutes=0):
         """The mode the calendar has on, minutes from now, as (name, until, next)."""
-        server.choose_mode(None)
         mode = server.active_mode(server.calendar_events(list(server.subscriptions)), self.at(minutes))
         return mode["name"], mode["until"], mode["next"]
 
@@ -470,7 +493,6 @@ class LeadTimeTests(ServerTestCase):
         self.assertEqual(ranking.DEFAULT_TERMS["event_lead_minutes"], 0)
         self.assertIsNone(server.add_mode("Meeting"))
         self.assertIsNone(server.set_mode_when("Meeting", {"busy": True}))
-        self.assertIsNone(server.choose_mode(None))
         self.assertEqual(server.mode_terms("Meeting")["event_lead_minutes"], 0)
         self.set_events(event("standup", self.at(60), self.at(90)))
         self.assertEqual(self.follow(), (None, self.at(60), "Meeting"))
@@ -508,7 +530,6 @@ class NextModeChangeTests(unittest.TestCase):
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
         self.stack.enter_context(patch.object(server, "modes", []))
-        self.stack.enter_context(patch.object(server, "mode_choice", {}))
 
     def use(self, *spec):
         """Modes, highest priority first, as (name, situations it's on in[, lead time in minutes, 0 if not
@@ -577,10 +598,12 @@ class NextModeChangeTests(unittest.TestCase):
         self.assertEqual(self.change([event("Trip", NOW + week, NOW + week + 3600)]), ("Normal", NOW + week, "Busy"))
         self.assertEqual(self.change([event("Trip", NOW + week + 1, NOW + week + 3600)]), ("Normal", None, None))
 
-    def test_a_chosen_mode_doesnt_change(self):
+    def test_a_chosen_mode_lasts_until_the_calendar_changes_the_mode(self):
         self.use(("Work", {"not_busy"}), ("Play", set()))
-        server.mode_choice["name"] = "Play"
-        self.assertEqual(self.change([event("Work block", NOW + 600, NOW + 3600, free=True)]), ("Play", None, None))
+        events = [event("Work block", NOW + 600, NOW + 3600, free=True)]
+        mode = server.active_mode(events, NOW, ("Play", NOW))
+        self.assertEqual((mode["name"], mode["until"], mode["next"], mode["calendar"]), ("Play", NOW + 600, "Work", None))
+        self.assertEqual(server.active_mode(events, NOW + 600, ("Play", NOW))["name"], "Work")
 
     def test_the_feed_and_settings_report_it(self):
         with patch.object(server, "calendar_events", return_value=[event("Work block", time.time() + 600, time.time() + 3600, free=True)]):

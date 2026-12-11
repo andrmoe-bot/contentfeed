@@ -18,6 +18,7 @@ import functools
 import gzip
 import hashlib
 import json
+import math
 import re
 import subprocess
 import threading
@@ -134,7 +135,6 @@ def starting_modes() -> list[dict]:
 
 
 modes: list[dict] = starting_modes()  # [{"name", "when": {situation: bool}, "terms": the mode's own}], highest priority first
-mode_choice: dict = {}  # {"name": mode}: the mode you chose in the panel; empty to follow the calendar
 subscriptions: dict[str, dict] = {}  # feeds.txt url -> resolved feed, its posts and fetch status
 pending: set[str] = set()
 feed_interval = 30 * 60  # seconds between checks of each subscription; set by --feed-interval
@@ -1091,11 +1091,11 @@ def tag_matching(url: str, rule: dict, color: str) -> int | None:
     return len(posts)
 
 
-def settings() -> dict:
+def settings(choice: tuple[str, float] | None = None) -> dict:
     """The settings panel's data: the modes with their settings, the active mode and how it was chosen
-    (see active_mode), and the defaults and limits."""
+    (see active_mode, with the page's choice), and the defaults and limits."""
     with lock:
-        mode = active_mode(calendar_events(list(subscriptions)), time.time())
+        mode = active_mode(calendar_events(list(subscriptions)), time.time(), choice)
         return {"modes": [mode_data(m) for m in modes],
                 "mode": mode, "defaults": ranking.DEFAULT_TERMS, "limits": ranking.TERM_LIMITS}
 
@@ -1232,12 +1232,13 @@ def calendar_mode(events: list[dict], now: float) -> tuple[dict | None, str | No
 MODE_LOOKAHEAD = 7 * 86400  # how far ahead to look for the next mode change, in seconds
 
 
-def next_mode_change(events: list[dict], now: float, name: str | None) -> tuple[float | None, str | None]:
+def next_mode_change(events: list[dict], now: float, name: str | None,
+                     ahead: float = MODE_LOOKAHEAD) -> tuple[float | None, str | None]:
     """When the calendar next turns on a mode other than name (None: no mode), and which (None: none),
-    within MODE_LOOKAHEAD; (None, None) if it doesn't. The mode can only change when an event begins
+    within ahead seconds; (None, None) if it doesn't. The mode can only change when an event begins
     (see begins) or ends, so those are the times to check. Call with lock held."""
     times = sorted({t for e in events if is_timed(e)
-                    for t in (begins(e), e["deadline"]) if now < t <= now + MODE_LOOKAHEAD})
+                    for t in (begins(e), e["deadline"]) if now < t <= now + ahead})
     for t in times:
         mode = calendar_mode(events, t)[0]
         if (mode and mode["name"]) != name:
@@ -1245,32 +1246,57 @@ def next_mode_change(events: list[dict], now: float, name: str | None) -> tuple[
     return None, None
 
 
-def active_mode(events: list[dict], now: float) -> dict:
-    """The mode in effect: {"name", "source", "situation", "event", "trigger", "until", "next"}. The mode
-    you chose in the panel, if any ("source": "chosen"); else the mode the calendar turns on (see
-    calendar_mode; "calendar", with the situation, the event's title, if any, and the event in full as
-    trigger, see mode_trigger); else none ("name": None, "source":
-    "none"), and the feed is empty. Following the calendar, until is when the mode next changes and
-    next the mode then (see next_mode_change); a chosen mode stays until you choose another. Events begin their lead time early (see with_leads). Call with
-    lock held."""
-    chosen = mode_choice.get("name")
-    if chosen and find_mode(chosen):
-        return {"name": chosen, "source": "chosen", "situation": None, "event": None, "trigger": None,
-                "until": None, "next": None}
+def active_mode(events: list[dict], now: float, choice: tuple[str, float] | None = None) -> dict:
+    """The mode in effect: {"name", "source", "situation", "event", "trigger", "until", "next",
+    "calendar", "since"}. The calendar turns modes on (see calendar_mode): "source" is "calendar", with
+    the situation, the event's title, if any, and the event in full as trigger (see mode_trigger); or,
+    when it turns none on, "none" ("name": None), and the feed is empty. A page can choose a mode
+    instead (choice: its name and when it was chosen; see mode_choice), which is on ("source":
+    "chosen", with since) until the calendar next changes the mode after that; then the calendar's is
+    again. Either way until is when the calendar next changes the mode and next the mode then (see
+    next_mode_change), and calendar is the mode the calendar has on now. Events begin their lead time
+    early (see with_leads). Call with lock held."""
     events = with_leads(events)
     mode, situation, on = calendar_mode(events, now)
     name = mode["name"] if mode else None
     until, following = next_mode_change(events, now, name)
+    chosen = find_mode(choice[0]) if choice else None
+    if chosen and choice_holds(events, choice[1], now):
+        return {"name": chosen["name"], "source": "chosen", "situation": None, "event": None, "trigger": None,
+                "until": until, "next": following, "calendar": name, "since": choice[1]}
     return {"name": name, "source": "calendar" if mode else "none", "situation": situation,
             "event": on[0] if on else None, "trigger": mode_trigger(events, now, situation),
-            "until": until, "next": following}
+            "until": until, "next": following, "calendar": name, "since": None}
+
+
+def choice_holds(events: list[dict], since: float, now: float) -> bool:
+    """Whether a mode chosen at since is still on at now: the calendar hasn't changed the mode in
+    between. Events must have their lead times (see with_leads). Call with lock held."""
+    if since >= now:
+        return True
+    then = calendar_mode(events, since)[0]
+    return next_mode_change(events, since, then and then["name"], now - since)[0] is None
+
+
+def mode_choice(name, since) -> tuple[str, float] | None:
+    """A page's chosen mode, from its request (see active_mode): (the name, when it was chosen, at the
+    latest now, and now when not given), or None for none, as when the page follows the calendar."""
+    if not isinstance(name, str) or not name:
+        return None
+    now = time.time()
+    if since is None or since == "":
+        return name, now
+    try:
+        since = float(since)
+    except (TypeError, ValueError):
+        return None
+    return (name, min(since, now)) if math.isfinite(since) else None
 
 
 def write_settings():
-    """Save the modes and the mode you chose to settings.json."""
+    """Save the modes to settings.json. The mode a page chose stays in that page (see active_mode)."""
     with lock:
-        data = {"version": SETTINGS_VERSION, "modes": [mode_data(m) for m in modes],
-                "mode_choice": mode_choice.get("name")}
+        data = {"version": SETTINGS_VERSION, "modes": [mode_data(m) for m in modes]}
     save_json(SETTINGS_FILE, data)
 
 
@@ -1302,22 +1328,21 @@ def mode_name_error(name) -> str | None:
         return f"a mode's name can be at most {MODE_NAME_MAX} characters"
     if not name.isprintable():
         return "a mode's name can't have control characters"
-    if name.strip().casefold() == "auto" or find_mode(name.strip()):
+    if find_mode(name.strip()):
         return f"there's already a mode called {name.strip()}"
     return None
 
 
 def add_mode(name, copy_from: str | None = None) -> str | None:
-    """Add a mode whose settings start as a copy of another mode's, or the defaults, and switch to it,
-    so the panel shows its settings to change. The calendar doesn't turn it on until you turn on a situation (see
-    set_mode_when). Returns an error message, or None."""
+    """Add a mode whose settings start as a copy of another mode's, or the defaults. The page that
+    added it chooses it (see modes_api), so the panel shows its settings to change. The calendar doesn't
+    turn it on until you turn on a situation (see set_mode_when). Returns an error message, or None."""
     with lock:
         error = mode_name_error(name)
         if error:
             return error
         name = name.strip()
         modes.append({"name": name, "when": dict.fromkeys(SITUATIONS, False), "terms": mode_terms(copy_from) or dict(ranking.DEFAULT_TERMS)})
-        mode_choice["name"] = name
     write_settings()
     return None
 
@@ -1353,33 +1378,16 @@ def move_mode(name, to) -> str | None:
 
 
 def remove_mode(name) -> str | None:
-    """Remove a mode and its settings. If you had chosen it, the calendar decides the mode again."""
+    """Remove a mode and its settings. Pages that had chosen it follow the calendar again."""
     with lock:
         mode = find_mode(name) if isinstance(name, str) else None
         if mode is None:
             return f"there's no mode called {name}"
         modes.remove(mode)
-        if (mode_choice.get("name") or "").casefold() == mode["name"].casefold():
-            mode_choice.clear()
     write_settings()
     return None
 
 
-def choose_mode(name) -> str | None:
-    """Use a mode until you choose another, or follow the calendar again with None."""
-    with lock:
-        if name is None:
-            mode_choice.clear()
-        elif isinstance(name, str) and find_mode(name):
-            mode_choice["name"] = find_mode(name)["name"]
-        else:
-            return f"there's no mode called {name}"
-    write_settings()
-    return None
-
-
-# settings.json's format. Files without a version were saved before it had one; when a term is renamed
-# or changes meaning, bump the version and move saved values in migrate_terms.
 SETTINGS_VERSION = 6  # 3: the normal settings are the Normal mode's; 4: global settings; 5: past the mode change; 6: no global settings
 
 
@@ -1429,10 +1437,11 @@ def saved_when(mode: dict) -> dict:
 
 
 def load_settings():
-    """Load the modes and the mode you chose from settings.json. Without saved settings, the modes are
+    """Load the modes from settings.json. Without saved settings, the modes are
     the starting ones (see starting_modes). Settings saved before version 3 had normal settings, used
     whenever no mode was on; they become the Normal mode, at the bottom of the list, on in free time.
-    Versions 4 and 5 also saved global settings, which are ignored."""
+    Versions 4 and 5 also saved global settings, which are ignored, as is the mode you chose, which
+    settings once saved too."""
     data = load_json(SETTINGS_FILE)
     saved_modes = data.get("modes") if isinstance(data.get("modes"), list) else []
     with lock:
@@ -1454,10 +1463,6 @@ def load_settings():
             except ValueError as e:
                 print(f"Ignoring the normal settings in {SETTINGS_FILE}: {e}")
             modes.append(normal)
-        mode_choice.clear()
-        chosen = data.get("mode_choice")
-        if isinstance(chosen, str) and find_mode(chosen):
-            mode_choice["name"] = find_mode(chosen)["name"]
 
 
 def series_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
@@ -1652,9 +1657,9 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
 
 def mark_past_mode_change(items: list[dict], change: float | None, now: float, post_url: str | None) -> list[dict]:
     """While the calendar is set to change the mode (change, when it next does; see active_mode), give
-    each post past_mode_change: how many minutes it would run past then, for the ranker's points. The
-    post whose page is open and the one you're viewing are left unmarked, so reloading while you watch
-    doesn't push it down. A mode you chose doesn't change, so its posts aren't marked."""
+    each post past_mode_change: how many minutes it would run past then, for the ranker's points. A
+    mode you chose ends then too. The post whose page is open and the one you're viewing are left
+    unmarked, so reloading while you watch doesn't push it down."""
     if change is None:
         return items
     watching = being_viewed(items)
@@ -1699,10 +1704,11 @@ def ranking_for(ranker: str, terms: dict, entries: dict, subs: dict, search: str
 
 
 def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict | None = None, *, enrich: bool = False,
-         search: str = "", post_url: str | None = None, subscription_url: str | None = None) -> dict:
+         search: str = "", post_url: str | None = None, subscription_url: str | None = None,
+         choice: tuple[str, float] | None = None) -> dict:
     """The ranked feed: everything, or a subscription's posts (with its next up), or a post's page
-    (see post_details). It uses the active mode's settings (see active_mode); terms other than the saved
-    ones preview them, such as while you move a slider."""
+    (see post_details). It uses the active mode's settings (see active_mode, with the page's choice);
+    terms other than the saved ones preview them, such as while you move a slider."""
     entries = read_entries()
     subs = all_subs = read_entries(FEEDS_FILE)
     if subscription_url is not None:
@@ -1719,14 +1725,14 @@ def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict | None = None, *
     with lock:
         # Every subscribed calendar's events turn modes on, on every page, not only their own subscription's.
         events = calendar_events(all_subs)
-        mode = active_mode(events, now)
+        mode = active_mode(events, now, choice)
         # With no mode on, the main feed is empty; other pages rank with the default settings.
         preview = (mode["name"], terms) if terms and mode["name"] else None
         terms = terms or terms_for(mode["name"])
-        if preview and mode["source"] == "calendar":
+        if preview and mode["source"] != "none":
             # A previewed lead time can move the next mode change, such as by opening a gap between
             # meetings, so the points for running past it follow the preview.
-            until, following = next_mode_change(with_leads(events, preview), now, mode["name"])
+            until, following = next_mode_change(with_leads(events, preview), now, mode["calendar"])
             mode = {**mode, "until": until, "next": following}
     context = {"mode": mode, "calendars_unreachable": unreachable_calendars(all_subs)}
     main = post_url is None and subscription_url is None
@@ -2081,7 +2087,8 @@ class Handler(BaseHTTPRequestHandler):
                 terms = ranking.check_terms(json.loads(query["terms"][0]))
             except (ValueError, TypeError) as e:
                 return self._json({"error": f"terms: {e}"}, 400)
-        options = {"enrich": query.get("enrich") == ["1"], "search": query.get("q", [""])[0]}
+        options = {"enrich": query.get("enrich") == ["1"], "search": query.get("q", [""])[0],
+                   "choice": query_choice(query)}
         if path != "/api/feed":
             url = query.get("url", [""])[0]
             if not url:
@@ -2216,30 +2223,42 @@ def tag_posts_api(body):
     return ok(marked is not None, marked=marked, subscriptions=subscription_status())
 
 
+def query_choice(query: dict) -> tuple[str, float] | None:
+    """The mode a page chose, from chosen and since in its query (see mode_choice)."""
+    return mode_choice(query.get("chosen", [None])[0], query.get("since", [None])[0])
+
+
+def body_choice(body: dict) -> tuple[str, float] | None:
+    """The mode a page chose, from chosen and since in its request's body (see mode_choice)."""
+    return mode_choice(body.get("chosen"), body.get("since"))
+
+
 def settings_api(body):
+    """{"terms": the mode's settings, "mode": name}, with the page's choice (see body_choice)."""
     mode = body.get("mode")
     error = save_settings(body.get("terms"), mode if isinstance(mode, str) else None)
-    return {"ok": not error, "error": error, **settings()}, 400 if error else 200
+    return {"ok": not error, "error": error, **settings(body_choice(body))}, 400 if error else 200
 
 
 def modes_api(body):
-    """{"add": name, "copy_from": mode}, {"remove": name}, {"choose": name, or null to follow the
-    calendar}, {"when": {situation: bool}, "mode": name} (see set_mode_when) or {"move": name, "to":
-    position} (see move_mode)."""
+    """{"add": name, "copy_from": mode}, {"remove": name}, {"when": {situation: bool}, "mode": name}
+    (see set_mode_when) or {"move": name, "to": position} (see move_mode), with the page's choice (see
+    body_choice). The page that adds a mode chooses it, from now."""
+    choice = body_choice(body)
     if "add" in body:
         copy_from = body.get("copy_from")
         error = add_mode(body["add"], copy_from if isinstance(copy_from, str) else None)
+        if not error:
+            choice = mode_choice(body["add"].strip(), None)
     elif "remove" in body:
         error = remove_mode(body["remove"])
-    elif "choose" in body:
-        error = choose_mode(body["choose"])
     elif "when" in body:
         error = set_mode_when(body.get("mode"), body["when"])
     elif "move" in body:
         error = move_mode(body["move"], body.get("to"))
     else:
-        error = "expected add, remove, choose, when or move"
-    return {"ok": not error, "error": error, **settings()}, 400 if error else 200
+        error = "expected add, remove, when or move"
+    return {"ok": not error, "error": error, **settings(choice)}, 400 if error else 200
 
 
 def refresh_api(body):
@@ -2259,7 +2278,7 @@ FEED_APIS = ("/api/feed", "/api/post", "/api/subscription")
 GET_APIS = {
     "/api/subscriptions": lambda query: ({"subscriptions": subscription_status(), "folders": read_folders()[0],
                                           "interval_minutes": feed_interval / 60}, 200),
-    "/api/settings": lambda query: (settings(), 200),
+    "/api/settings": lambda query: (settings(query_choice(query)), 200),
     "/api/jellyfin/play": jellyfin_play_api,
 }
 POST_APIS = {
