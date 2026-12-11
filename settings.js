@@ -4,9 +4,9 @@
 // Settings that add no points when the page loads (0, or no post limit) are hidden to keep the panel
 // short; each group's "Add a setting" brings them back. The similarity measures (marked measure: true)
 // only shape the two similarity penalties, so they're shown whenever either penalty is.
-// Each mode has its own settings. The panel shows and changes the active mode's: the one you picked
-// in its Mode list, or with Auto, the mode the calendar turns on (see server.active_mode). With no
-// mode on, the feed is empty and there are no settings to show.
+// Each mode has its own settings. The panel shows and changes the active mode's: the one the calendar
+// turns on, or the one you picked in its Mode list, until the calendar next changes the mode (see
+// server.active_mode). With no mode on, the feed is empty and there are no settings to show.
 const GROUPS = [
   { id: "feed", title: "Feed", open: true },
   { id: "opened", title: "Opened and next up", open: true },
@@ -89,6 +89,40 @@ let draft = {};  // as shown in the panel
 let defaults = {};
 let modeList = [];  // [{name, when, terms}], the modes, highest priority first
 let mode = { name: null, source: "none", situation: null, event: null };  // the active mode, whose settings the panel shows
+
+// The mode you picked, in this tab only, so tabs side by side can each have their own: {name, since},
+// since being when, in server time, which the server fills in from the first answer. It's sent with
+// each request, and the server says whether it's still on: it ends when the calendar next changes the
+// mode. Kept across reloads of the tab.
+const CHOICE_KEY = "modeChoice";
+let choice = null;
+try { choice = JSON.parse(sessionStorage.getItem(CHOICE_KEY)); } catch {}
+function setChoice(next) {
+  choice = next;
+  try {
+    if (next) sessionStorage.setItem(CHOICE_KEY, JSON.stringify(next));
+    else sessionStorage.removeItem(CHOICE_KEY);
+  } catch {}
+}
+// The choice, as sent with a request: chosen and since, or nothing to follow the calendar.
+function choiceParams() {
+  return choice ? { chosen: choice.name, ...(choice.since != null && { since: choice.since }) } : {};
+}
+// After an answer to a request sent with sent (choiceParams then), keep the choice in step: with when
+// it began, or gone once the calendar changed the mode or the mode was removed. A choice made while
+// the request was under way is left as it is.
+function keepChoice(sent, active) {
+  if (!active || (choice?.name ?? undefined) !== sent.chosen) return;
+  if (active.source === "chosen") setChoice({ name: active.name, since: active.since });
+  else if (choice) setChoice(null);
+}
+// GET a settings path with the choice, or POST body with it; then keep the choice in step.
+async function modeApi(path, body) {
+  const sent = choiceParams();
+  const res = body ? await api(path, { ...body, ...sent }) : await api(`${path}?${new URLSearchParams(sent)}`);
+  if (res.ok) keepChoice(sent, res.data.mode);
+  return res;
+}
 // The settings in effect in a mode: its own. With no mode on, the defaults, which aren't shown.
 const termsOf = (name, data) => ({ ...data.defaults, ...data.modes.find((m) => m.name === name)?.terms });
 
@@ -292,7 +326,7 @@ async function saveNow() {
     return panelSay(`${label} must be a ${integer ? "whole " : ""}number from ${fmt(min)} to ${fmt(max)}.`, true);
   }
   if (sameTerms(draft, saved)) return;
-  const { ok, data } = await api("/api/settings", { terms: draft, mode: mode.name });
+  const { ok, data } = await modeApi("/api/settings", { terms: draft, mode: mode.name });
   if (!ok) return panelSay(`Couldn't save: ${data.error || "unknown error"}`, true);
   modeList = data.modes;
   saved = termsOf(mode.name, data);
@@ -307,7 +341,7 @@ function rankerNote(ranker) {
 }
 
 async function loadSettings() {
-  const { ok, data } = await api("/api/settings");
+  const { ok, data } = await modeApi("/api/settings");
   if (!ok) throw new Error(data.error);
   defaults = data.defaults;
   limits = data.limits;
@@ -336,19 +370,19 @@ function showMode(data) {
   document.getElementById("reset").textContent = `Reset ${mode.name} to defaults`;
 }
 
-// The Mode list: Auto and the modes, highest priority first, each with a radio button to pick
-// it and the modes with buttons to move them up or down. Under Auto, the mode the calendar has on is
-// marked "on now".
+// The Mode list: the modes, highest priority first, each with a radio button to pick it and buttons
+// to move it up or down. The one in effect is ticked; while you've picked another, the calendar's is
+// marked, and picking it follows the calendar again.
 const modeListEl = document.getElementById("mode-list");
 function showModeBar() {
-  const picked = mode.source === "chosen" ? mode.name : "";
-  const row = (value, label, extra = []) => {
-    const radio = el("input", { type: "radio", name: "mode", value });
-    radio.checked = value === picked;
-    radio.addEventListener("change", () => modeRequest({ choose: value || null }));
-    const now = !picked && value === mode.name ? [el("span", { class: "now" }, "on now")] : [];
+  const row = (name, extra = []) => {
+    const radio = el("input", { type: "radio", name: "mode", value: name });
+    radio.checked = name === mode.name;
+    radio.addEventListener("change", () => chooseMode(name));
+    const calendar = mode.source === "chosen" && name === mode.calendar
+      ? [el("span", { class: "now", title: "The calendar has this mode on now" }, "calendar")] : [];
     return el("div", { class: `mode-row${radio.checked ? " checked" : ""}` },
-      el("label", {}, radio, el("span", { class: "name" }, label), ...now), ...extra);
+      el("label", {}, radio, el("span", { class: "name" }, name), ...calendar), ...extra);
   };
   const move = (name, i, by) => {
     const up = by < 0;
@@ -359,9 +393,7 @@ function showModeBar() {
     button.addEventListener("click", () => moveMode(name, i + by, up ? "up" : "down"));
     return button;
   };
-  modeListEl.replaceChildren(
-    row("", "Auto: follow the calendar"),
-    ...modeList.map((m, i) => row(m.name, m.name, [move(m.name, i, -1), move(m.name, i, 1)])));
+  modeListEl.replaceChildren(...modeList.map((m, i) => row(m.name, [move(m.name, i, -1), move(m.name, i, 1)])));
   document.getElementById("mode-order-hint").hidden = modeList.length < 2;
   document.getElementById("mode-remove").hidden = !mode.name;
   document.getElementById("mode-remove").textContent = `Remove ${mode.name}`;
@@ -370,8 +402,10 @@ function showModeBar() {
   for (const box of whenBoxes) box.checked = !!toggles[box.dataset.situation];
   document.getElementById("mode-hint").textContent =
     mode.source === "calendar" ? `These are ${mode.name}'s settings, on ${situationText(mode)}.`
-    : mode.source === "chosen" ? `These are ${mode.name}'s settings, until you pick Auto.`
-    : modeList.length ? `No mode is on, so the feed is empty${mode.until ? ` until ${mode.next} turns on at ${when(mode.until)}` : ""}. Pick a mode to use it, or to choose when the calendar turns it on.`
+    : mode.source === "chosen" ? `These are ${mode.name}'s settings, which you picked, ${mode.until
+        ? `until the calendar changes the mode at ${when(mode.until)}, to ${mode.next ?? "no mode"}`
+        : "until the calendar next changes the mode"}.${mode.calendar ? ` Pick ${mode.calendar} to follow the calendar again.` : ""}`
+    : modeList.length ? `No mode is on, so the feed is empty${mode.until ? ` until ${mode.next} turns on at ${when(mode.until)}` : ""}. Pick a mode to use it until then, or to choose when the calendar turns it on.`
     : "There are no modes, so the feed is empty. Add one with New mode….";
 }
 
@@ -384,7 +418,23 @@ function situationText({ situation, event, until, next }) {
 // Mode changes save what you were changing first, then show the new mode's settings and feed.
 async function modeRequest(body) {
   await saving;
-  const { ok, data } = await api("/api/modes", body);
+  const { ok, data } = await modeApi("/api/modes", body);
+  if (!ok) {
+    showModeBar();
+    return panelSay(data.error || "Couldn't change the mode.", true);
+  }
+  panelSay("");
+  showMode(data);
+  modeChosen(data.mode.name);
+  load({ reorder: true });
+}
+
+// Picking a mode uses it in this tab until the calendar next changes the mode; picking the one the
+// calendar has on follows the calendar again.
+async function chooseMode(name) {
+  await saving;
+  setChoice(name === mode.calendar ? null : { name });
+  const { ok, data } = await modeApi("/api/settings");
   if (!ok) {
     showModeBar();
     return panelSay(data.error || "Couldn't change the mode.", true);
@@ -397,7 +447,7 @@ async function modeRequest(body) {
 
 document.getElementById("mode-add").addEventListener("click", () => {
   const from = mode.name ? `${mode.name}'s settings` : "the default settings";
-  const name = prompt(`Name of the new mode. It starts with ${from}. With Auto, you choose below when the calendar turns it on.`);
+  const name = prompt(`Name of the new mode. It starts with ${from}. You choose below when the calendar turns it on.`);
   if (name !== null && name.trim()) modeRequest({ add: name.trim(), copy_from: mode.name });
 });
 
@@ -417,7 +467,7 @@ const whenBoxes = [...whenBox.querySelectorAll("input[data-situation]")];
 for (const box of whenBoxes) {
   box.addEventListener("change", async () => {
     await saving;
-    const { ok, data } = await api("/api/modes", { when: { [box.dataset.situation]: box.checked }, mode: mode.name });
+    const { ok, data } = await modeApi("/api/modes", { when: { [box.dataset.situation]: box.checked }, mode: mode.name });
     if (!ok) {
       box.checked = !box.checked;
       return panelSay(data.error || "Couldn't save that.", true);
@@ -439,8 +489,9 @@ let modeCheck = null;
 function syncMode(fresh) {
   if (!fresh || modeCheck || !Object.keys(limits).length) return;
   if (fresh.name === mode.name && fresh.source === mode.source && fresh.situation === mode.situation
-      && fresh.event === mode.event && fresh.until === mode.until && fresh.next === mode.next) return;
-  modeCheck = api("/api/settings").then(({ ok, data }) => { if (ok) showMode(data); })
+      && fresh.event === mode.event && fresh.until === mode.until && fresh.next === mode.next
+      && fresh.calendar === mode.calendar) return;
+  modeCheck = modeApi("/api/settings").then(({ ok, data }) => { if (ok) showMode(data); })
     .finally(() => { modeCheck = null; });
 }
 

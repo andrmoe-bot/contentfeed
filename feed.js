@@ -131,7 +131,8 @@ function activatePlayer(item, button) {
 }
 
 // When the calendar changes the mode, playback stops and three short beeps sound, on every page,
-// such as when a meeting's lead time begins. Changes you make in the panel don't (see modeChosen).
+// such as when a meeting's lead time begins, or a mode you picked ends. Changes you make in the panel
+// don't (see modeChosen).
 function alertSound() {
   try {
     const ctx = alertSound.ctx || (alertSound.ctx = new (window.AudioContext || window.webkitAudioContext)());
@@ -615,7 +616,8 @@ async function fetchFeed({ reorder = false, more = false } = {}) {
   clearTimeout(pollTimer);
   const show = reorder || more || firstLoad;
   try {
-    const params = new URLSearchParams({ limit, q: searchEl.value.trim() });
+    const sent = choiceParams();  // the mode you picked in this tab, if any
+    const params = new URLSearchParams({ limit, q: searchEl.value.trim(), ...sent });
     if (postPage || subscriptionPage) params.set("url", postUrl);
     // Terms you haven't saved yet, such as while you drag a slider, are sent along to preview them.
     if (Object.keys(saved).length && !sameTerms(draft, saved)) params.set("terms", JSON.stringify(draft));
@@ -642,6 +644,7 @@ async function fetchFeed({ reorder = false, more = false } = {}) {
     }
     checkTag = res.headers.get("ETag");
     lastData = data;
+    keepChoice(sent, data.mode);
     syncMode(data.mode);
     // A mode turning on or off changes the settings, so the feed is shown again from the top.
     const modeChanged = !!data.mode && shownMode !== undefined && data.mode.name !== shownMode;
@@ -753,7 +756,7 @@ function showRanked(data) {
 function showFeed(data, more = false) {
   items = more ? appendNew(items, data.items) : data.items;
   render();
-  if (!items.length) feedEl.replaceChildren(el("p", {}, searchEl.value.trim() ? "No posts match your search." : data.mode && !data.mode.name && data.post_limit === 0 ? "No mode is on, so the feed is empty. Pick one in Settings, or choose there when the calendar turns one on." : data.post_limit === 0 && data.total ? `The post limit is 0${data.mode?.name ? ` in ${data.mode.name} mode` : ""}, so the feed is empty. Change it in Settings.` : data.waiting ? "No posts with their details fetched yet. Reload once they are." : "No posts in your feed yet."));
+  if (!items.length) feedEl.replaceChildren(el("p", {}, searchEl.value.trim() ? "No posts match your search." : data.mode && !data.mode.name && data.post_limit === 0 ? "No mode is on, so the feed is empty. Pick one in Settings to use it until the calendar next changes the mode, or choose there when the calendar turns one on." : data.post_limit === 0 && data.total ? `The post limit is 0${data.mode?.name ? ` in ${data.mode.name} mode` : ""}, so the feed is empty. Change it in Settings.` : data.waiting ? "No posts with their details fetched yet. Reload once they are." : "No posts in your feed yet."));
   showRanked(data);
 }
 

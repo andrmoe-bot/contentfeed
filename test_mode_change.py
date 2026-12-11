@@ -157,12 +157,12 @@ class ModeChangeServerTests(unittest.TestCase):
                             for r in long_card["reasons"]))
         self.assertFalse(self.past_mode_change(result, self.short["url"]))
 
-    def test_a_chosen_mode_does_not_change_so_gets_no_points(self):
+    def test_a_chosen_mode_ends_at_the_mode_change_so_gets_the_points_too(self):
         server.subscriptions[self.url]["events"] = [self.dinner(60)]
-        with patch.object(server, "mode_choice", {"name": "Normal"}):
-            result = server.feed("score")
-        self.assertIsNone(result["mode"]["until"])
-        self.assertFalse(self.past_mode_change(result, self.long["url"]))
+        result = server.feed("score", choice=("Meeting", time.time()))
+        self.assertEqual((result["mode"]["name"], result["mode"]["source"]), ("Meeting", "chosen"))
+        self.assertIsNotNone(result["mode"]["until"])
+        self.assertTrue(self.past_mode_change(result, self.long["url"]))
 
     def test_post_limit_cuts_the_feed_but_not_a_subscription_page(self):
         server.save_settings(dict(LEAD_30, post_limit=1))

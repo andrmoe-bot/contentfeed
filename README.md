@@ -403,12 +403,16 @@ next up. Items start untagged; click the dot of an item's tag again to remove th
 The feed's settings belong to modes, such as Meeting, on during busy events with a post limit of 0
 for an empty page, or one with points for tasks. At first there's one, Normal, with the default settings, on in free time. It's
 an ordinary mode: change, move or remove it like any other. The Mode list
-at the top of the settings panel shows Auto and your modes; **New mode…** adds one, starting as a
-copy of the settings shown (or the defaults), and you change it like any other. Picking a mode in the
-list uses it until you pick Auto again.
+at the top of the settings panel shows your modes, with the one in effect ticked; **New mode…** adds
+one, starting as a copy of the settings shown (or the defaults), and picks it.
 
-With Auto (the default), the calendar turns modes on, and the list marks the one that's on now.
-Each mode has three toggles under **With Auto, on during**: **Busy events**, **Free (not busy)
+The calendar turns modes on. Picking a mode in the list uses it instead until the calendar next
+changes the mode, such as when a meeting's lead time begins or a work block ends; then the
+calendar's mode is in effect again. While you've picked one, the list marks the calendar's mode, and
+picking that follows the calendar again at once. The mode you pick is the browser tab's own, kept
+across reloads of that tab: two tabs side by side can each have a different mode, and a new tab
+follows the calendar.
+Each mode has three toggles under **The calendar turns it on during**: **Busy events**, **Free (not busy)
 events** and **Free time, with no event** (no event of either kind taking place). A mode is on
 while any of its ticked situations lasts; all-day events, such as birthdays, don't count, so free
 time goes on during them. A new mode has none ticked, so it's only on when you pick it. When
@@ -429,7 +433,7 @@ over drops a little and a two-hour film sinks to the bottom. With a Work mode on
 a 45-minute video gets −30. Nothing is left out. Like the rest of the order, this is worked out
 when the feed is shown, not as time passes. The post you're viewing (the one you opened last) is
 exempt, so reloading while you watch doesn't push it down. Posts without an estimated length and
-tasks get no points, and neither does anything while you've picked a mode, as it doesn't change. To
+tasks get no points. A mode you picked ends at the change too, so its posts get the points as well. To
 leave posts out altogether, use the post limit (see Ranking).
 
 When no mode is on, the feed is empty and says so, as does the status line ("No mode on"), and the
@@ -437,17 +441,18 @@ panel shows no settings until you pick a mode. A subscription's page and a
 post's page still list posts then, ranked with the default settings.
 
 The panel always shows and changes the settings of the mode in effect, and the status line names
-it. Following the calendar, the status line says when the mode next changes and to what ("Meeting
+it. The status line says when the calendar next changes the mode and to what ("Meeting
 mode for “Standup” until 17:00, then Work", "Normal mode in free time until 09:00, then Work", or "No
 mode on until 09:00"), looking a week ahead; the page checks again just after then. Click the mode
 there to see the event that turned it on below: its title, link, calendar, times and description. In
 free time, it's the next event, which ends it. A change is when the mode in effect becomes another, not just when
 an event starts or ends: back-to-back work blocks count as one, and a meeting starting during a
 work block ends Work then if a mode for busy events is higher in the list. When the mode changes,
-such as when a work block starts, the feed is shown again from the top, any video or other media
+such as when a work block starts or a mode you picked ends, the feed is shown again from the top, any video or other media
 playing is stopped, and a short alert sounds, on every page; changing the mode yourself in the panel
 does neither. Remove deletes the mode
-shown and its settings. Modes are saved in `settings.json`.
+shown and its settings; tabs that had picked it follow the calendar again. Modes are saved in
+`settings.json`; the mode you pick isn't, as it belongs to the tab.
 Settings saved before Normal was a mode become the Normal mode, at the bottom of the list, on in
 free time; each mode keeps the lead time it had; the old global Fetch details setting is ignored; modes saved with the earlier title patterns are on during free events, unless the
 pattern was empty; and a mode's Past the stop time points, from before they were for the mode change,
