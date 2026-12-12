@@ -3,7 +3,9 @@ or its lasting address https://urn.nb.no/URN:NBN:…
 
 nb.no's item pages are built by JavaScript, so their HTML has no title or other details. Instead, these
 are read from the item's IIIF manifest on NB's open API (api.nb.no), which needs no login: its title,
-date, description and, for radio and other recordings, its length.
+date, description and, for radio and other recordings, its length and kind ("media": "audio" for a
+radio programme or other sound recording, "video" for a film). Recordings aren't given a file to play:
+NB streams them only to its own site.
 """
 
 import json
@@ -17,6 +19,7 @@ from feeds import FeedError, open_url
 MANIFEST = "https://api.nb.no/catalog/v3/iiif/{}/manifest"
 ITEM = re.compile(r"^/items/([^/?#]+)")
 URN = re.compile(r"^/(URN:NBN:[^/?#]+)", re.I)
+CONTENT_TYPES = {"Sound": "audio", "Video": "video"}  # an annotation body's IIIF type, as media types
 DATE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})$")  # as the manifest writes it, 21.04.1947
 
 
@@ -45,9 +48,22 @@ def date(text: str) -> float | None:
         return None
 
 
+def media(manifest: dict) -> str | None:
+    """"audio" or "video" when the item's canvases hold a recording of that kind, else None (a book, a
+    newspaper or a picture)."""
+    for canvas in manifest.get("items", []):
+        for page in canvas.get("items", []):
+            for annotation in page.get("items", []):
+                body = annotation.get("body")
+                for b in body if isinstance(body, list) else [body]:
+                    if isinstance(b, dict) and b.get("type") in CONTENT_TYPES:
+                        return CONTENT_TYPES[b["type"]]
+    return None
+
+
 def details(url: str) -> dict:
-    """The item's title, description, date ("published", None when NB gives only a year or none) and length
-    in minutes ("estimated_minutes", None when it has none)."""
+    """The item's title, description, date ("published", None when NB gives only a year or none), length
+    in minutes ("estimated_minutes", None when it has none) and kind ("media", see media)."""
     item = item_id(url)
     if item is None:
         raise FeedError(f"not an item on nb.no: {url}")
@@ -62,4 +78,5 @@ def details(url: str) -> dict:
         "published": date(meta.get("Dato", "")),
         "estimated_minutes": seconds / 60 if seconds else None,
         "site": "Nasjonalbiblioteket",
+        "media": media(manifest),
     }

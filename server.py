@@ -1090,8 +1090,11 @@ POST_TYPES = ("video", "audio", "text")
 
 
 def post_type(post: dict) -> str:
-    """"video" for a YouTube post, "audio" for a podcast episode, otherwise "text"."""
-    return "video" if post.get("youtube") else "audio" if post.get("audio") else "text"
+    """"video" for a YouTube post, "audio" for a podcast episode or another recording (see
+    ranking.media_type), otherwise "text"."""
+    if post.get("youtube") or post.get("media") == "video":
+        return "video"
+    return "audio" if post.get("audio") or post.get("media") == "audio" else "text"
 
 
 def tag_rule(body: dict) -> dict | str:
@@ -1721,7 +1724,7 @@ def paper_reason(s: dict, sub_url: str) -> dict | None:
 def with_page_details(post: dict, page: dict) -> dict:
     """A post from a list of links, with what its page says (fetched as a link's is, see fetch_metadata)
     where the list doesn't say it, such as all but the title in a plain list."""
-    details = {field: page[field] for field in ("description", "image", "published", "audio")
+    details = {field: page[field] for field in ("description", "image", "published", "audio", "media")
                if page.get(field) and not post.get(field)}
     if page.get("title") and post.get("title") in (None, post["url"]):
         details["title"] = page["title"]
@@ -2091,6 +2094,31 @@ def check_calendar(url: str):
             failed = True
         state["unreachable"] = (state["unreachable"] or time.time()) if failed else None
         state["checked"] = time.monotonic()
+
+
+def reread_nb_items() -> int:
+    """Fetch again the National Library items saved before their kind was ("media", see nb.details), so
+    that radio programmes saved then count as audio. Returns how many."""
+    with lock:
+        outdated = [url for url, item in cache.items() if nb.item_id(url) and "media" not in item]
+    for url in outdated:
+        submit_once(refresh_nb_media, url, site=urlparse(url).netloc.lower())
+    return len(outdated)
+
+
+@job("nb-media:")
+def refresh_nb_media(url: str):
+    """Add an item's kind to what's saved about it, keeping the rest if NB doesn't answer."""
+    try:
+        kind = nb.details(url)["media"]
+    except Exception as e:
+        print(f"Reading {url} again failed: {e}")
+        return
+    with lock:
+        if url not in cache:
+            return
+        cache[url] = {**cache[url], "media": kind}
+    save_json(CACHE_FILE, cache)
 
 
 def reread_outdated_calendars() -> int:
@@ -2546,6 +2574,8 @@ def main():
     feed(args.ranker)  # warm the caches in the background
     if outdated := reread_outdated_calendars():
         print(f"Reading {outdated} calendar(s) again with the current parser.")
+    if outdated := reread_nb_items():
+        print(f"Reading {outdated} National Library item(s) again for their kind.")
     threading.Thread(target=poll_subscriptions, daemon=True).start()
 
     suffix = "" if args.port == 80 else f":{args.port}"
