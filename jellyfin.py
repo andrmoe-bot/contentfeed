@@ -186,7 +186,10 @@ def title(item: dict) -> str:
 
 
 def post(server: str, item: dict) -> dict:
-    added = item.get("DateCreated") or item.get("PremiereDate")
+    # When it came out: its air or release date, or its year, and only when neither is known, when it was added.
+    year = item.get("ProductionYear")
+    published = (parse_date(item.get("PremiereDate")) or (calendar.timegm((year, 1, 1, 0, 0, 0)) if year else None)
+                 or parse_date(item.get("DateCreated")))
     picture = image(server, item)
     if picture:
         # Keep preview loading on the feed origin; the server relays the image with its Jellyfin login.
@@ -199,7 +202,7 @@ def post(server: str, item: dict) -> dict:
         "image": picture,
         "_jellyfin_image": image(server, item),
         "youtube": None,
-        "published": parse_date(added),
+        "published": published,
         "jellyfin": True,
         "estimated_minutes": (item.get("RunTimeTicks") or 0) / 600_000_000 or None,
         # A series' episodes follow each other in season and episode order; a movie is a series of its own.

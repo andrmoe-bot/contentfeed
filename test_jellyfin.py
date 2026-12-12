@@ -6,6 +6,22 @@ import jellyfin
 import server
 
 
+class JellyfinPublishedTests(unittest.TestCase):
+    def published(self, **fields):
+        return jellyfin.post("http://jf.example", {"Id": "a" * 32, "Type": "Movie", "Name": "M", **fields})["published"]
+
+    def test_release_date_comes_before_date_added(self):
+        self.assertEqual(self.published(PremiereDate="1999-03-31T00:00:00.0000000Z",
+                                        DateCreated="2026-12-01T20:56:11.0000000Z", ProductionYear=1999), 922838400)
+
+    def test_year_when_there_is_no_release_date(self):
+        self.assertEqual(self.published(DateCreated="2026-12-01T20:56:11.0000000Z", ProductionYear=1999), 915148800)
+
+    def test_date_added_only_when_nothing_else_is_known(self):
+        self.assertEqual(self.published(DateCreated="2024-01-15T20:56:11.0000000Z"), 1705352171)
+        self.assertIsNone(self.published())
+
+
 class JellyfinImageRelayTests(unittest.TestCase):
     def test_post_uses_same_origin_preview_url_and_keeps_source_for_relay(self):
         server_url = "http://jellyfin.home.arpa:8096"
