@@ -583,7 +583,7 @@ sometimes taken for a series, such as "Q&A #2" after "Chapter 1"; the card says 
 thinks starts the series.
 
 A card names each series its post is in at the bottom, next to its subscription: a YouTube playlist by its
-name, a TV season such as "Show · Season 2", a book such as "#2 · Book", or posts with numbered titles
+name, a Jellyfin season such as "Show · Season 2", an NRK TV season such as "Sesong 2" (the show is the subscription), a book such as "#2 · Book", or posts with numbered titles
 by their first part. A series with a page of its own (the playlist on YouTube, the season in Jellyfin or on
 NRK TV, the book in Audiobookshelf) links there, marked ↗; one found from titles links to its first part's
 page here, which lists the series in order.
