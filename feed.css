@@ -45,7 +45,10 @@ p { margin: 0; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3;
 .section-note[hidden] { display: none; }
 /* The subscription's Series view: one row per series */
 .series-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
-.series-row { padding: 10px 16px; border-top: 1px solid var(--border); }
+.series-row { display: flex; gap: 14px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--border); }
+.series-thumb { flex: none; width: 112px; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: var(--border); }
+.series-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.series-text { min-width: 0; }
 .series-row:first-child { border-top: none; }
 .series-name { display: flex; gap: 8px; align-items: baseline; font-weight: 600; overflow-wrap: anywhere; }
 .series-name a { color: inherit; text-decoration: none; }

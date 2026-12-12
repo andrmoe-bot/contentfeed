@@ -333,17 +333,23 @@ function lengthLabel(estimated) {
     : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
 }
 
-// One row of the subscription's Series view: the series' name, which opens its first part's page (the series
+// One row of the subscription's Series view: a picture (its first part's), the series' name, which opens its first part's page (the series
 // in order), a link to its own page elsewhere, if it has one, how much of it you've opened and its next up part.
 function seriesRow(s) {
   const counts = [`${s.posts} part${s.posts === 1 ? "" : "s"}`, `${s.opened} opened`, lengthLabel(s.minutes)];
-  return el("li", { class: "series-row" },
+  const thumb = el("a", { class: "series-thumb", href: `/post?url=${encodeURIComponent(s.first)}`, tabindex: "-1", "aria-hidden": "true" });
+  if (s.image) {
+    const img = el("img", { loading: "lazy", alt: "", src: s.image });
+    img.onerror = () => img.remove();
+    thumb.append(img);
+  }
+  return el("li", { class: "series-row" }, thumb, el("div", { class: "series-text" },
     el("div", { class: "series-name" },
       el("a", { href: `/post?url=${encodeURIComponent(s.first)}`, title: "This series in order" }, s.title),
       s.url ? el("a", { class: "series-out", href: s.url, target: "_blank", rel: "noopener noreferrer",
         title: "Its page at the source" }, "↗") : null),
     el("div", { class: "series-meta" }, counts.filter(Boolean).join(" · "),
-      ...(s.next_up ? [" · Next up: ", el("a", { href: `/post?url=${encodeURIComponent(s.next_up.url)}` }, s.next_up.title)] : [])));
+      ...(s.next_up ? [" · Next up: ", el("a", { href: `/post?url=${encodeURIComponent(s.next_up.url)}` }, s.next_up.title)] : []))));
 }
 
 function renderSeriesView() {

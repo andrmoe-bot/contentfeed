@@ -169,7 +169,7 @@ of the main feed; see Ranking) and any errors. Clicking a subscription opens its
 (`/subscription?url=...`), with its stats, a view of every "next up" post in it (or choose the Next up view),
 a "Missing details" section listing the posts without a length or exact date, and all its posts. Its Series view
 lists its series (its books, seasons, playlists, or posts with numbered titles; see Ranking) in order, each with
-how many parts it has, how many you've opened, its length and its next up part; a series' name opens it in order
+a picture (its first part's: a book's cover, an episode's or a video's thumbnail), how many parts it has, how many you've opened, its length and its next up part; a series' name opens it in order
 on its first part's page, and ↗ opens its own page at the source. From there you can subscribe, move a
 subscription to another folder, check a feed now and unsubscribe. Every change is written straight to `feeds.txt`, keeping
 your comments in it. Unsubscribing also forgets which of its posts you opened or tagged (unless a post is
@@ -570,7 +570,8 @@ videos. Existing channels are backfilled automatically. Each playlist defines a 
 video order; a video can belong to several series. The uploads playlist is excluded for channels.
 Direct playlist subscriptions use that playlist’s order. Videos outside playlists have no series,
 and YouTube titles are never used to infer one. Playlist membership is saved with the subscription
-and imported once; failures retry automatically.
+and imported once, with its name; failures retry automatically. Playlists imported before their names were
+saved are imported again once.
 
 For other feeds, a post follows another from the same subscription when their titles have the same numbers, except
 one that's 1 higher: "Making a CPU, part 2: the ALU" follows "Making a CPU, part 1", and "S01E05"
