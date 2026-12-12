@@ -1871,7 +1871,7 @@ def post_details(source: list[dict], url: str, ranker: str, limit: int, terms: d
     matches = []
     for p in source:
         if matches_search(p, search) and p["url"] != url and target.get("sub") and p.get("sub") == target["sub"]:
-            percent, _ = ranking.similarity(target, p, terms)
+            percent, _ = ranking.similarity(target, p, terms, now)
             if percent:
                 matches.append((percent, p))
     matches.sort(key=lambda pair: (pair[0], pair[1]["date"], pair[1]["url"]), reverse=True)

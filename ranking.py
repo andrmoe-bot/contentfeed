@@ -80,9 +80,8 @@ DEFAULT_TERMS = {
     "similar_base_percent": 50,  # same-subscription baseline; other similarity fills the remainder
     "similar_series_percent": 75,  # baseline for posts in the same series; never below the subscription's
     "similar_folder_percent": 25,  # posts from two subscriptions in the same folder
-    "similar_publish_weight": 1,  # relative weight of publication-time similarity
-    "similar_length_weight": 0,  # relative weight of duration similarity; 0 keeps the old behavior
-    "similar_days": 30,  # posts from the same subscription are alike if published within this many days
+    "similar_age_weight": 1,  # relative weight of age similarity: younger age ÷ older age
+    "similar_length_weight": 0,  # relative weight of duration similarity: shorter ÷ longer; 0 keeps the old behavior
     "series_penalty": 0,  # added to a later part of a series when you haven't opened anything before it
     "above_similarity_penalty": 0,  # added per 100% similarity to each post above it
     "event_lead_minutes": 0,  # a mode turns on this many minutes before an event it's on for
@@ -188,30 +187,26 @@ def minutes_past(item: dict, now: float, at: float | None) -> int | None:
 class SimilarityMetric:
     """Numeric similarity shared by recent views and feed spreading: the base percent (the series
     base for posts in the same series, if higher), plus the remainder times the weighted average of
-    the components known for both items (publish time and length, each 0–100%)."""
-    def __init__(self, days: float, publish_weight: float, length_weight: float,
+    the components known for both items (age and length, each 0–100%). Both are ratios: the younger
+    age over the older, and the shorter length over the longer."""
+    def __init__(self, age_weight: float, length_weight: float,
                  base_percent: float = 0, series_percent: float = 0):
         self.base_percent = base_percent
         self.series_percent = max(base_percent, series_percent)
-        self.days = days
-        self.date_scale = 100 / (days * 86400) if days else 0
-        self.publish_weight = publish_weight
+        self.age_weight = age_weight
         self.length_weight = length_weight
-        self.enabled = bool(self.series_percent or publish_weight + length_weight)
+        self.enabled = bool(self.series_percent or age_weight + length_weight)
 
     def base(self, same_series: bool) -> float:
         return self.series_percent if same_series else self.base_percent
 
-    def published(self, first_date: float, second_date: float) -> float:
-        return max(0.0, 1 - abs(first_date - second_date) / 3600 / 24 / self.days) if self.days else 0.0
-
-    def percent(self, first_date: float, first_minutes: float | None,
-                second_date: float, second_minutes: float | None, same_series: bool = False) -> int:
-        """Lengths are sanitized. A length unknown for either item is left out of the average."""
+    def percent(self, first_age: float, first_minutes: float | None,
+                second_age: float, second_minutes: float | None, same_series: bool = False) -> int:
+        """Ages are seconds since publication (see age); lengths are sanitized. A length unknown for
+        either item is left out of the average."""
         weighted = total = 0.0
-        if self.publish_weight:
-            published = max(0.0, 100 - abs(first_date - second_date) * self.date_scale) if self.days else 0.0
-            weighted, total = self.publish_weight * published, self.publish_weight
+        if self.age_weight:
+            weighted, total = self.age_weight * 100 * ratio(first_age, second_age), self.age_weight
         if self.length_weight and first_minutes is not None and second_minutes is not None:
             weighted += self.length_weight * 100 * min(first_minutes, second_minutes) / max(first_minutes, second_minutes)
             total += self.length_weight
@@ -225,14 +220,25 @@ class SimilarityMetric:
         return rounded
 
 
+def ratio(first: float, second: float) -> float:
+    """The smaller over the larger, 0–1; two zeros are alike."""
+    larger = max(first, second)
+    return min(first, second) / larger if larger else 1.0
+
+
+def age(item: dict, now: float) -> float:
+    """Seconds since an item was published, never below 0, for age similarity."""
+    return max(0.0, now - item["date"])
+
+
 @functools.lru_cache(maxsize=128)
-def similarity_metric(days: float, publish_weight: float, length_weight: float,
+def similarity_metric(age_weight: float, length_weight: float,
                       base_percent: float = 0, series_percent: float = 0) -> SimilarityMetric:
-    return SimilarityMetric(days, publish_weight, length_weight, base_percent, series_percent)
+    return SimilarityMetric(age_weight, length_weight, base_percent, series_percent)
 
 
 def metric_for(terms: dict) -> SimilarityMetric:
-    return similarity_metric(terms["similar_days"], terms["similar_publish_weight"], terms["similar_length_weight"],
+    return similarity_metric(terms["similar_age_weight"], terms["similar_length_weight"],
                              terms["similar_base_percent"], terms["similar_series_percent"])
 
 
@@ -259,7 +265,7 @@ def same_folder(item: dict, other: dict) -> str | None:
 
 
 def similarity_enabled(terms: dict) -> bool:
-    return bool(terms["similar_base_percent"] or terms["similar_series_percent"] or terms["similar_publish_weight"]
+    return bool(terms["similar_base_percent"] or terms["similar_series_percent"] or terms["similar_age_weight"]
                 or terms["similar_length_weight"])
 
 
@@ -268,21 +274,21 @@ def known_minutes(item: dict) -> float | None:
     return minutes if valid_minutes(minutes) else None
 
 
-def similarity_percent(item: dict, other: dict, terms: dict, metric: SimilarityMetric) -> int:
+def similarity_percent(item: dict, other: dict, terms: dict, metric: SimilarityMetric, now: float) -> int:
     """Whole-percent similarity: 100 to itself, the folder percent to posts of another subscription
     in its folder, and 0 to other items of another subscription."""
     if item["url"] == other["url"]:
         return 100
     if not item.get("sub") or item.get("sub") != other.get("sub"):
         return folder_percent(terms) if item.get("sub") and same_folder(item, other) else 0
-    return metric.percent(item["date"], known_minutes(item), other["date"], known_minutes(other),
+    return metric.percent(age(item, now), known_minutes(item), age(other, now), known_minutes(other),
                           same_series(item, other))
 
 
 # Only posts from the same subscription match; an item always matches itself. Posts in the same
 # series start from the series base instead of the subscription base, when it's higher.
 # Missing lengths are omitted from the normalized weighted average.
-def similarity(item: dict, other: dict, terms: dict) -> tuple[int, str]:
+def similarity(item: dict, other: dict, terms: dict, now: float) -> tuple[int, str]:
     """Whole-percent similarity, plus the components that explain it."""
     if item["url"] == other["url"]:
         return 100, "itself"
@@ -292,25 +298,24 @@ def similarity(item: dict, other: dict, terms: dict) -> tuple[int, str]:
             return folder_percent(terms), f"same folder “{folder}”"
         return 0, "different subscriptions"
     metric = metric_for(terms)
-    return (similarity_percent(item, other, terms, metric),
-            similarity_reason(item, other, metric, known_minutes(item), known_minutes(other)))
+    return (similarity_percent(item, other, terms, metric, now),
+            similarity_reason(item, other, metric, known_minutes(item), known_minutes(other), now))
 
 
-def similarity_breakdown(item: dict, other: dict, terms: dict) -> dict:
+def similarity_breakdown(item: dict, other: dict, terms: dict, now: float) -> dict:
     """Numeric inputs for a displayed match; uses the ranking metric unchanged."""
-    percent = similarity_percent(item, other, terms, metric_for(terms))
+    percent = similarity_percent(item, other, terms, metric_for(terms), now)
     folder = item.get("sub") and same_folder(item, other)
     if folder:
         return {"title": other.get("title") or "Untitled", "url": other["url"], "percent": percent,
                 "base_percent": percent, "same_series": False, "folder": folder, "self": False, "components": []}
     first_minutes, second_minutes = known_minutes(item), known_minutes(other)
     components = []
-    gap_days = abs(item["date"] - other["date"]) / 86400
-    if terms["similar_publish_weight"]:
-        value = max(0, 1 - gap_days / terms["similar_days"]) if terms["similar_days"] else 0
-        components.append({"label": "Published", "percent": points(100 * value),
-                           "weight": terms["similar_publish_weight"],
-                           "input": f"{points(gap_days)} / {terms['similar_days']} days apart"})
+    if terms["similar_age_weight"]:
+        first_days, second_days = age(item, now) / 86400, age(other, now) / 86400
+        components.append({"label": "Age", "percent": points(100 * ratio(first_days, second_days)),
+                           "weight": terms["similar_age_weight"],
+                           "input": f"{points(min(first_days, second_days))} ÷ {points(max(first_days, second_days))} days old"})
     if terms["similar_length_weight"]:
         first, second = first_minutes, second_minutes
         known = first is not None and second is not None
@@ -348,12 +353,12 @@ def explain_similarities(visible: list[dict], source: list[dict], terms: dict, n
         if recent:
             other = by_url.get(recent.get("url"))
             if other:
-                out["recent_match"] = similarity_breakdown(item, other, terms)
+                out["recent_match"] = similarity_breakdown(item, other, terms, now)
             matches = []
             candidates = recent_candidates(item, recent_by_sub, recent_by_url)
             candidates += recent_folder_candidates(item, recent_by_folder)
             for other, hours, remaining, _minutes, _series in candidates:
-                match = similarity_breakdown(item, other, terms)
+                match = similarity_breakdown(item, other, terms, now)
                 if match["percent"]:
                     matches.append((match["percent"] * remaining, match))
             if matches:
@@ -361,12 +366,12 @@ def explain_similarities(visible: list[dict], source: list[dict], terms: dict, n
         if any(r["label"].startswith("similarity to ") for r in item["reasons"]):
             matches = []
             for other in groups.get(similarity_group(item), []):
-                match = similarity_breakdown(item, other, terms)
+                match = similarity_breakdown(item, other, terms, now)
                 if match["percent"]:
                     matches.append(match)
             out["above_matches"] = matches
         if item.get("folder") and any(r["label"].startswith("same folder ") for r in item["reasons"]):
-            out["above_folder_matches"] = [similarity_breakdown(item, other, terms)
+            out["above_folder_matches"] = [similarity_breakdown(item, other, terms, now)
                                            for other in folders.get(item["folder"], []) if same_folder(item, other)]
         if item.get("sub"):
             groups.setdefault(similarity_group(item), []).append(item)
@@ -376,23 +381,23 @@ def explain_similarities(visible: list[dict], source: list[dict], terms: dict, n
     return explained
 
 
-def similarity_reason(item: dict, other: dict, metric: SimilarityMetric, first, second) -> str:
+def similarity_reason(item: dict, other: dict, metric: SimilarityMetric, first, second, now: float) -> str:
     """Build text only for a selected match, not every candidate comparison."""
-    gap = abs(item["date"] - other["date"]) / 3600
-    apart = f"published {hours_label(int(gap))} apart" if gap >= 1 else "published within the hour"
+    ages = [hours_label(int(seconds / 3600)) for seconds in sorted((age(item, now), age(other, now)))]
+    old = f"both {ages[0]} old" if ages[0] == ages[1] else f"{ages[0]} and {ages[1]} old"
     series = same_series(item, other) and metric.series_percent > metric.base_percent
-    details = ["same series" if series else "same subscription", apart]
+    details = ["same series" if series else "same subscription", old]
     if metric.base(series):
         details.append(f"{points(metric.base(series))}% base")
     if metric.length_weight:
         if first is not None and second is not None:
-            published = metric.published(item["date"], other["date"])
+            published = ratio(age(item, now), age(other, now))
             length = min(first, second) / max(first, second)
-            details.append(f"publish time {points(100 * published)}% × {points(metric.publish_weight)}, "
+            details.append(f"age {points(100 * published)}% × {points(metric.age_weight)}, "
                            f"length {points(100 * length)}% × {points(metric.length_weight)} "
                            f"({points(first)} and {points(second)} minutes), normalized")
         else:
-            details.append("length unknown; using publish time only")
+            details.append("length unknown; using age only")
     return ", ".join(details)
 
 
@@ -486,6 +491,7 @@ def similar_to_recent(items: list[dict], now: float, terms: dict):
         total = 0
         matches = 0
         first = known_minutes(it)
+        first_age = age(it, now)
         first_series = series_of(it)
         if recent_by_folder and (folder := it.get("folder")) and not it.get("calendar_kind"):
             # Folder matches depend only on the subscription, so they're summed once for each.
@@ -498,7 +504,7 @@ def similar_to_recent(items: list[dict], now: float, terms: dict):
         for other, hours, remaining, second, second_series in (recent_candidates(it, recent_by_sub, recent_by_url)
                                                                 if own else ()):
             itself = it["url"] == other["url"]
-            percent = 100 if itself else metric.percent(it["date"], first, other["date"], second,
+            percent = 100 if itself else metric.percent(first_age, first, age(other, now), second,
                                                         not first_series.isdisjoint(second_series))
             strength = percent * remaining
             if strength:
@@ -513,7 +519,7 @@ def similar_to_recent(items: list[dict], now: float, terms: dict):
             best["url"] = other["url"]
             best["why"] = ("itself" if it["url"] == other["url"]
                            else f"same folder “{it['folder']}”" if other.get("sub") != it.get("sub")
-                           else similarity_reason(it, other, metric, first, second))
+                           else similarity_reason(it, other, metric, first, second, now))
             best["total"] = total
             best["matches"] = matches
         it["similar"] = best
@@ -736,11 +742,11 @@ def rank(name: str, items: list[dict], now: float, terms: dict | None = None,
     if folder_alike and not metric.enabled and not any(it.get("folder") for it in scored):
         folder_alike = 0
     iterator = (iter(sorted(scored, key=order, reverse=True)) if not penalty or not (metric.enabled or folder_alike)
-                else spread_by_similarity(scored, penalty, metric, folder_alike))
+                else spread_by_similarity(scored, penalty, metric, now, folder_alike))
     return RankedItems(scored, iterator) if lazy else list(iterator)
 
 
-def spread_by_similarity(scored: list[dict], penalty: float, metric: SimilarityMetric,
+def spread_by_similarity(scored: list[dict], penalty: float, metric: SimilarityMetric, now: float,
                          folder_alike: int = 0) -> Iterator[dict]:
     """Exact greedy ordering with subscription-local heap updates.
 
@@ -756,6 +762,7 @@ def spread_by_similarity(scored: list[dict], penalty: float, metric: SimilarityM
     folder penalty is its own reason, rounded on its own. Without folders this adds nothing.
     """
     dates = [it["date"] for it in scored]
+    ages = [age(it, now) for it in scored]
     minutes = [known_minutes(it) for it in scored]
     series = [series_of(it) for it in scored]
     base_cents = [round(it["score"] * 100) for it in scored]
@@ -786,9 +793,7 @@ def spread_by_similarity(scored: list[dict], penalty: float, metric: SimilarityM
     versions = [0] * len(queues)
     heap = [(*queue[0], group, 0) for group, queue in enumerate(queues)]
     heapq.heapify(heap)
-    window = metric.days * 86400
     within = metric.enabled
-    for_date_only = not (metric.series_percent or metric.length_weight)
     percent_for = metric.percent
     while heap:
         *_, i, group, version = heapq.heappop(heap)
@@ -822,14 +827,12 @@ def spread_by_similarity(scored: list[dict], penalty: float, metric: SimilarityM
         if not queue:
             continue
         changed = False
-        first_date, first_minutes = dates[i], minutes[i]
+        first_age, first_minutes = ages[i], minutes[i]
         # Only check for a shared series when it could change the base.
         first_series = series[i] if metric.series_percent > metric.base_percent else None
         for position, previous in enumerate(queue if within else ()):
             j = previous[-1]
-            if for_date_only and abs(first_date - dates[j]) > window:
-                continue
-            percent = percent_for(first_date, first_minutes, dates[j], minutes[j],
+            percent = percent_for(first_age, first_minutes, ages[j], minutes[j],
                                   bool(first_series) and not first_series.isdisjoint(series[j]))
             if percent:
                 totals[j] += percent

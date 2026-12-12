@@ -6,17 +6,18 @@ from test_ranking import NOW, item, TERMS_ON
 
 class ScoreExplanationTests(unittest.TestCase):
     def test_component_inputs_match_weighted_similarity_and_omit_unknowns(self):
-        terms = dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, similar_publish_weight=1,
+        terms = dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, similar_age_weight=1,
                        similar_length_weight=3)
-        first = dict(item('first', 'feed'), title='CPU design', estimated_minutes=10)
-        second = dict(item('second', 'feed', date=NOW - 15 * 86400),
+        first = dict(item('first', 'feed', date=NOW - 15 * 86400), title='CPU design', estimated_minutes=10)
+        second = dict(item('second', 'feed', date=NOW - 30 * 86400),
                       title='CPU design', estimated_minutes=20)
-        result = ranking.similarity_breakdown(first, second, terms)
+        result = ranking.similarity_breakdown(first, second, terms, NOW)
         self.assertEqual(result['percent'], 50)
         self.assertEqual([c['percent'] for c in result['components']], [50, 50])
         self.assertEqual([c['weight'] for c in result['components']], [1, 3])
+        self.assertEqual([c['input'] for c in result['components']], ['15 ÷ 30 days old', '10 ÷ 20 min'])
         second['estimated_minutes'] = None
-        result = ranking.similarity_breakdown(first, second, terms)
+        result = ranking.similarity_breakdown(first, second, terms, NOW)
         self.assertIsNone(result['components'][1]['percent'])
         self.assertEqual(result['percent'], 50)
 
@@ -52,16 +53,16 @@ class ScoreExplanationTests(unittest.TestCase):
 
     def test_zero_components_still_count_in_normalization(self):
         terms = dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, similar_length_weight=1,
-                       similar_publish_weight=1, similar_days=10)
+                       similar_age_weight=1)
         first = dict(item('first', 'feed'), estimated_minutes=10)
         second = dict(item('second', 'feed', date=NOW - 20 * 86400), estimated_minutes=10)
-        result = ranking.similarity_breakdown(first, second, terms)
+        result = ranking.similarity_breakdown(first, second, terms, NOW)
         self.assertEqual(result['percent'], 50)
         self.assertEqual(result['components'][0]['percent'], 0)
 
     def test_self_match_overrides_component_average(self):
         post = item('self')
-        result = ranking.similarity_breakdown(post, post, ranking.DEFAULT_TERMS)
+        result = ranking.similarity_breakdown(post, post, ranking.DEFAULT_TERMS, NOW)
         self.assertTrue(result['self'])
         self.assertEqual(result['percent'], 100)
 

@@ -30,9 +30,9 @@ def brute_force(items, terms):
         best = None
         total = 0
         matches = 0
-        if terms["similar_penalty"] and (terms["similar_base_percent"] or terms["similar_series_percent"] or terms["similar_publish_weight"] or terms["similar_length_weight"]):
+        if terms["similar_penalty"] and (terms["similar_base_percent"] or terms["similar_series_percent"] or terms["similar_age_weight"] or terms["similar_length_weight"]):
             for other in recent:
-                percent, why = ranking.similarity(it, other, terms)
+                percent, why = ranking.similarity(it, other, terms, NOW)
                 hours = ranking.hours_since(NOW, other["last_viewed"])
                 strength = percent * (1 - hours / terms["similar_hours"])
                 if strength:
@@ -145,14 +145,13 @@ class SimilarityTests(unittest.TestCase):
                       NOW - rng.randrange(100) * 86400) for i in range(200)]
         for it in items:
             it["estimated_minutes"] = rng.choice([None, 0.5, 10, 20, 120])
-        cases = [(24, 30, 40, 1, 0), (24, 30, 40, 1, 1), (24, 30, 40, 0, 1),
-                 (24, 30, 40, 0, 0), (1.5, 0.5, 40, 2, 3), (0, 30, 40, 1, 1),
-                 (24, 0, 40, 1, 1), (24, 30, 0, 1, 1)]
-        for hours, days, penalty, publish, length in cases:
-            with self.subTest(hours=hours, days=days, penalty=penalty, publish=publish, length=length):
+        cases = [(24, 40, 1, 0), (24, 40, 1, 1), (24, 40, 0, 1),
+                 (24, 40, 0, 0), (1.5, 40, 2, 3), (0, 40, 1, 1), (24, 0, 1, 1)]
+        for hours, penalty, publish, length in cases:
+            with self.subTest(hours=hours, penalty=penalty, publish=publish, length=length):
                 w = dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, similar_hours=hours,
-                         similar_days=days, similar_penalty=penalty,
-                         similar_publish_weight=publish, similar_length_weight=length)
+                         similar_penalty=penalty,
+                         similar_age_weight=publish, similar_length_weight=length)
                 expected, actual = copy.deepcopy(items), copy.deepcopy(items)
                 brute_force(expected, w)
                 ranking.similar_to_recent(actual, NOW, w)
@@ -167,9 +166,9 @@ class SimilarityTests(unittest.TestCase):
                 self.assertEqual(sum(p for _, p in ranking.score(it, NOW, w)), expected)
 
     def test_recent_weaker_similarity_can_win(self):
-        candidate = item("candidate", "a")
-        old = item("old", "a", age=23)
-        fresh = item("fresh", "a", age=0, date=NOW - 15 * 86400)
+        candidate = item("candidate", "a", date=NOW - 15 * 86400)
+        old = item("old", "a", age=23, date=NOW - 15 * 86400)
+        fresh = item("fresh", "a", age=0, date=NOW - 30 * 86400)
         ranking.similar_to_recent([candidate, old, fresh], NOW, TERMS_ON)
         self.assertEqual(candidate["similar"]["title"], "fresh")
         self.assertEqual(candidate["similar"]["strength"], 75)
@@ -197,34 +196,35 @@ class SimilarityTests(unittest.TestCase):
 
 class NormalizedSimilarityTests(unittest.TestCase):
     def terms(self, publish=1, length=1, **kwargs):
-        return dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, similar_publish_weight=publish,
+        return dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, similar_age_weight=publish,
                     similar_length_weight=length, **kwargs)
 
     def pair(self, days=15, first=10, second=20):
-        return (dict(item("a", "feed"), estimated_minutes=first),
+        """A post 30 days old and one `days` old: their age similarity is days ÷ 30 up to 30 days."""
+        return (dict(item("a", "feed", date=NOW - 30 * 86400), estimated_minutes=first),
                 dict(item("b", "feed", date=NOW - days * 86400), estimated_minutes=second))
 
     def test_weighted_addition_is_normalized(self):
-        # Publish-time similarity is 50%, duration similarity is 25%.
+        # Age similarity is 50%, duration similarity is 25%.
         first, second = self.pair(first=10, second=40)
         for publish, length, expected in [(1, 1, 38), (3, 1, 44), (1, 3, 31),
                                            (1, 0, 50), (0, 1, 25), (0.5, 1.5, 31)]:
             with self.subTest(publish=publish, length=length):
-                self.assertEqual(ranking.similarity(first, second, self.terms(publish, length))[0], expected)
-        # The agreed 15-day, 10/20-minute example is exactly 50%.
-        self.assertEqual(ranking.similarity(*self.pair(), self.terms())[0], 50)
+                self.assertEqual(ranking.similarity(first, second, self.terms(publish, length), NOW)[0], expected)
+        # The agreed 15- and 30-day-old, 10/20-minute example is exactly 50%.
+        self.assertEqual(ranking.similarity(*self.pair(), self.terms(), NOW)[0], 50)
 
     def test_self_is_always_100_percent(self):
         for publish, length in [(1, 1), (5, 2), (0, 1), (1, 0), (0, 0)]:
             for minutes in [None, 0, -1, float('nan'), 10, 300]:
                 with self.subTest(publish=publish, length=length, minutes=minutes):
                     it = dict(item("self"), estimated_minutes=minutes)
-                    self.assertEqual(ranking.similarity(it, it, self.terms(publish, length)), (100, "itself"))
+                    self.assertEqual(ranking.similarity(it, it, self.terms(publish, length), NOW), (100, "itself"))
 
     def test_identical_components_are_100_for_any_nonzero_weights(self):
-        first, second = self.pair(days=0, first=10, second=10)
+        first, second = self.pair(days=30, first=10, second=10)
         for publish, length in [(1, 1), (3, 7), (0, 1), (1, 0), (1e-8, 1e7)]:
-            self.assertEqual(ranking.similarity(first, second, self.terms(publish, length))[0], 100)
+            self.assertEqual(ranking.similarity(first, second, self.terms(publish, length), NOW)[0], 100)
 
     def test_unknown_or_invalid_lengths_omit_the_length_weight(self):
         invalid = [None, 0, -10, True, False, '10', float('nan'), float('inf'), -float('inf')]
@@ -232,31 +232,39 @@ class NormalizedSimilarityTests(unittest.TestCase):
             for first, second in [(value, 10), (10, value), (value, value)]:
                 with self.subTest(first=first, second=second):
                     a, b = self.pair(first=first, second=second)
-                    percent, why = ranking.similarity(a, b, self.terms(1, 9))
+                    percent, why = ranking.similarity(a, b, self.terms(1, 9), NOW)
                     self.assertEqual(percent, 50)
                     self.assertIn('length unknown', why)
-                    self.assertEqual(ranking.similarity(a, b, self.terms(0, 1))[0], 0)
+                    self.assertEqual(ranking.similarity(a, b, self.terms(0, 1), NOW)[0], 0)
 
-    def test_publish_window_boundaries_and_length_beyond_window(self):
-        for days, publish_similarity in [(0, 100), (15, 50), (30, 0), (60, 0)]:
+    def test_age_uses_age_ratio_like_length(self):
+        for days, age_similarity in [(30, 100), (15, 50), (3, 10), (0, 0), (60, 50), (300, 10)]:
             first, second = self.pair(days=days, first=10, second=10)
-            self.assertEqual(ranking.similarity(first, second, self.terms(1, 0))[0], publish_similarity)
-            self.assertEqual(ranking.similarity(first, second, self.terms())[0],
-                             round((publish_similarity + 100) / 2))
-        # Zero-day window contributes zero for distinct posts; length still works.
-        self.assertEqual(ranking.similarity(*self.pair(), self.terms(similar_days=0))[0], 25)
+            self.assertEqual(ranking.similarity(first, second, self.terms(1, 0), NOW)[0], age_similarity)
+            self.assertEqual(ranking.similarity(first, second, self.terms(), NOW)[0],
+                             round((age_similarity + 100) / 2))
+        # Only the ratio counts, not the gap: 1 and 2 days old match like 100 and 200 days old.
+        young = self.pair(days=1)[1], dict(item("c", "feed", date=NOW - 2 * 86400), estimated_minutes=20)
+        old = (dict(item("d", "feed", date=NOW - 100 * 86400), estimated_minutes=20),
+               dict(item("e", "feed", date=NOW - 200 * 86400), estimated_minutes=20))
+        self.assertEqual(ranking.similarity(*young, self.terms(1, 0), NOW)[0], 50)
+        self.assertEqual(ranking.similarity(*old, self.terms(1, 0), NOW)[0], 50)
+        # Posts published now, or in the future, are age 0: alike to each other, not to older ones.
+        now_a, now_b = item("f", "feed"), item("g", "feed", date=NOW + 3600)
+        self.assertEqual(ranking.similarity(now_a, now_b, self.terms(1, 0), NOW)[0], 100)
+        self.assertEqual(ranking.similarity(now_a, old[0], self.terms(1, 0), NOW)[0], 0)
 
     def test_length_only_uses_duration_ratio(self):
         for first, second, expected in [(10, 10, 100), (10, 20, 50), (10, 60, 17),
                                         (0.25, 0.5, 50), (1e-9, 1e9, 0)]:
             self.assertEqual(ranking.similarity(*self.pair(first=first, second=second),
-                                               self.terms(0, 1))[0], expected)
+                                               self.terms(0, 1), NOW)[0], expected)
 
     def test_same_length_does_not_match_unrelated_subscriptions_or_links(self):
-        first, second = self.pair(days=0, first=10, second=10)
+        first, second = self.pair(days=30, first=10, second=10)
         for sub_a, sub_b in [('a', 'b'), (None, None), ('a', None)]:
             first['sub'], second['sub'] = sub_a, sub_b
-            self.assertEqual(ranking.similarity(first, second, self.terms())[0], 0)
+            self.assertEqual(ranking.similarity(first, second, self.terms(), NOW)[0], 0)
 
     def test_both_zero_disables_penalty_including_self(self):
         it = dict(item('opened', 'feed', age=0), estimated_minutes=10, similar={'stale': True})
@@ -274,21 +282,21 @@ class NormalizedSimilarityTests(unittest.TestCase):
             first, second = rng.randint(1, 1000), rng.randint(1, 1000)
             publish, length = rng.choice([(1, 0), (0, 1), (1, 1), (2, 3)])
             a, b = self.pair(days, first, second)
-            actual = ranking.similarity(a, b, self.terms(publish, length))[0]
-            expected = round(100 * (publish * max(0, 1 - Fraction(days, 30))
+            actual = ranking.similarity(a, b, self.terms(publish, length), NOW)[0]
+            expected = round(100 * (publish * Fraction(min(days, 30), max(days, 30))
                                    + length * Fraction(min(first, second), max(first, second))) / (publish + length))
             self.assertEqual(actual, expected)
-            self.assertEqual(actual, ranking.similarity(b, a, self.terms(publish, length))[0])
-            self.assertEqual(actual, ranking.similarity(a, b, self.terms(10 * publish, 10 * length))[0])
+            self.assertEqual(actual, ranking.similarity(b, a, self.terms(publish, length), NOW)[0])
+            self.assertEqual(actual, ranking.similarity(a, b, self.terms(10 * publish, 10 * length), NOW)[0])
             self.assertTrue(0 <= actual <= 100)
 
     def test_default_weights_blend_base_and_publish_time(self):
         self.assertEqual(ranking.DEFAULT_TERMS['similar_length_weight'], 0)
-        for days, expected in [(0, 100), (7, 88), (14, 77), (30, 50)]:
-            self.assertEqual(ranking.similarity(*self.pair(days, 1, 1000), TERMS_ON)[0], expected)
+        for days, expected in [(30, 100), (21, 85), (15, 75), (0, 50), (60, 75)]:
+            self.assertEqual(ranking.similarity(*self.pair(days, 1, 1000), TERMS_ON, NOW)[0], expected)
 
     def test_component_weights_are_validated(self):
-        for key in ['similar_publish_weight', 'similar_length_weight']:
+        for key in ['similar_age_weight', 'similar_length_weight']:
             for invalid in [-1, True, '1', float('nan'), float('inf'), ranking.LIMIT + 1]:
                 with self.subTest(key=key, value=invalid), self.assertRaises(ValueError):
                     ranking.check_terms(dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, **{key: invalid}))
@@ -305,15 +313,15 @@ class NormalizedSimilarityTests(unittest.TestCase):
         self.assertEqual(candidate['similar']['strength'], 25)
         self.assertEqual(candidate['score'], -10)
         reason = candidate['reasons'][0]['label']
-        self.assertIn('publish time 50%', reason)
+        self.assertIn('age 50%', reason)
         self.assertIn('length 50%', reason)
         self.assertIn('normalized', reason)
         self.assertIn('50% penalty remaining', reason)
 
     def test_strongest_combined_match_wins_after_recency_decay(self):
-        candidate = dict(item('candidate', 'feed'), estimated_minutes=10)
-        near = dict(item('near', 'feed', age=0), estimated_minutes=100)
-        far = dict(item('far', 'feed', age=6, date=NOW - 15 * 86400), estimated_minutes=10)
+        candidate = dict(item('candidate', 'feed', date=NOW - 15 * 86400), estimated_minutes=10)
+        near = dict(item('near', 'feed', age=0, date=NOW - 15 * 86400), estimated_minutes=100)
+        far = dict(item('far', 'feed', age=6, date=NOW - 30 * 86400), estimated_minutes=10)
         ranking.similar_to_recent([candidate, near, far], NOW, self.terms())
         self.assertEqual(candidate['similar']['title'], 'far')
         self.assertEqual(candidate['similar']['percent'], 75)
@@ -321,12 +329,12 @@ class NormalizedSimilarityTests(unittest.TestCase):
 
     def test_penalty_sums_all_matches_not_just_the_strongest(self):
         terms = dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, seen_bonus=0, above_similarity_penalty=0)
-        candidate = item('candidate', 'a')
-        fresh = item('fresh', 'a', age=0, date=NOW - 15 * 86400)
-        older = item('older', 'a', age=6, date=NOW - 15 * 86400)
+        candidate = item('candidate', 'a', date=NOW - 15 * 86400)
+        fresh = item('fresh', 'a', age=0, date=NOW - 30 * 86400)
+        older = item('older', 'a', age=6, date=NOW - 30 * 86400)
         ranked = ranking.rank('score', [candidate, fresh, older], NOW, terms)
         cand = next(it for it in ranked if it['url'] == 'candidate')
-        # Both matches are 50% similar (15 of 30 days); fresh counts fully, older at 75% remaining.
+        # Both matches are 50% similar (15 and 30 days old); fresh counts fully, older at 75% remaining.
         self.assertEqual(cand['similar']['matches'], 2)
         self.assertEqual(cand['similar']['total'], 87.5)
         self.assertEqual(cand['similar']['strength'], 50)  # still the strongest single match

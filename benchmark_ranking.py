@@ -40,7 +40,7 @@ def terms(module, mode):
     values = dict(module.DEFAULT_TERMS, green_bonus_points=20, length_per_minute=-0.1,
                   similar_penalty=-40, above_similarity_penalty=-15)
     values['similar_length_weight'] = 1 if mode in ('mixed', 'length') else 0
-    values['similar_publish_weight'] = 0 if mode == 'length' else 1
+    values['similar_age_weight'] = 0 if mode == 'length' else 1
     if mode == 'disabled':
         values['above_similarity_penalty' if 'above_similarity_penalty' in values else 'repeat_per_post'] = 0
     return values
