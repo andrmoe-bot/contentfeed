@@ -69,7 +69,7 @@ def dated(name: str, day: datetime | None) -> str:
     return RELATIVE_DAY.sub(f"{day.day}. {MONTHS[day.month - 1]}", name) if day else name
 
 
-def post(series: str, season: str, episode: dict, number: list[int] | None, show: str = "") -> dict:
+def post(series: str, season: str, episode: dict, number: list[int] | None) -> dict:
     titles = episode.get("titles") or {}
     published = parse_date(episode.get("releaseDateOnDemand") or episode.get("usageRights", {}).get("from", {}).get("date"))
     name = dated(titles.get("title") or episode["prfId"], published)
@@ -85,7 +85,7 @@ def post(series: str, season: str, episode: dict, number: list[int] | None, show
     if number:  # each season is a series, whose episodes follow each other in episode order
         p["series"], p["episode"] = f"{series}:{season}", number
         p["series_url"] = f"{SITE}/serie/{series}/sesong/{quote(season)}"
-        p["series_title"] = " · ".join(x for x in (show, f"Sesong {number[0]}") if x)
+        p["series_title"] = f"Sesong {number[0]}"  # the show's name is the subscription's
     else:  # dated episodes, such as the news; "5. oktober" doesn't follow "4. oktober" as a part of a series
         p["no_series"] = True
     return p
@@ -103,11 +103,10 @@ def fetch(url: str, known: set[str] = frozenset()) -> dict:
         data = request(f"/tv/catalog/series/{quote(series)}")
         embedded = data.get("_embedded", {})
         info = data.get(data.get("seriesType")) or {}  # such as data["sequential"], with its titles
-        show = (info.get("titles") or {}).get("title") or ""
         if data.get("seriesType") == "sequential":
             items = [
                 post(series, last_part(season["_links"]["self"]["href"]), ep,
-                     [season.get("sequenceNumber") or 0, ep.get("sequenceNumber") or 0], show)
+                     [season.get("sequenceNumber") or 0, ep.get("sequenceNumber") or 0])
                 for season in embedded.get("seasons", [])
                 for ep in season.get("_embedded", {}).get("episodes", []) if available(ep)
             ]

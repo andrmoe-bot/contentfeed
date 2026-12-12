@@ -167,7 +167,10 @@ The Subscriptions page (`/subscriptions`, linked at the top of the feed) lists e
 with its post count, latest post, last check, how many of its posts are missing details (and so left out
 of the main feed; see Ranking) and any errors. Clicking a subscription opens its page
 (`/subscription?url=...`), with its stats, a view of every "next up" post in it (or choose the Next up view),
-a "Missing details" section listing the posts without a length or exact date, and all its posts. From there you can subscribe, move a
+a "Missing details" section listing the posts without a length or exact date, and all its posts. Its Series view
+lists its series (its books, seasons, playlists, or posts with numbered titles; see Ranking) in order, each with
+how many parts it has, how many you've opened, its length and its next up part; a series' name opens it in order
+on its first part's page, and ↗ opens its own page at the source. From there you can subscribe, move a
 subscription to another folder, check a feed now and unsubscribe. Every change is written straight to `feeds.txt`, keeping
 your comments in it. Unsubscribing also forgets which of its posts you opened or tagged (unless a post is
 also in `links.txt` or another subscription), so subscribing again starts afresh. Removing a
@@ -580,7 +583,7 @@ sometimes taken for a series, such as "Q&A #2" after "Chapter 1"; the card says 
 thinks starts the series.
 
 A card names each series its post is in at the bottom, next to its subscription: a YouTube playlist by its
-name, a TV season such as "Show · Season 2", a book such as "#2 · Book", or posts with numbered titles
+name, a Jellyfin season such as "Show · Season 2", an NRK TV season such as "Sesong 2" (the show is the subscription), a book such as "#2 · Book", or posts with numbered titles
 by their first part. A series with a page of its own (the playlist on YouTube, the season in Jellyfin or on
 NRK TV, the book in Audiobookshelf) links there, marked ↗; one found from titles links to its first part's
 page here, which lists the series in order.
