@@ -83,5 +83,30 @@ class JellyfinImageRelayTests(unittest.TestCase):
         self.assertEqual(post["_jellyfin_image"], source)
 
 
+class JellyfinSeasonTests(unittest.TestCase):
+    def episode(self, season, number, **extra):
+        return jellyfin.post("http://jf.example", {
+            "Id": f"{season}{number}".ljust(32, "0"), "Type": "Episode", "Name": f"E{number}", "SeriesId": "show",
+            "SeriesName": "Show", "ParentIndexNumber": season, "IndexNumber": number, **extra})
+
+    def test_each_season_is_a_series(self):
+        a, b = self.episode(1, 1, SeasonId="s1", SeasonName="Season 1"), self.episode(1, 2, SeasonId="s1")
+        c = self.episode(2, 1, SeasonId="s2", SeasonName="Season 2")
+        self.assertEqual((a["series"], b["series"], c["series"]), ("s1", "s1", "s2"))
+        self.assertEqual((a["series_title"], c["series_title"]), ("Show · Season 1", "Show · Season 2"))
+
+    def test_season_without_an_id_goes_by_its_number(self):
+        self.assertEqual(self.episode(3, 1)["series"], "show:3")
+        self.assertEqual(self.episode(3, 1)["series_title"], "Show · Season 3")
+
+    def test_next_season_is_not_next_up_after_a_finale(self):
+        import series
+        posts = [self.episode(1, 1, SeasonId="s1"), self.episode(1, 2, SeasonId="s1"), self.episode(2, 1, SeasonId="s2")]
+        groups = series.groups({"title": "Server", "items": posts})
+        self.assertEqual(sorted(g["title"] for g in groups), ["Show · Season 1", "Show · Season 2"])
+        season1 = next(g for g in groups if g["id"] == "s1")
+        self.assertEqual(season1["prev"], {posts[1]["url"]: posts[0]})
+
+
 if __name__ == "__main__":
     unittest.main()

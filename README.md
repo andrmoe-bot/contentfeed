@@ -28,7 +28,7 @@ Each card's **Post & related** link opens `/post?url=…`, showing the same card
 a feed for every known series it belongs to, and a feed of similar posts. Opening this page
 does not mark the post viewed; opening its source or playing it does.
 
-Series use imported YouTube playlist order, Jellyfin/NRK episode order, or the existing
+Series use imported YouTube playlist order, Jellyfin/NRK episode order within each season, or the existing
 numbered-title detection. Overlapping playlists each get their own feed. Similar posts come
 from the same subscription and use your current similarity settings, with the strongest
 matches first and the selected post excluded. **Show more related posts** expands the feeds.
@@ -332,8 +332,9 @@ them. Items without a picture have no play button, so the card just opens them i
 that can't play in the card (for example if Jellyfin fails to convert it) shows a link to open it in
 Jellyfin instead.
 
-"Next in its subscription" goes by series: open an episode and the
-next one in season and episode order gets the bonus. Movies don't get it. Whether you've watched
+"Next in its subscription" goes by series: each season of a show is a series of its own, so open an
+episode and the next one in that season gets the bonus. The first episode of the next season doesn't,
+and isn't held back either: it starts a series. Movies don't get it. Whether you've watched
 something in Jellyfin doesn't count as opened here; only opening it from the feed does.
 
 ## NRK TV
@@ -344,9 +345,9 @@ series. The feed gets the episodes you can watch now, from NRK's public catalogu
 which needs no login. It isn't documented, so it can break when NRK changes it; the Subscriptions page
 then shows the error.
 
-A series with seasons, such as a drama, is a series in the feed too: open an episode and the next
-one in season and episode order is next up, and later episodes are held back until you've opened an
-earlier one. Episodes that are no longer available leave the feed. Other series, such as the news or
+In a series with seasons, such as a drama, each season is a series in the feed: open an episode and the
+next one in that season is next up, and later episodes of a season are held back until you've opened an
+earlier one of it. Episodes that are no longer available leave the feed. Other series, such as the news or
 talk shows, list their episodes by date; the feed reads up to the 1000 newest, and next up is the
 episode published after the one you opened. Their titles say the date ("5. oktober"), even where NRK
 says "I dag" or "Fredag". Episodes are dated by when they came out on NRK TV.
@@ -498,8 +499,8 @@ last opened an item. A ranker returns reasons with points, such as
 All scoring terms add their configured signed points; negative values subtract points. Similarity weights, time windows and counts remain nonnegative. The default, `score`, adds up these points. With the default settings:
 
 - 0 for **next up**: the post after the one you opened most recently in its subscription. That's
-  the next part of its series (see below) or, if it has none, the post published next. Jellyfin
-  series go in episode order. A next up post's card has a **Not next up** button: the post stops
+  the next part of its series (see below) or, if it has none, the post published next. Each season of a
+  Jellyfin or NRK TV show is a series, in episode order. A next up post's card has a **Not next up** button: the post stops
   being next up until you open another post that makes it next up again.
 - −3 for anything you've opened, including next up
 - 0 if nothing from its subscription has been opened yet, such as one you just subscribed to
@@ -546,7 +547,7 @@ follows "S01E04". Only the numbers are compared, not the words, and only between
 apart in the subscription; numbers of 1000 or more, such as years, don't count. Posts that follow
 each other make a series, whose first part is the one that follows nothing. So "part 3" is held back
 until you've opened part 1 or 2, and after you open part 2, part 3 is next up. Jellyfin episodes
-and NRK TV episodes are in series by episode order instead, and NRK TV's news and other dated programs have no series. Because words aren't compared, unrelated posts are
+and NRK TV episodes are in series by episode order instead, one series per season, and NRK TV's news and other dated programs have no series. Because words aren't compared, unrelated posts are
 sometimes taken for a series, such as "Q&A #2" after "Chapter 1"; the card says which post it
 thinks starts the series.
 

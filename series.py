@@ -1,7 +1,7 @@
 """Series within a subscription: which posts are parts of the same series, and in what order.
 
 YouTube series are imported channel playlists, in playlist order. Jellyfin and NRK TV posts carry their
-series and episode numbers. Other posts form series by their titles (see ranking.title_series).
+series and episode numbers: each season of a show is a series of its own. Other posts form series by their titles (see ranking.title_series).
 YouTube videos in no playlist, and posts marked no_series such as NRK TV's news, aren't in a series.
 """
 
@@ -44,7 +44,8 @@ def groups(subscription: dict) -> list[dict]:
             titled.append(p)
     for ident, posts in by_series.items():
         posts.sort(key=lambda p: p.get("episode", []), reverse=True)  # last episode first; stable otherwise
-        out.append(_chained("series", str(ident), subscription.get("title") or "Series", None, posts))
+        title = posts[0].get("series_title") or subscription.get("title") or "Series"
+        out.append(_chained("series", str(ident), title, None, posts))
     if titled:
         out.append({"kind": "titles", "id": None, "title": None, "url": None, "posts": titled,
                     "prev": ranking.title_series(titled)})
