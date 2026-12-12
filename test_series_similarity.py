@@ -22,30 +22,31 @@ class SeriesSimilarityTests(unittest.TestCase):
         self.assertEqual(ranking.DEFAULT_TERMS['similar_series_percent'], 75)
 
     def test_same_series_uses_series_base(self):
-        first = post('a', series_ids=['playlist:x'], date=NOW)
-        second = post('b', series_ids=['playlist:y', 'playlist:x'], date=NOW - 15 * 86400)
-        other = post('c', series_ids=['playlist:y'], date=NOW - 15 * 86400)
-        # 15 of 30 days apart: 50% publish-time similarity fills the remainder
-        self.assertEqual(ranking.similarity(first, second, self.terms())[0], 88)
-        self.assertEqual(ranking.similarity(first, other, self.terms())[0], 75)
-        self.assertIn('same series', ranking.similarity(first, second, self.terms())[1])
-        self.assertIn('same subscription', ranking.similarity(first, other, self.terms())[1])
+        first = post('a', series_ids=['playlist:x'], date=NOW - 15 * 86400)
+        second = post('b', series_ids=['playlist:y', 'playlist:x'], date=NOW - 30 * 86400)
+        other = post('c', series_ids=['playlist:y'], date=NOW - 30 * 86400)
+        # 15 and 30 days old: 50% age similarity fills the remainder
+        self.assertEqual(ranking.similarity(first, second, self.terms(), NOW)[0], 88)
+        self.assertEqual(ranking.similarity(first, other, self.terms(), NOW)[0], 75)
+        self.assertIn('same series', ranking.similarity(first, second, self.terms(), NOW)[1])
+        self.assertIn('same subscription', ranking.similarity(first, other, self.terms(), NOW)[1])
 
     def test_series_base_never_lowers_the_subscription_base(self):
-        first, second = post('a', series_ids=['s']), post('b', series_ids=['s'], date=NOW - 15 * 86400)
+        first = post('a', series_ids=['s'], date=NOW - 15 * 86400)
+        second = post('b', series_ids=['s'], date=NOW - 30 * 86400)
         terms = self.terms(base=50, series_base=20)
-        self.assertEqual(ranking.similarity(first, second, terms)[0], 75)
-        self.assertIn('same subscription', ranking.similarity(first, second, terms)[1])
-        match = ranking.similarity_breakdown(first, second, terms)
+        self.assertEqual(ranking.similarity(first, second, terms, NOW)[0], 75)
+        self.assertIn('same subscription', ranking.similarity(first, second, terms, NOW)[1])
+        match = ranking.similarity_breakdown(first, second, terms, NOW)
         self.assertEqual((match['base_percent'], match['same_series']), (50, False))
 
     def test_breakdown_reports_the_series_base(self):
-        match = ranking.similarity_breakdown(post('a', series_ids=['s']), post('b', series_ids=['s']), self.terms())
+        match = ranking.similarity_breakdown(post('a', series_ids=['s']), post('b', series_ids=['s']), self.terms(), NOW)
         self.assertEqual((match['base_percent'], match['same_series']), (75, True))
 
     def test_other_subscriptions_still_do_not_match(self):
         first, second = post('a', 'one', ['s']), post('b', 'two', ['s'])
-        self.assertEqual(ranking.similarity(first, second, self.terms()), (0, 'different subscriptions'))
+        self.assertEqual(ranking.similarity(first, second, self.terms(), NOW), (0, 'different subscriptions'))
 
     def test_series_base_alone_enables_similarity(self):
         terms = self.terms(base=0, series_base=100, similar_publish_weight=0, above_similarity_penalty=-10)
@@ -69,7 +70,7 @@ class SeriesSimilarityTests(unittest.TestCase):
             with self.subTest(seed=seed):
                 for first in posts:
                     for second in posts:
-                        self.assertEqual(ranking.similarity(first, second, terms)[0],
+                        self.assertEqual(ranking.similarity(first, second, terms, NOW)[0],
                                          reference_similarity(first, second, terms))
                 self.assertEqual(ranking.rank('score', posts, NOW, terms), greedy_reference(posts, terms))
                 expected, actual = copy.deepcopy(posts), copy.deepcopy(posts)

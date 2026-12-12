@@ -161,6 +161,10 @@ class PostPageTests(unittest.TestCase):
         self.assertEqual(next_up(), [s1[1]['url']])
 
     def test_numbered_series_order_and_similarity(self):
+        with patch.object(server.time, 'time', return_value=server.time.time()):
+            self.check_numbered_series_order_and_similarity()
+
+    def check_numbered_series_order_and_similarity(self):
         page = self.page()
         self.assertEqual(page['item']['url'], self.url)
         self.assertEqual(self.urls(page['series'][0]['items']), self.urls(self.posts[::-1]))
@@ -168,7 +172,7 @@ class PostPageTests(unittest.TestCase):
         self.assertNotIn(self.url, self.urls(page['similar']['items']))
         self.assertEqual(page['similar']['total'], 2)
         for p in page['similar']['items']:
-            self.assertEqual(p['related_percent'], ranking.similarity(page['item'], p, ranking.TERMS)[0])
+            self.assertEqual(p['related_percent'], ranking.similarity(page['item'], p, ranking.TERMS, server.time.time())[0])
         self.assertEqual(server.viewed, {})  # Browsing the page does not open its source.
 
     def test_overlapping_playlists_keep_imported_order(self):

@@ -11,7 +11,7 @@ import ranking
 from test_ranking import item, NOW, TERMS_ON
 
 
-def reference_similarity(first, second, terms):
+def reference_similarity(first, second, terms, now=NOW):
     """Independent normalized calculation using exact rational arithmetic."""
     if first['url'] == second['url']:
         return 100
@@ -19,8 +19,8 @@ def reference_similarity(first, second, terms):
         return 0
     publish = Fraction(str(terms['similar_publish_weight']))
     length = Fraction(str(terms['similar_length_weight']))
-    days = Fraction(str(terms['similar_days']))
-    date_match = max(0, 1 - Fraction(str(abs(first['date'] - second['date']))) / (days * 86400)) if days else 0
+    ages = [max(Fraction(0), Fraction(str(now)) - Fraction(str(it['date']))) for it in (first, second)]
+    date_match = min(ages) / max(ages) if max(ages) else 1
     total, normalizer = publish * date_match, publish
     a, b = first.get('estimated_minutes'), second.get('estimated_minutes')
     if all(isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n) and n > 0 for n in (a, b)):
@@ -64,14 +64,14 @@ class AboveSimilarityTests(unittest.TestCase):
         return dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, **kwargs)
 
     def test_partial_matches_add_up_instead_of_fixed_repeat_counts(self):
-        posts = [item('first', 'feed'), item('second', 'feed', date=NOW - 15 * 86400),
-                 item('third', 'feed', date=NOW - 30 * 86400)]
+        posts = [item('first', 'feed', date=NOW - 86400), item('second', 'feed', date=NOW - 2 * 86400),
+                 item('third', 'feed', date=NOW - 100 * 86400)]
         result = ranking.rank('score', posts, NOW, self.terms())
-        # The 30-day-old item is unrelated to the top post and overtakes the 15-day-old one.
+        # The 100-day-old item is 1% like the day-old top post and overtakes the 2-day-old one, 50% like it.
         self.assertEqual([(it['url'], it['score']) for it in result],
-                         [('first', 0), ('third', 0), ('second', -15)])
+                         [('first', 0), ('third', -0.15), ('second', -7.8)])
         self.assertEqual(result[-1]['reasons'],
-                         [{'label': 'similarity to 2 posts above, 100% total', 'points': -15}])
+                         [{'label': 'similarity to 2 posts above, 52% total', 'points': -7.8}])
 
     def test_identical_posts_accumulate_one_full_penalty_each(self):
         posts = [dict(item(str(i), 'feed'), estimated_minutes=10) for i in range(4)]
@@ -80,13 +80,13 @@ class AboveSimilarityTests(unittest.TestCase):
         self.assertEqual([it['url'] for it in result], ['0', '1', '2', '3'])
 
     def test_group_leader_can_be_overtaken_after_placement(self):
-        first = dict(item('first', 'a'), color='green')
-        second = item('second', 'a', date=NOW - 86400)
+        first = dict(item('first', 'a', date=NOW - 86400), color='green')
+        second = item('second', 'a', date=NOW - 2 * 86400)
         third = item('third', 'a', date=NOW - 60 * 86400)
         other = item('other', 'b', date=NOW - 90 * 86400)
         posts = [first, second, third, other]
         result = ranking.rank('score', posts, NOW, self.terms(green_points=30))
-        self.assertEqual([it['url'] for it in result], ['first', 'third', 'other', 'second'])
+        self.assertEqual([it['url'] for it in result], ['first', 'other', 'third', 'second'])
         self.assertEqual(result, greedy_reference(posts, self.terms(green_points=30)))
 
     def test_length_similarity_can_match_outside_publish_window(self):
@@ -95,9 +95,9 @@ class AboveSimilarityTests(unittest.TestCase):
         result = ranking.rank('score', posts, NOW, self.terms(similar_publish_weight=0, similar_length_weight=1))
         self.assertEqual([(it['url'], it['score']) for it in result], [('0', 0), ('2', -1.5), ('1', -16.5)])
 
-    def test_missing_lengths_fall_back_to_publish_time(self):
-        posts = [dict(item('known', 'feed'), estimated_minutes=20),
-                 item('unknown', 'feed', date=NOW - 15 * 86400)]
+    def test_missing_lengths_fall_back_to_age(self):
+        posts = [dict(item('known', 'feed', date=NOW - 15 * 86400), estimated_minutes=20),
+                 item('unknown', 'feed', date=NOW - 30 * 86400)]
         result = ranking.rank('score', posts, NOW, self.terms(similar_length_weight=20))
         self.assertEqual(result[-1]['score'], -7.5)
         self.assertEqual(result, greedy_reference(posts, self.terms(similar_length_weight=20)))
@@ -161,7 +161,6 @@ class AboveSimilarityTests(unittest.TestCase):
                 posts.append(it)
             terms = self.terms(above_similarity_penalty=rng.choice([0, -0.05, -15, -100, 15]),
                                    green_points=10, length_per_minute=-0.5,
-                                   similar_days=rng.choice([0, 0.5, 30]),
                                    similar_publish_weight=rng.choice([0, 1, 2]),
                                    similar_length_weight=rng.choice([0, 1, 3]))
             with self.subTest(seed=seed):
@@ -182,9 +181,9 @@ class AboveSimilarityTests(unittest.TestCase):
             result = ranking.rank('score', posts, NOW, self.terms())
         self.assertEqual(len(result), 10_000)
         self.assertEqual(len({it['url'] for it in result}), 10_000)
-        # At most 15 neighboring dates in either direction, each unordered pair once.
-        self.assertEqual(calls, 50 * sum(200 - distance for distance in range(1, 16)))
-        self.assertLess(calls, 150_000)  # versus ~50 million cross-subscription comparisons
+        # Each unordered pair within a subscription once: age similarity has no window to skip pairs by.
+        self.assertEqual(calls, 50 * 200 * 199 // 2)
+        self.assertLess(calls, 1_000_000)  # versus ~50 million cross-subscription comparisons
 
 
     def test_progressive_pages_match_full_order_and_do_not_mutate_previous_pages(self):

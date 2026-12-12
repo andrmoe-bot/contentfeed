@@ -519,7 +519,7 @@ All scoring terms add their configured signed points; negative values subtract p
 - +1 if tagged "show again soon" (green), −5 if "maybe later" (white), −100 if "don't show again" (red)
 - 0 (off) × the **sum of similarities to posts above it**. At −15, a 100% match contributes −15,
   a 50% match contributes −7.5, and two 50% matches contribute −15 together. It uses the same
-  publish-time and content-length weights as recent-view similarity, without a viewing-time fade.
+  age and content-length weights as recent-view similarity, without a viewing-time fade.
   Different subscriptions match only through a folder (see below). “Similar posts above” replaces the fixed repeat penalty;
   existing saved repeat amounts are carried over to the new setting.
 
@@ -567,21 +567,22 @@ How alike two items are, from 0 to 100%:
   “Space” as 3 posts above, 75% total”, separate from similarity within its subscription. Set it
   to 0 to turn folders off.
 
-- **Publish time:** 100% for posts published together, falling evenly to 0% at the configured
-  window (30 days by default). A week apart is 77%, two weeks 53%.
+- **Age:** the younger post's age divided by the older one's, the way content length works, with
+  ages counted from now. Posts 1 and 2 days old are 50% alike, and so are posts 100 and 200 days
+  old, while 100 and 107 days old are 93%. A post published now, or dated in the future, is age 0:
+  100% like another of age 0 and 0% like any older one.
 - **Content length:** shorter minutes divided by longer minutes. Equal lengths are 100%;
   10 and 20 minutes are 50%.
 - The two similarities add according to their relative weights, then divide by the sum of
-  the available weights. A 50% publish-time match and a 70% length match with equal weights
+  the available weights. A 50% age match and a 70% length match with equal weights
   give 60% measured similarity, or 80% overall with the default base (rounded once to whole
   percent). Scaling both weights together leaves similarity unchanged.
-- Settings exposes both weights and the publish-time window. Publish time defaults to
+- Settings exposes both weights. Age defaults to
   weight 1 and content length to weight 0. The Content length distance-from-target scoring is
   separate from similarity.
 - If either length is unknown or invalid, length is left out along with its weight; with no
   available component, distinct same-subscription posts keep the subscription base.
-- Only posts from the same subscription match, apart from folders. When length is
-  enabled, posts can still gain similarity beyond the subscription base outside the publish-time window.
+- Only posts from the same subscription match, apart from folders.
 - Every item is 100% like itself, even without a known length. Set both bases, the folder
   percent and both weights to 0 to disable the similarity penalties entirely, including for opened items.
 
@@ -589,9 +590,10 @@ The similarity penalty fades linearly to zero over 24 hours, updated in whole ho
 recently opened match adds its own similarity × remaining fraction, so the penalty is the sum
 over all of them: two 50% matches opened 12 hours ago together cost the same as one 100% match
 done. With Like something opened at −40, after you
-watch a video, its channel's next one (published a week later) starts at −35.2 (next up adds 0 by default);
-after 12 hours, that penalty is only 17.6. These examples use the default 50% subscription base
-and publish-time-only measured similarity.
+watch a two-week-old video, its channel's next one, a week old, starts at −30 (75% alike: half of 1 week ÷
+2 weeks on top of the 50% base; next up adds 0 by default); after 12 hours, that penalty is only 15.2, as both
+are now half a day older (76% alike). These examples use the default 50% subscription base and age-only
+measured similarity.
 Something you've opened then starts at −43 (−3 for opened and −40 for being like itself),
 reaches −23 after 12 hours, and −3 after 24 hours. Both similarity penalties are 0, so off, by
 default.
@@ -607,7 +609,7 @@ Ranking is computed only as far as the requested page needs, then resumed from c
 “Show more”.
 
 Each card's "Score" shows its points, such as
-`88% like “Egyptian Fractions”, opened 2 hours ago (same subscription, published 7 days apart), 91.67% penalty remaining −32.27`
+`88% like “Egyptian Fractions”, opened 2 hours ago (same subscription, 12 days and 16 days old, 50% base), 91.67% penalty remaining −32.27`
 or `in a series starting “Making a CPU, part 1”, nothing before it opened −30`.
 
 Change the numbers in the score panel: click "Settings" at the top of the feed. It opens

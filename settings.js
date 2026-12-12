@@ -75,11 +75,10 @@ const SETTINGS = [
     hint: "Used instead for posts in one series, when higher." },
   { group: "similarity", measure: true, key: "similar_folder_percent", label: "Same folder", after: "% alike",
     hint: "For posts from two subscriptions in the same folder, whenever they were published. Make folders on the Subscriptions page." },
-  { group: "similarity", measure: true, key: "similar_days", label: "Publish window", before: "alike within", after: "days" },
-  { group: "similarity", measure: true, key: "similar_publish_weight", label: "Publish time weight", after: "",
-    hint: "Within one subscription." },
+  { group: "similarity", measure: true, key: "similar_publish_weight", label: "Age weight", after: "",
+    hint: "Within one subscription: the younger post's age divided by the older one's." },
   { group: "similarity", measure: true, key: "similar_length_weight", label: "Length weight", after: "",
-    hint: "Relative to the publish time weight. Unknown lengths are left out." },
+    hint: "Relative to the age weight: the shorter length divided by the longer. Unknown lengths are left out." },
 ];
 // Every setting, including the second box some have, such as Similar's hours
 const KEYS = SETTINGS.flatMap(({ key, extra }) => (extra ? [key, extra.key] : [key]));
