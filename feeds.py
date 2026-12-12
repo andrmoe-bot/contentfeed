@@ -354,8 +354,8 @@ def item_audio(entry) -> str | None:
     return None
 
 
-def parse(body: bytes, base_url: str) -> dict:
-    """Parse RSS 2.0, RSS 1.0 (RDF) or Atom into {title, site, items}."""
+def parse(body: bytes, base_url: str, limit: int = MAX_ITEMS_PER_FEED) -> dict:
+    """Parse RSS 2.0, RSS 1.0 (RDF) or Atom into {title, site, items}, with the newest limit items."""
     try:
         root = ET.fromstring(body)
     except ET.ParseError as e:
@@ -417,7 +417,7 @@ def parse(body: bytes, base_url: str) -> dict:
         "title": title or urlparse(base_url).netloc,
         "site": site,
         "icon": urljoin(site, "/favicon.ico"),
-        "items": items[:MAX_ITEMS_PER_FEED],
+        "items": items[:limit],
         "fetched": time.time(),
     }
 

@@ -783,8 +783,9 @@ function showSubscription(data, posts = "all") {
       el("a", { href: sub.site || sub.url, target: "_blank", rel: "noopener noreferrer" }, "Visit source ↗"),
       sub.folder ? ` · in ${sub.folder}` : "",
       sub.error ? ` · Last check failed: ${sub.error}` : "");
-    const addr = el("div", { class: "addr" }, el("a", { href: sub.url, target: "_blank", rel: "noopener noreferrer" }, sub.url));
-    if (sub.page) addr.append(el("br"), "No feed; posts are read from the page");
+    const addr = el("div", { class: "addr" }, el("a", { href: sub.href || sub.url, target: "_blank", rel: "noopener noreferrer" }, sub.url));
+    if (sub.source === "list") addr.append(el("br"), "An uploaded list of links; upload a file with the same name on the Subscriptions page to replace it");
+    else if (sub.page) addr.append(el("br"), "No feed; posts are read from the page");
     else if (sub.feed_url && sub.feed_url !== sub.url) {
       addr.append(el("br"), "Feed: ", el("a", { href: sub.feed_url, target: "_blank", rel: "noopener noreferrer" }, sub.feed_url));
     }

@@ -147,8 +147,10 @@ function row(s) {
     statsEl.textContent = "Not checked yet";
   }
 
-  const addr = el("div", { class: "addr" }, el("a", { href: s.url, target: "_blank", rel: "noopener noreferrer" }, s.url));
-  if (s.page) {
+  const addr = el("div", { class: "addr" }, el("a", { href: s.href || s.url, target: "_blank", rel: "noopener noreferrer" }, s.url));
+  if (s.source === "list") {
+    addr.append(el("br"), "An uploaded list of links; upload a file with the same name to replace it");
+  } else if (s.page) {
     addr.append(el("br"), "No feed; posts are read from the page");
   } else if (s.feed_url && s.feed_url !== s.url) {
     addr.append(el("br"), "Feed: ", el("a", { href: s.feed_url, target: "_blank", rel: "noopener noreferrer" }, s.feed_url));
@@ -185,6 +187,24 @@ document.getElementById("add").addEventListener("submit", async (e) => {
       : "Couldn't add that link (invalid or already in the feed).", true);
   }
   if (subscribing) load();
+});
+
+// Subscribe to files of links, one at a time, each kept under its own name (see linklists.py).
+const uploadInput = document.getElementById("upload-file");
+document.getElementById("upload").addEventListener("click", () => uploadInput.click());
+uploadInput.addEventListener("change", async () => {
+  const files = [...uploadInput.files];
+  uploadInput.value = "";
+  const done = [], failed = [];
+  for (const [i, file] of files.entries()) {
+    say(`Uploading ${file.name}${files.length > 1 ? ` (${i + 1} of ${files.length})` : ""}…`);
+    const res = await fetch(`/api/lists?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : { error: "the server didn't answer" };
+    if (res?.ok) done.push(file.name); else failed.push(`${file.name}: ${data.error || "unknown error"}`);
+    if (data.subscriptions) show(data.subscriptions, data.folders);
+  }
+  say([done.length ? `Subscribed to ${done.join(", ")}.` : "", ...failed.map((f) => `Couldn't upload ${f}`)]
+    .filter(Boolean).join(" "), failed.length > 0);
 });
 
 document.getElementById("refresh").addEventListener("click", async (e) => {
