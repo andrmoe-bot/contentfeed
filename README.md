@@ -358,8 +358,7 @@ Each chapter is a post, and each book is a series, the way each season of a TV s
 the next one in that book is next up, and later chapters are held back until you've opened an earlier one of
 the book. A book without chapters has a post for each of its audio files instead. A chapter is dated by when
 its book came out, or if that isn't known, when it was added to Audiobookshelf. A chapter's card names its
-book at the bottom, such as "Saga #2 · Book ↗", linking to the book in Audiobookshelf, the way a Jellyfin
-or NRK TV episode's card names its season and a YouTube video's card links its playlists.
+book at the bottom, such as "Saga #2 · Book ↗", linking to the book in Audiobookshelf (see Ranking for series).
 
 Press play on a card to listen right there, from the chapter's start to its end. The audio comes through the
 feed server, which logs in for you, so your browser never sees the password or token. A chapter that runs on
@@ -579,6 +578,12 @@ until you've opened part 1 or 2, and after you open part 2, part 3 is next up. J
 and NRK TV episodes are in series by episode order instead, one series per season, and NRK TV's news and other dated programs have no series. Because words aren't compared, unrelated posts are
 sometimes taken for a series, such as "Q&A #2" after "Chapter 1"; the card says which post it
 thinks starts the series.
+
+A card names each series its post is in at the bottom, next to its subscription: a YouTube playlist by its
+name, a TV season such as "Show · Season 2", a book such as "Saga #2 · Book", or posts with numbered titles
+by their first part. A series with a page of its own (the playlist on YouTube, the season in Jellyfin or on
+NRK TV, the book in Audiobookshelf) links there, marked ↗; one found from titles links to its first part's
+page here, which lists the series in order.
 
 How alike two items are, from 0 to 100%:
 

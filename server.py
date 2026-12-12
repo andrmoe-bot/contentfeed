@@ -1716,11 +1716,7 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
                     reasons[post["url"]].append(reason)
     for sub_url in subs:
         s = subscriptions.get(sub_url, {})
-        playlists_by_video = {}
-        for playlist in s.get("youtube_playlists", []):
-            for video in playlist["videos"]:
-                playlists_by_video.setdefault(video, []).append(playlist["id"])
-        in_series = series.memberships(s)
+        in_series = series.listing(s)
         for post in s.get("items", []):
             if post["url"] in seen:
                 continue
@@ -1728,14 +1724,16 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
             if s.get("source") == "list":
                 post = with_page_details(post, cache.get(post["url"], {}))
             items.append({
-                **post, "youtube_playlists": playlists_by_video.get(post.get("youtube"), []),
+                **post,
                 "estimated_minutes": post.get("estimated_minutes") or cache.get(post["url"], {}).get("estimated_minutes"),
                 "kind": "subscription", "folder": folder_of.get(sub_url),
                 "feed": s["title"], "icon": s.get("icon"),
                 "domain": domain(post["url"]),
                 "added": post["first_seen"], "date": post_date(post), "position": -1,
                 "sub_last_viewed": sub_opened.get(sub_url), "sub": sub_url,
-                "series_ids": in_series.get(post["url"], []), "via": reasons.get(post["url"], []),
+                "series_ids": [entry["id"] for entry in in_series.get(post["url"], [])],
+                "series_list": [{k: entry[k] for k in ("title", "url", "first")} for entry in in_series.get(post["url"], [])],
+                "via": reasons.get(post["url"], []),
             })
     for item in items:
         item.update(view_state(item["url"]), next_after=next_after.get(item["url"]),

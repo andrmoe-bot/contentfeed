@@ -291,16 +291,16 @@ function card(item) {
   if (media && !item.youtube && !item.jellyfin && !item.video && !item.audio) link.prepend(media);
   else if (media) art.append(media);
   art.append(link);
-  // The score's details, then one footer row: links to the post's page, its subscription, its series (a
-  // book or a season of a show) and playlists, then when it was viewed and its color dots.
-  const playlists = item.youtube ? item.youtube_playlists || [] : [];
+  // The score's details, then one footer row: links to the post's page, its subscription and each series
+  // it's in (a playlist, a season, a book or posts with numbered titles), then when it was viewed and its
+  // color dots. A series with a page of its own links there; others link to their first part's page here,
+  // which lists them in order.
   const links = el("div", { class: "card-links" },
     el("a", { href: `/post?url=${encodeURIComponent(item.url)}` }, "Post & related"),
     item.sub ? el("a", { href: `/subscription?url=${encodeURIComponent(item.sub)}` }, `${source} · Subscription`) : null,
-    item.series_title && item.series_url ? el("a", { href: item.series_url, target: "_blank", rel: "noopener noreferrer" },
-      `${item.series_title} ↗`) : item.series_title ? el("span", {}, item.series_title) : null,
-    ...playlists.map((id, i) => el("a", { href: `https://www.youtube.com/playlist?list=${encodeURIComponent(id)}`,
-      target: "_blank", rel: "noopener noreferrer" }, playlists.length === 1 ? "YouTube playlist ↗" : `YouTube playlist ${i + 1} ↗`)),
+    ...(item.series_list || []).map((s) => s.url
+      ? el("a", { href: s.url, target: "_blank", rel: "noopener noreferrer" }, `${s.title} ↗`)
+      : el("a", { href: `/post?url=${encodeURIComponent(s.first)}` }, s.title)),
     item.related_percent != null ? el("span", {}, `${item.related_percent}% similar`) : null);
   art.append(why(item), el("div", { class: "card-foot" }, links, el("div", { class: "viewed" })));
   return art;
