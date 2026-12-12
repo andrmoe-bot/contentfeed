@@ -1579,6 +1579,40 @@ def series_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
     return next_up, {url: title for url, title in unstarted.items() if url not in started}
 
 
+def series_summary(sub_url: str) -> list[dict]:
+    """The subscription's series, for its page's Series view: each {"id", "title", "url", "first", "posts",
+    "opened", "minutes", "next_up"}: its page, if it has one, its first part's url, how many parts it has and
+    how many you've opened, their total length, and its next up part ({"url", "title"}) or None. Playlists
+    come first in YouTube's order, then seasons and books by their number, then series from titles, oldest first."""
+    with lock:
+        s = dict(subscriptions.get(sub_url, {}))
+        next_up, _ = series_state([sub_url])
+        opened = {p["url"] for p in s.get("items", []) if p["url"] in viewed}
+    by_url = {p["url"]: p for p in s.get("items", [])}
+    playlist_order = {f"playlist:{pl['id']}": i for i, pl in enumerate(s.get("youtube_playlists", []))}
+    found = {}
+    for url, entries in series.listing(s).items():
+        for entry in entries:
+            found.setdefault(entry["id"], {**entry, "parts": []})["parts"].append(by_url[url])
+
+    def order(group):
+        first = by_url[group["first"]]
+        if group["id"] in playlist_order:
+            return 0, [playlist_order[group["id"]]], 0
+        if group["id"].startswith("series:"):
+            return 1, min(p.get("episode") or [0] for p in group["parts"]), first.get("published") or 0
+        return 2, [], first.get("published") or 0
+
+    out = []
+    for group in sorted(found.values(), key=order):
+        parts = group.pop("parts")
+        nxt = next((p for p in sorted(parts, key=lambda p: p.get("episode") or []) if p["url"] in next_up), None)
+        out.append({**group, "posts": len(parts), "opened": sum(p["url"] in opened for p in parts),
+                    "minutes": sum(p.get("estimated_minutes") or 0 for p in parts),
+                    "next_up": {"url": nxt["url"], "title": nxt.get("title") or nxt["url"]} if nxt else None})
+    return out
+
+
 def last_opened(subs) -> dict[str, float]:
     """For each subscription you've opened a post of, when you last did. Call with lock held."""
     out = {}
@@ -2231,6 +2265,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/subscription":
             result["subscription"] = next((s for s in subscription_status() if s["url"] == url), None)
             result["folders"] = read_folders()[0]
+            result["series"] = series_summary(url)
             if query.get("view") == ["next-up"]:
                 result["items"] = result.get("next_up", [])
                 result["total"] = len(result["items"])

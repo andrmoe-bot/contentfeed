@@ -274,9 +274,7 @@ function card(item) {
     : item.kind === "link" ? `added ${ago(item.date)}`
       : item.date_approx ? `about ${ago(item.date)}` : ago(item.date);
   // The video's runtime or the article's reading time, when it is known.
-  const minutes = item.estimated_minutes > 0 ? Math.max(1, Math.round(item.estimated_minutes)) : null;
-  const length = minutes == null ? null
-    : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
+  const length = lengthLabel(item.estimated_minutes);
 
   const body = el("div", { class: "body" },
     el("div", { class: "source" }, icon, [source, when, length].filter(Boolean).join(" · ")),
@@ -328,8 +326,47 @@ function render() {
   renderList(feedEl, items, "feed");
 }
 
+// A length in minutes as "5 min" or "2 h 5 min", or null when it isn't known.
+function lengthLabel(estimated) {
+  const minutes = estimated > 0 ? Math.max(1, Math.round(estimated)) : null;
+  return minutes == null ? null
+    : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
+}
+
+// One row of the subscription's Series view: the series' name, which opens its first part's page (the series
+// in order), a link to its own page elsewhere, if it has one, how much of it you've opened and its next up part.
+function seriesRow(s) {
+  const counts = [`${s.posts} part${s.posts === 1 ? "" : "s"}`, `${s.opened} opened`, lengthLabel(s.minutes)];
+  return el("li", { class: "series-row" },
+    el("div", { class: "series-name" },
+      el("a", { href: `/post?url=${encodeURIComponent(s.first)}`, title: "This series in order" }, s.title),
+      s.url ? el("a", { class: "series-out", href: s.url, target: "_blank", rel: "noopener noreferrer",
+        title: "Its page at the source" }, "↗") : null),
+    el("div", { class: "series-meta" }, counts.filter(Boolean).join(" · "),
+      ...(s.next_up ? [" · Next up: ", el("a", { href: `/post?url=${encodeURIComponent(s.next_up.url)}` }, s.next_up.title)] : [])));
+}
+
+function renderSeriesView() {
+  const query = searchEl.value.trim().toLowerCase();
+  const list = (subData.series || []).filter((s) => !query || s.title.toLowerCase().includes(query));
+  shown = [];
+  for (const [id, section] of sections) if (id !== "series") { section.remove(); sections.delete(id); }
+  let section = sections.get("series");
+  if (!section) {
+    section = el("section", { class: "post-section", id: "series", "aria-label": "Series" },
+      el("h2", {}, "Series"), el("p", { class: "section-note" }), el("div"));
+    sections.set("series", section);
+  }
+  feedEl.append(section);
+  section.children[1].textContent = "Books, seasons, playlists and other series in this subscription, in order. "
+    + "A name opens the series in order; ↗ opens its page at the source.";
+  section.children[2].replaceChildren(list.length ? el("ul", { class: "series-list" }, ...list.map(seriesRow))
+    : el("p", { class: "empty" }, query ? "No series match your search." : "This subscription has no series."));
+}
+
 function renderSubscription() {
   if (!subData) return;
+  if (currentSubView === "series") return renderSeriesView();
   const nextUp = subData.next_up || [];
   const incomplete = subData.incomplete || [];
   const isNextUpOnly = currentSubView === "next-up";
@@ -801,6 +838,7 @@ function showSubscription(data, posts = "all") {
     const stats = [
       ["Posts", sub.posts, "all"],
       ["Next up", sub.next_up, "next-up"],
+      ["Series", (data.series || []).length, "series"],
       ["Missing details", sub.missing_details, "missing-details"],
       ["Opened", sub.opened], ["Unseen", sub.unseen],
       ...Object.entries(TAGS).map(([tag, name]) => [name, sub.color_counts[tag]]),
@@ -846,7 +884,7 @@ async function loadSubscriptionCount() {
 function setSubView(view) {
   currentSubView = view;
   const url = new URL(location.href);
-  if (view === "next-up") url.searchParams.set("view", "next-up");
+  if (view === "next-up" || view === "series") url.searchParams.set("view", view);
   else url.searchParams.delete("view");
   history.replaceState(null, "", url);
   showSubView();
@@ -856,15 +894,18 @@ function setSubView(view) {
 function showSubView() {
   const nextUp = subData?.next_up?.length ?? 0;
   if (subData?.subscription) {
-    document.title = currentSubView === "next-up"
-      ? `${subData.subscription.title} · Next up · Content Feed`
-      : `${subData.subscription.title} · Content Feed`;
+    const view = { "next-up": " · Next up", series: " · Series" }[currentSubView] || "";
+    document.title = `${subData.subscription.title}${view} · Content Feed`;
   }
-  updateSubViewButtons(nextUp);
+  updateSubViewButtons(nextUp, subData?.series?.length ?? 0);
   if (subData) {
     if (currentSubView === "next-up") {
       document.getElementById("more").hidden = true;
       showStatus(subData, `${nextUp} next up item${nextUp === 1 ? "" : "s"}`);
+    } else if (currentSubView === "series") {
+      const count = subData.series?.length ?? 0;
+      document.getElementById("more").hidden = true;
+      showStatus(subData, `${count} series`);
     } else {
       showRanked(subData);
     }
@@ -872,15 +913,15 @@ function showSubView() {
   render();
 }
 
-function updateSubViewButtons(count = 0) {
+function updateSubViewButtons(count = 0, seriesCount = 0) {
   const container = document.getElementById("subscription-views");
   if (!container) return;
-  const allBtn = container.querySelector('[data-view="all"]');
-  const nextUpBtn = container.querySelector('[data-view="next-up"]');
-  if (allBtn) allBtn.className = currentSubView !== "next-up" ? "view-btn active" : "view-btn";
-  if (nextUpBtn) {
-    nextUpBtn.className = currentSubView === "next-up" ? "view-btn active" : "view-btn";
-    nextUpBtn.textContent = count ? `Next up (${count})` : "Next up";
+  const labels = { all: "All posts", "next-up": count ? `Next up (${count})` : "Next up",
+    series: seriesCount ? `Series (${seriesCount})` : "Series" };
+  const active = labels[currentSubView] ? currentSubView : "all";
+  for (const btn of container.querySelectorAll("[data-view]")) {
+    btn.className = btn.dataset.view === active ? "view-btn active" : "view-btn";
+    btn.textContent = labels[btn.dataset.view];
   }
 }
 
@@ -890,9 +931,9 @@ if (subscriptionPage) {
   searchEl.setAttribute("aria-label", "Search posts and next up");
   const viewNav = el("div", { class: "bar subscription-views", id: "subscription-views" },
     el("button", { type: "button", class: "view-btn active", "data-view": "all" }, "All posts"),
-    el("button", { type: "button", class: "view-btn", "data-view": "next-up" }, "Next up"));
-  viewNav.querySelector('[data-view="all"]').addEventListener("click", () => setSubView("all"));
-  viewNav.querySelector('[data-view="next-up"]').addEventListener("click", () => setSubView("next-up"));
+    el("button", { type: "button", class: "view-btn", "data-view": "next-up" }, "Next up"),
+    el("button", { type: "button", class: "view-btn", "data-view": "series" }, "Series"));
+  for (const btn of viewNav.querySelectorAll("[data-view]")) btn.addEventListener("click", () => setSubView(btn.dataset.view));
   feedEl.before(el("div", { class: "bar" }, el("h2", { id: "subscription-title" }, "Subscription")),
     el("div", { class: "bar", id: "subscription-info" }),
     el("div", { class: "subscription-manage", id: "subscription-manage" }),
