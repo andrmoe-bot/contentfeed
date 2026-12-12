@@ -13,11 +13,12 @@ class PlaylistTests(unittest.TestCase):
             return io.BytesIO(('var ytInitialData = ' + json.dumps(data) + ';</script>'
                                '"INNERTUBE_CLIENT_VERSION":"1"').encode())
         listing = {"gridPlaylistRenderer": {"playlistId": "PLseries"}}
-        videos = {"contents": [{"playlistVideoRenderer": {"videoId": v, "title": {"simpleText": v}}}
+        videos = {"metadata": {"playlistMetadataRenderer": {"title": "The Series"}},
+                  "contents": [{"playlistVideoRenderer": {"videoId": v, "title": {"simpleText": v}}}
                                for v in ("b", "a")]}
         with patch.object(feeds, "open_url", side_effect=[page(listing), page(videos)]):
             result = feeds.channel_playlists('https://www.youtube.com/feeds/videos.xml?channel_id=UCabc')
-        self.assertEqual(result, [{"id": "PLseries", "videos": ["b", "a"]}])
+        self.assertEqual(result, [{"id": "PLseries", "title": "The Series", "videos": ["b", "a"]}])
 
     def test_playlist_continuations_are_imported(self):
         initial = {"lockupViewModel": {"contentId": "a", "contentType": "LOCKUP_CONTENT_TYPE_VIDEO"},
@@ -28,7 +29,7 @@ class PlaylistTests(unittest.TestCase):
         with patch.object(feeds, "open_url", return_value=page), \
              patch.object(feeds.urllib.request, "urlopen", return_value=io.BytesIO(json.dumps(more).encode())):
             result = feeds.channel_playlists('https://www.youtube.com/feeds/videos.xml?playlist_id=PL')
-        self.assertEqual(result, [{"id": "PL", "videos": ["a", "b"]}])
+        self.assertEqual(result, [{"id": "PL", "title": None, "videos": ["a", "b"]}])
 
     def test_playlist_order_replaces_title_detection(self):
         posts = [{"url": v, "youtube": v, "title": title} for v, title in
@@ -189,7 +190,7 @@ class ParserEdgeTests(unittest.TestCase):
         with patch.object(feeds, 'open_url', return_value=self.page(data)), \
              patch.object(feeds.urllib.request, 'urlopen', return_value=io.BytesIO(json.dumps(data).encode())) as fetch:
             self.assertEqual(feeds.channel_playlists('https://www.youtube.com/feeds/videos.xml?playlist_id=PL'),
-                             [{'id': 'PL', 'videos': []}])
+                             [{'id': 'PL', 'title': None, 'videos': []}])
         self.assertEqual(fetch.call_count, 1)
 
     def test_non_youtube_subscription_does_not_make_requests(self):
