@@ -1526,8 +1526,8 @@ def series_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
     """For the subscriptions. Call with lock held. Returns:
     - next up, as {its url: the opened post's title}: for each subscription, the post after the one
       you opened most recently: the next part of its series, or else the next published. A subscription
-      whose posts belong to series of their own, such as a Jellyfin server's TV shows, has a next post
-      in each series, in episode order. A post you said isn't next up stays off until you open a
+      whose posts belong to series of their own, such as the seasons of a Jellyfin server's TV shows, has
+      a next post in each series, in episode order. A post you said isn't next up stays off until you open a
       post after you said so that makes it next up again.
     - later parts of a series none of whose earlier parts you've opened, as {url: the first part's title}.
     See series.py for what makes a series."""

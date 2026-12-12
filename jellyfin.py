@@ -205,11 +205,14 @@ def post(server: str, item: dict) -> dict:
         "published": published,
         "jellyfin": True,
         "estimated_minutes": (item.get("RunTimeTicks") or 0) / 600_000_000 or None,
-        # A series' episodes follow each other in season and episode order; a movie is a series of its own.
-        "series": item.get("SeriesId") or item["Id"],
+        # A season is a series whose episodes follow each other in episode order; a movie is a series of its own.
+        "series": item["Id"],
     }
     if item["Type"] == "Episode":
-        p["episode"] = [item.get("ParentIndexNumber") or 0, item.get("IndexNumber") or 0]
+        season = item.get("ParentIndexNumber") or 0
+        p["series"] = item.get("SeasonId") or f"{item.get('SeriesId') or item['Id']}:{season}"
+        p["series_title"] = " · ".join(x for x in (item.get("SeriesName"), item.get("SeasonName") or f"Season {season}") if x)
+        p["episode"] = [season, item.get("IndexNumber") or 0]
     return p
 
 
