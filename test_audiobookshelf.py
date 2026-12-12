@@ -13,6 +13,7 @@ def book(ident, title, chapters=(), files=((1, 60.0),), sequence="1", **meta):
     return {
         "id": ident, "mediaType": "book", "addedAt": 1_700_000_000_000,
         "media": {
+            "coverPath": f"/metadata/items/{ident}/cover.jpg",
             "metadata": {"title": title, "description": "<p>A <b>good</b> book.</p>",
                          "series": [{"id": "saga", "name": "Saga", "sequence": sequence}], **meta},
             "chapters": [{"id": i, "start": a, "end": b, "title": t} for i, (a, b, t) in enumerate(chapters)],
@@ -60,6 +61,11 @@ class ChapterPostTests(unittest.TestCase):
         self.assertEqual([p["title"] for p in posts], ["Third · Part 1", "Third · Part 2"])
         self.assertEqual(posts[1]["audio"], f"/audiobookshelf/{KEY}/b3/6#t=0.000,40.000")
         self.assertEqual(posts[1]["published"], 1_700_000_000)  # when it was added, with no date known
+
+    def test_a_book_without_a_cover_has_no_picture(self):
+        b = book("b4", "Fourth")
+        b["media"]["coverPath"] = None
+        self.assertIsNone(abs_.posts(SERVER, b)[0]["image"])
 
     def test_each_book_is_a_series_and_books_go_in_series_order(self):
         first = book("b1", "First", [(0, 10, "A"), (10, 20, "B")], sequence="1")

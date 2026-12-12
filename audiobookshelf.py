@@ -218,7 +218,7 @@ def posts(server: str, book: dict, series_id: str | None = None) -> list[dict]:
             "url": f"{server}/item/{quote(book['id'])}#chapter={i + 1}",
             "title": f"{title} · {c['title']}"[:300],
             "description": plain(meta.get("description"))[:500],
-            "image": f"/audiobookshelf/{relay_key(server)}/{book['id']}/cover",
+            "image": f"/audiobookshelf/{relay_key(server)}/{book['id']}/cover" if book["media"].get("coverPath") else None,
             "youtube": None,
             "published": published(book),
             "audiobookshelf": True,
