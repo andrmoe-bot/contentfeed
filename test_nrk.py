@@ -13,6 +13,7 @@ class NrkSeasonTests(unittest.TestCase):
         self.assertEqual((a["series"], b["series"], c["series"]), ("skam:1", "skam:1", "skam:2"))
         self.assertEqual((a["series_title"], c["series_title"]), ("Skam · Sesong 1", "Skam · Sesong 2"))
         self.assertEqual(c["episode"], [2, 1])
+        self.assertEqual(c["series_url"], "https://tv.nrk.no/serie/skam/sesong/2")
 
     def test_dated_episodes_have_no_series(self):
         post = nrk.post("dagsrevyen", "202410", {"prfId": "NNFA1"}, None, "Dagsrevyen")

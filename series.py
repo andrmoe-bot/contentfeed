@@ -45,7 +45,7 @@ def groups(subscription: dict) -> list[dict]:
     for ident, posts in by_series.items():
         posts.sort(key=lambda p: p.get("episode", []), reverse=True)  # last episode first; stable otherwise
         title = posts[0].get("series_title") or subscription.get("title") or "Series"
-        out.append(_chained("series", str(ident), title, None, posts))
+        out.append(_chained("series", str(ident), title, posts[0].get("series_url"), posts))
     if titled:
         out.append({"kind": "titles", "id": None, "title": None, "url": None, "posts": titled,
                     "prev": ranking.title_series(titled)})
@@ -86,8 +86,10 @@ def of_post(subscription: dict, url: str) -> list[dict]:
     return found
 
 
-def memberships(subscription: dict) -> dict[str, list[str]]:
-    """{a post's url: the ids of the series it's in}, with the same ids as of_post, for posts in any series."""
+def listing(subscription: dict) -> dict[str, list[dict]]:
+    """{a post's url: the series it's in}, for posts in any series, each {"id", "title", "url", "first"}: the id
+    as of_post gives it, the series' name, its page (a playlist, a season or a book), if it has one, and the url
+    of its first part, whose page lists the series."""
     out = {}
     for group in groups(subscription):
         if group["kind"] == "loose":
@@ -103,9 +105,24 @@ def memberships(subscription: dict) -> dict[str, list[str]]:
                 a, b = find(url), find(before["url"])
                 if a != b:
                     root[max(a, b)] = min(a, b)
+            by_url = {p["url"]: p for p in group["posts"]}
+            members = {}
             for url in group["prev"].keys() | {before["url"] for before in group["prev"].values()}:
-                out.setdefault(url, []).append("titles:" + find(url))
+                members.setdefault(find(url), []).append(by_url[url])
+            for name, posts in members.items():
+                first = min(posts, key=lambda p: (p["url"] in group["prev"], ranking.title_numbers(p.get("title") or ""),
+                                                  p.get("published") or 0))
+                entry = {"id": "titles:" + name, "title": first.get("title") or "Series", "url": None, "first": first["url"]}
+                for p in posts:
+                    out.setdefault(p["url"], []).append(entry)
         else:
+            entry = {"id": f"{group['kind']}:{group['id']}", "title": group["title"], "url": group["url"],
+                     "first": group["posts"][-1]["url"]}
             for p in group["posts"]:
-                out.setdefault(p["url"], []).append(f"{group['kind']}:{group['id']}")
+                out.setdefault(p["url"], []).append(entry)
     return out
+
+
+def memberships(subscription: dict) -> dict[str, list[str]]:
+    """{a post's url: the ids of the series it's in}, with the same ids as of_post, for posts in any series."""
+    return {url: [entry["id"] for entry in entries] for url, entries in listing(subscription).items()}

@@ -94,10 +94,12 @@ class JellyfinSeasonTests(unittest.TestCase):
         c = self.episode(2, 1, SeasonId="s2", SeasonName="Season 2")
         self.assertEqual((a["series"], b["series"], c["series"]), ("s1", "s1", "s2"))
         self.assertEqual((a["series_title"], c["series_title"]), ("Show · Season 1", "Show · Season 2"))
+        self.assertEqual(c["series_url"], "http://jf.example/web/#/details?id=s2&serverId=")
 
     def test_season_without_an_id_goes_by_its_number(self):
         self.assertEqual(self.episode(3, 1)["series"], "show:3")
         self.assertEqual(self.episode(3, 1)["series_title"], "Show · Season 3")
+        self.assertNotIn("series_url", self.episode(3, 1))
 
     def test_next_season_is_not_next_up_after_a_finale(self):
         import series

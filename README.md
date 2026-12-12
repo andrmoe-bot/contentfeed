@@ -62,6 +62,7 @@ It holds:
   skip came after you last opened it is tagged "maybe later" instead.
 - `settings.json`: your modes and their score settings from the feed's score panel, if you changed them
 - `jellyfin.json`: logins for Jellyfin servers you subscribe to (see Jellyfin), if any
+- `audiobookshelf.json`: logins for Audiobookshelf servers you subscribe to (see Audiobookshelf), if any
 - `caldav.json`: logins for private CalDAV calendars you subscribe to, if any
 - `cache.json` and `feeds.json`: fetched page details and subscription posts
 - `lists/`: the files of links you uploaded as subscriptions (see Lists of links), if any
@@ -116,7 +117,7 @@ A subscription can be an RSS or Atom feed, a CalDAV calendar collection or share
 A podcast's feed, or a page listing audio files, plays its episodes in the cards (see Podcasts and audio).
 It can also be a file of links you upload (see Lists of links), a blog or news page without a feed (see Pages without a feed), a series on NRK TV
 (see NRK TV), an author on arXiv or Google Scholar (see Authors), the papers citing a paper (see Citations)
-or a Jellyfin server (see Jellyfin).
+a Jellyfin server (see Jellyfin) or an audiobook or book series on an Audiobookshelf server (see Audiobookshelf).
 Incomplete tasks appear as cards; events don't — they take place when scheduled, not whenever the
 feed happens to show them, so they only turn modes on (see Modes), such as a mode with a post limit
 of 0 during busy events to stop watching for meetings. The score panel
@@ -337,6 +338,33 @@ episode and the next one in that season gets the bonus. The first episode of the
 and isn't held back either: it starts a series. Movies don't get it. Whether you've watched
 something in Jellyfin doesn't count as opened here; only opening it from the feed does.
 
+## Audiobookshelf
+
+You can subscribe to audiobooks on an [Audiobookshelf](https://www.audiobookshelf.org) server. First add a
+login for the server to `audiobookshelf.json` in the data directory, either a user's username and password
+or an API key made in Audiobookshelf's settings:
+
+    {"https://abs.example": {"username": "me", "password": "…"}}
+    {"https://abs.example": {"token": "…"}}
+
+The address is the server's, including its base path if it has one (such as
+`https://example.com/audiobookshelf`). Keep the file readable only by the feed, as with `jellyfin.json`.
+Then subscribe to a page copied from Audiobookshelf's web app:
+
+- a book (`https://abs.example/item/…`): its chapters
+- a series (`https://abs.example/library/…/series/…`): the chapters of every book in it
+
+Each chapter is a post, and each book is a series, the way each season of a TV show is: open a chapter and
+the next one in that book is next up, and later chapters are held back until you've opened an earlier one of
+the book. A book without chapters has a post for each of its audio files instead. A chapter is dated by when
+its book came out, or if that isn't known, when it was added to Audiobookshelf. A chapter's card names its
+book at the bottom, such as "#2 · Book ↗" (its place in the series, whose name is the subscription's), linking to the book in Audiobookshelf (see Ranking for series).
+
+Press play on a card to listen right there, from the chapter's start to its end. The audio comes through the
+feed server, which logs in for you, so your browser never sees the password or token. A chapter that runs on
+from one audio file into the next stops at the end of the first file. Listening in Audiobookshelf itself
+doesn't count as opened here.
+
 ## NRK TV
 
 You can subscribe to a series on [NRK TV](https://tv.nrk.no): copy its address from the browser, such
@@ -506,8 +534,8 @@ All scoring terms add their configured signed points; negative values subtract p
 - 0 if nothing from its subscription has been opened yet, such as one you just subscribed to
 - 0 for a later part of a series when you haven't opened anything before it (see below)
 - 0 (off) × the **sum** over everything you opened recently of similarity × the fraction of the 24-hour window remaining since opening; each match contributes on its own, not just the strongest (see below)
-- 0 for its media type: video (YouTube, Jellyfin, NRK TV, pages with a video file), audio (podcast episodes and
-  other audio files, see Podcasts and audio), image (a link straight to a picture) or article (anything else). Each has its own setting, which may be negative, to favor or hold back that type.
+- 0 for its media type: video (YouTube, Jellyfin, NRK TV, pages with a video file), audio (podcast episodes,
+  audiobook chapters and other audio files, see Podcasts and audio), image (a link straight to a picture) or article (anything else). Each has its own setting, which may be negative, to favor or hold back that type.
 - 0 per **minute away from the target content length** by default. Content length adds `weight × |estimated minutes − target minutes|`. Set a negative weight to favor content near the target, or a positive weight to favor content farther away. The target defaults to 0 minutes, preserving existing scores; both the weight and target are configurable in Settings. Runtime metadata is used where available; text is estimated at 200 words per minute (at least one minute). Feed text may be only an excerpt, and page estimates can include surrounding text. Unknown lengths have no adjustment. A post whose length or exact publication time is missing stays out of the main feed until its details have been fetched; the server fetches them in the background as soon as it sees the post, and the status line says how many posts are waiting ("3 posts waiting for details"). If the details turn out to be unavailable, the post stays out, and is fetched again every six hours; its subscription's page lists it under "Missing details", and the Subscriptions page counts it. Tasks, Jellyfin and Google Scholar posts, whose details can't be fetched, enter at once. A podcast episode's page isn't fetched, since its text would give a reading time, but an audio file that is a post's own address is (see Podcasts and audio). Fetches wait in a queue per site and run one request at a time per site, so a site with many posts to fetch doesn't hold up others. When a page of the site loads, the posts it shows that are still incomplete (on a subscription's or a post's page) are fetched again if they weren't in the last six hours. YouTube updates fetch runtime and exact publication time together. Unavailable data stays unknown and recent attempts are skipped for six hours.
 - 0 (off) for a **middle author** paper: one in the feed for an author you follow (see Authors) who is
   neither its first nor its last author, when it has at least 4 authors (a second setting). In many fields the
@@ -550,6 +578,12 @@ until you've opened part 1 or 2, and after you open part 2, part 3 is next up. J
 and NRK TV episodes are in series by episode order instead, one series per season, and NRK TV's news and other dated programs have no series. Because words aren't compared, unrelated posts are
 sometimes taken for a series, such as "Q&A #2" after "Chapter 1"; the card says which post it
 thinks starts the series.
+
+A card names each series its post is in at the bottom, next to its subscription: a YouTube playlist by its
+name, a TV season such as "Show · Season 2", a book such as "#2 · Book", or posts with numbered titles
+by their first part. A series with a page of its own (the playlist on YouTube, the season in Jellyfin or on
+NRK TV, the book in Audiobookshelf) links there, marked ↗; one found from titles links to its first part's
+page here, which lists the series in order.
 
 How alike two items are, from 0 to 100%:
 

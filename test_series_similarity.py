@@ -97,5 +97,26 @@ class MembershipTests(unittest.TestCase):
         self.assertEqual(series.memberships(shows), {'e1': ['series:7'], 'e2': ['series:7']})
 
 
+class ListingTests(unittest.TestCase):
+    """What a card's footer names: each series a post is in, with its page or its first part."""
+
+    def test_title_series_are_named_by_their_first_part(self):
+        posts = [{'url': u, 'title': t} for u, t in [('e', 'CPU part 3'), ('c', 'CPU part 2'), ('z', 'CPU part 1')]]
+        entry = {'id': 'titles:c', 'title': 'CPU part 1', 'url': None, 'first': 'z'}
+        self.assertEqual(series.listing({'items': posts}), {'e': [entry], 'c': [entry], 'z': [entry]})
+
+    def test_playlists_link_to_youtube_by_name(self):
+        sub = {'items': [{'url': 'v1', 'youtube': 'y1'}, {'url': 'v2', 'youtube': 'y2'}],
+               'youtube_playlists': [{'id': 'p', 'title': 'Builds', 'videos': ['y1', 'y2']}]}
+        self.assertEqual(series.listing(sub)['v2'], [{'id': 'playlist:p', 'title': 'Builds',
+                                                      'url': series.PLAYLIST_URL + 'p', 'first': 'v1'}])
+
+    def test_seasons_and_books_link_to_their_page(self):
+        posts = [{'url': f'e{i}', 'series': 's2', 'episode': [2, i], 'series_title': 'Show · Season 2',
+                  'series_url': 'https://tv.example/s2'} for i in (2, 1)]
+        self.assertEqual(series.listing({'title': 'Show', 'items': posts})['e2'],
+                         [{'id': 'series:s2', 'title': 'Show · Season 2', 'url': 'https://tv.example/s2', 'first': 'e1'}])
+
+
 if __name__ == '__main__':
     unittest.main()

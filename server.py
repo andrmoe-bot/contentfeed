@@ -35,6 +35,7 @@ import feeds
 import caldav
 import citations
 import icalendar_parser
+import audiobookshelf
 import jellyfin
 import linklists
 import nb
@@ -79,9 +80,9 @@ DEFAULT_DATA_DIR = ROOT / "data"
 DATA_FILES = {
     "LINKS_FILE": "links.txt", "FEEDS_FILE": "feeds.txt", "CACHE_FILE": "cache.json", "FEED_CACHE_FILE": "feeds.json",
     "STATE_FILE": "state.json", "SETTINGS_FILE": "settings.json", "JELLYFIN_FILE": "jellyfin.json",
-    "CALDAV_FILE": "caldav.json", "LISTS_DIR": "lists",
+    "AUDIOBOOKSHELF_FILE": "audiobookshelf.json", "CALDAV_FILE": "caldav.json", "LISTS_DIR": "lists",
 }
-LINKS_FILE = FEEDS_FILE = CACHE_FILE = FEED_CACHE_FILE = STATE_FILE = SETTINGS_FILE = JELLYFIN_FILE = CALDAV_FILE = Path()
+LINKS_FILE = FEEDS_FILE = CACHE_FILE = FEED_CACHE_FILE = STATE_FILE = SETTINGS_FILE = JELLYFIN_FILE = AUDIOBOOKSHELF_FILE = CALDAV_FILE = Path()
 LISTS_DIR = Path()  # uploaded files of links, each a subscription (see linklists.py)
 # Before state.json, each of its fields had a file of its own, {url: value}.
 OLD_STATE_FILES = {"added": "added.json", "viewed": "viewed.json", "skipped": "skipped.json", "color": "colors.json"}
@@ -98,6 +99,7 @@ TEMPLATES = {
 # or playlist, a subreddit, a blog, a Mastodon profile, and so on. A blog or news page without a feed
 # works too: its posts are read from the page. Lines starting with # are ignored.
 # A Jellyfin server, or a library or series on one, needs its login in jellyfin.json; see the README.
+# A book or book series on an Audiobookshelf server needs its login in audiobookshelf.json; see the README.
 # A private CalDAV calendar needs its login in caldav.json; credentials don't go in this list.
 # A series on NRK TV is its address, such as https://tv.nrk.no/serie/skam.
 # A file of links uploaded on the Subscriptions page is list:<its name>, kept in the lists folder here.
@@ -447,7 +449,7 @@ def merge_posts(old: list[dict], new: list[dict], now: float) -> list[dict]:
 
 # Where a subscription's posts come from, saved as its "source" once found. Subscriptions saved before
 # sources were recorded get theirs from what was saved about them (see known_source).
-SOURCES = ("list", "nrk", "citations", "scholar", "jellyfin", "caldav", "feed", "page")
+SOURCES = ("list", "nrk", "citations", "scholar", "jellyfin", "audiobookshelf", "caldav", "feed", "page")
 
 
 def known_source(url: str, old: dict) -> str | None:
@@ -464,6 +466,8 @@ def known_source(url: str, old: dict) -> str | None:
         return "scholar"
     if any(p.get("jellyfin") for p in old.get("items", [])):
         return "jellyfin"
+    if any(p.get("audiobookshelf") for p in old.get("items", [])):
+        return "audiobookshelf"
     if old.get("page"):
         return "page"
     if old.get("feed_url"):
@@ -495,6 +499,14 @@ def jellyfin_login(url: str) -> dict:
     return login
 
 
+def audiobookshelf_login(url: str) -> dict:
+    logins, problem = audiobookshelf.read_logins(AUDIOBOOKSHELF_FILE)
+    login = audiobookshelf.login_for(url, logins)
+    if login is None:
+        raise feeds.FeedError(audiobookshelf.missing_login(url, logins, problem, AUDIOBOOKSHELF_FILE))
+    return login
+
+
 def known_paper_titles() -> dict[str, str]:
     """url -> title of the posts from Google Scholar profiles, so a paper on one needn't be read again."""
     with lock:
@@ -519,6 +531,8 @@ def fetch_source(source: str, url: str, old: dict, force: bool) -> tuple[str, di
         return source, citations.fetch(url, old.get("cited"), None if old.get("cited") else known_paper_titles())
     if source == "jellyfin":
         return source, jellyfin.fetch(url, jellyfin_login(url))
+    if source == "audiobookshelf":
+        return source, audiobookshelf.fetch(url, audiobookshelf_login(url))
     if source == "page":
         return source, pages.fetch(url, known)
     if source == "caldav":
@@ -543,6 +557,8 @@ def detect_source(url: str) -> tuple[str, dict]:
     login = jellyfin.login_for(url, logins)
     if login is not None:
         return "jellyfin", jellyfin.fetch(url, login)
+    if audiobookshelf.login_for(url, audiobookshelf.read_logins(AUDIOBOOKSHELF_FILE)[0]) is not None:
+        return "audiobookshelf", audiobookshelf.fetch(url, audiobookshelf_login(url))
     try:
         try:
             return "caldav", fetch_calendar(url)
@@ -552,6 +568,9 @@ def detect_source(url: str) -> tuple[str, dict]:
     except feeds.FeedError as e:
         if jellyfin.is_jellyfin(url):
             raise feeds.FeedError(jellyfin.missing_login(url, logins, problem, JELLYFIN_FILE)) from e
+        if audiobookshelf.is_audiobookshelf(url):
+            abs_logins, abs_problem = audiobookshelf.read_logins(AUDIOBOOKSHELF_FILE)
+            raise feeds.FeedError(audiobookshelf.missing_login(url, abs_logins, abs_problem, AUDIOBOOKSHELF_FILE)) from e
         if not isinstance(e, feeds.NoFeed):
             raise
         return "page", pages.fetch(url)  # no feed, so read the posts from the page
@@ -1594,9 +1613,9 @@ ranked_cache: dict[tuple, CachedRanking] = {}
 
 
 def missing_details(post: dict) -> bool:
-    """Whether a post lacks its length or exact date, which keeps it out of the main feed. Tasks, Jellyfin
-    and Google Scholar posts never count as missing them: their details can't be fetched."""
-    if post.get("calendar_kind") or post.get("jellyfin") or post.get("scholar"):
+    """Whether a post lacks its length or exact date, which keeps it out of the main feed. Tasks, Jellyfin,
+    Audiobookshelf and Google Scholar posts never count as missing them: their details can't be fetched."""
+    if post.get("calendar_kind") or post.get("jellyfin") or post.get("audiobookshelf") or post.get("scholar"):
         return False
     return not post.get("estimated_minutes") or bool(post.get("date_approx"))
 
@@ -1697,11 +1716,7 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
                     reasons[post["url"]].append(reason)
     for sub_url in subs:
         s = subscriptions.get(sub_url, {})
-        playlists_by_video = {}
-        for playlist in s.get("youtube_playlists", []):
-            for video in playlist["videos"]:
-                playlists_by_video.setdefault(video, []).append(playlist["id"])
-        in_series = series.memberships(s)
+        in_series = series.listing(s)
         for post in s.get("items", []):
             if post["url"] in seen:
                 continue
@@ -1709,14 +1724,16 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
             if s.get("source") == "list":
                 post = with_page_details(post, cache.get(post["url"], {}))
             items.append({
-                **post, "youtube_playlists": playlists_by_video.get(post.get("youtube"), []),
+                **post,
                 "estimated_minutes": post.get("estimated_minutes") or cache.get(post["url"], {}).get("estimated_minutes"),
                 "kind": "subscription", "folder": folder_of.get(sub_url),
                 "feed": s["title"], "icon": s.get("icon"),
                 "domain": domain(post["url"]),
                 "added": post["first_seen"], "date": post_date(post), "position": -1,
                 "sub_last_viewed": sub_opened.get(sub_url), "sub": sub_url,
-                "series_ids": in_series.get(post["url"], []), "via": reasons.get(post["url"], []),
+                "series_ids": [entry["id"] for entry in in_series.get(post["url"], [])],
+                "series_list": [{k: entry[k] for k in ("title", "url", "first")} for entry in in_series.get(post["url"], [])],
+                "via": reasons.get(post["url"], []),
             })
     for item in items:
         item.update(view_state(item["url"]), next_after=next_after.get(item["url"]),
@@ -1954,6 +1971,29 @@ def jellyfin_image_target(key: str, item: str) -> tuple[tuple[str, dict], str] |
     return None
 
 
+# Playing Audiobookshelf chapters in the feed: a post's audio is /audiobookshelf/<server key>/<book>/<file>,
+# with the chapter's times after #t=. The feed server relays the file, or the book's cover, with its own login.
+ABS_RELAY = re.compile(r"^/audiobookshelf/([0-9a-f]{12})/([\w-]+)/(\d+|cover)$", re.I)
+
+
+def audiobookshelf_relay_target(key: str, book: str, part: str) -> tuple[str, dict, str] | None:
+    """(server, login, path on it) for a book's audio file or cover, if a post in the feed plays or shows it."""
+    prefix = f"/audiobookshelf/{key.lower()}/{book}/"
+    wanted = prefix + "cover" if part == "cover" else prefix + part + "#"
+    with lock:
+        post = next((p for s in subscriptions.values() for p in s.get("items", []) if p.get("audiobookshelf")
+                     and (p.get("image") == wanted if part == "cover" else (p.get("audio") or "").startswith(wanted))),
+                    None)
+    if post is None:
+        return None
+    server = audiobookshelf.server_of(post["url"])
+    login = audiobookshelf.login_for(post["url"], audiobookshelf.read_logins(AUDIOBOOKSHELF_FILE)[0])
+    if login is None or audiobookshelf.relay_key(server) != key.lower():
+        return None
+    path = f"/api/items/{book}/cover?width=640" if part == "cover" else f"/api/items/{book}/file/{part}"
+    return server, login, path
+
+
 def migrate_calendar_events() -> bool:
     """Move calendar events saved among a subscription's posts, before they were kept apart, to its events."""
     changed = False
@@ -2138,6 +2178,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._relay_image(m)
         if m := RELAY.fullmatch(path):
             return self._relay(m, parsed.query)
+        if m := ABS_RELAY.fullmatch(path):
+            return self._relay_audiobookshelf(m)
         self._not_found()
 
     def _list_file(self, name: str):
@@ -2233,6 +2275,22 @@ class Handler(BaseHTTPRequestHandler):
             if m.group(2).endswith(".m3u8"):  # playlists name the next files with the token in them
                 ctype = r.headers.get("Content-Type", "application/octet-stream")
                 return self._send(200, jellyfin.without_token(r.read(jellyfin.MAX_BYTES).decode()).encode(), ctype)
+            self._stream(r, ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"))
+
+    def _relay_audiobookshelf(self, m):
+        """Pass on a book's audio file, with byte ranges so the player can seek, or its cover."""
+        target = audiobookshelf_relay_target(*m.groups())
+        if target is None:
+            return self._not_found()
+        server, login, path = target
+        headers = {"Range": self.headers["Range"]} if self.headers.get("Range") else {}
+        try:
+            r = audiobookshelf.stream(server, login, path, headers)
+        except urllib.error.HTTPError as e:
+            return self._send(e.code, f"HTTP {e.code} from Audiobookshelf".encode(), "text/plain")
+        except (OSError, feeds.FeedError) as e:
+            return self._send(502, f"couldn't reach Audiobookshelf: {e}".encode(), "text/plain")
+        with r:
             self._stream(r, ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"))
 
     def _relay_image(self, m):
