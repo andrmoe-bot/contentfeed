@@ -210,7 +210,8 @@ def posts(server: str, book: dict, series_id: str | None = None) -> list[dict]:
     title = meta.get("title") or "Book"
     place = next((s for s in meta.get("series") or [] if s.get("id") == series_id), None) if series_id else None
     sequence = number(place.get("sequence")) if place else 0
-    book_title = f"{place['name']} #{place['sequence']} · {title}" if place and place.get("sequence") else title
+    # The series' name is the subscription's, so the book is just its place in it and its title.
+    book_title = f"#{place['sequence']} · {title}" if place and place.get("sequence") else title
     files = tracks(book)
     out = []
     for i, c in enumerate(chapters(book, files)):
