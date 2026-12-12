@@ -499,7 +499,7 @@ def youtube_channel_id(feed_url):
 
 
 def channel_playlists(feed_url):
-    """Import public playlists as ordered video IDs; uploads aren't a series."""
+    """Import public playlists as {"id", "title", "videos": ordered video IDs}; uploads aren't a series."""
     channel = youtube_channel_id(feed_url)
     playlist = youtube_playlist_id(feed_url)
     if not playlist:
@@ -541,8 +541,15 @@ def channel_playlists(feed_url):
     for pid in dict.fromkeys(ids):
         if channel and pid == playlist:
             continue
-        videos = browse(f"https://www.youtube.com/playlist?list={pid}&hl=en", videos_on_page)
-        result.append({"id": pid, "videos": list(dict.fromkeys(v["id"] for v in videos))})
+        title = None
+
+        def playlist_page(data):
+            nonlocal title  # the playlist's name, from its first page
+            title = title or data.get("metadata", {}).get("playlistMetadataRenderer", {}).get("title")
+            return videos_on_page(data)
+
+        videos = browse(f"https://www.youtube.com/playlist?list={pid}&hl=en", playlist_page)
+        result.append({"id": pid, "title": title, "videos": list(dict.fromkeys(v["id"] for v in videos))})
     return result
 
 

@@ -1580,8 +1580,9 @@ def series_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
 
 
 def series_summary(sub_url: str) -> list[dict]:
-    """The subscription's series, for its page's Series view: each {"id", "title", "url", "first", "posts",
-    "opened", "minutes", "next_up"}: its page, if it has one, its first part's url, how many parts it has and
+    """The subscription's series, for its page's Series view: each {"id", "title", "url", "first", "image", "posts",
+    "opened", "minutes", "next_up"}: its page, if it has one, its first part's url, a picture (its first part's,
+    or another part's if that has none), how many parts it has and
     how many you've opened, their total length, and its next up part ({"url", "title"}) or None. Playlists
     come first in YouTube's order, then seasons and books by their number, then series from titles, oldest first."""
     with lock:
@@ -1607,7 +1608,9 @@ def series_summary(sub_url: str) -> list[dict]:
     for group in sorted(found.values(), key=order):
         parts = group.pop("parts")
         nxt = next((p for p in sorted(parts, key=lambda p: p.get("episode") or []) if p["url"] in next_up), None)
-        out.append({**group, "posts": len(parts), "opened": sum(p["url"] in opened for p in parts),
+        first = by_url[group["first"]]
+        image = first.get("image") or next((p["image"] for p in parts if p.get("image")), None)
+        out.append({**group, "image": image, "posts": len(parts), "opened": sum(p["url"] in opened for p in parts),
                     "minutes": sum(p.get("estimated_minutes") or 0 for p in parts),
                     "next_up": {"url": nxt["url"], "title": nxt.get("title") or nxt["url"]} if nxt else None})
     return out
@@ -2119,6 +2122,17 @@ def unreachable_calendars(subs) -> list[dict]:
     return out
 
 
+def migrate_playlist_titles() -> bool:
+    """Import again the playlists of YouTube subscriptions imported before playlists' names were saved."""
+    changed = False
+    with lock:
+        for s in subscriptions.values():
+            if s.get("playlists_loaded") and any("title" not in pl for pl in s.get("youtube_playlists", [])):
+                s.pop("playlists_loaded")  # schedule_older imports them again; the older videos stay loaded
+                changed = True
+    return changed
+
+
 def migrate_jellyfin_images() -> bool:
     """Move cached Jellyfin thumbnails onto the feed origin after upgrading."""
     changed = False
@@ -2515,7 +2529,7 @@ def main():
     migrated_credentials = migrate_caldav_url_credentials()
     if migrated_credentials:
         print(f"Moved credentials out of {FEEDS_FILE} for {migrated_credentials} CalDAV subscription(s).")
-    if migrate_calendar_events() | migrate_jellyfin_images():
+    if migrate_calendar_events() | migrate_jellyfin_images() | migrate_playlist_titles():
         save_json(FEED_CACHE_FILE, subscriptions, affects_feed=False)
     load_state()
     load_settings()

@@ -32,6 +32,22 @@ class SeriesSummaryTests(unittest.TestCase):
         found = self.summary(items, youtube_playlists=[{"id": "PL", "title": "Builds", "videos": ["y1"]}])
         self.assertEqual([(s["id"], s["title"]) for s in found], [("playlist:PL", "Builds"), ("titles:t1", "CPU part 1")])
 
+    def test_thumbnail_is_the_first_part_s_picture_or_another_s(self):
+        first, second = self.summary([ep("a2", 1, 2, image="/a2.jpg"), ep("a1", 1, 1, image="/a1.jpg"),
+                                      ep("b2", 2, 2, image="/b2.jpg"), ep("b1", 2, 1)])
+        self.assertEqual((first["image"], second["image"]), ("/a1.jpg", "/b2.jpg"))
+        self.assertIsNone(self.summary([ep("c1", 3, 1)])[0]["image"])
+
+    def test_playlists_imported_without_names_are_imported_again(self):
+        subs = {"named": {"playlists_loaded": 1, "older_loaded": 1, "youtube_playlists": [{"id": "P", "title": None}]},
+                "old": {"playlists_loaded": 1, "older_loaded": 1, "youtube_playlists": [{"id": "P", "videos": []}]}}
+        with patch.object(server, "subscriptions", subs):
+            self.assertTrue(server.migrate_playlist_titles())
+            self.assertFalse(server.migrate_playlist_titles())
+        self.assertEqual(subs["named"]["playlists_loaded"], 1)
+        self.assertNotIn("playlists_loaded", subs["old"])
+        self.assertEqual(subs["old"]["older_loaded"], 1)
+
     def test_no_series(self):
         self.assertEqual(self.summary([{"url": "x", "title": "Bread", "published": 1}]), [])
 
