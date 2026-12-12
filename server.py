@@ -29,13 +29,15 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
 import feeds
 import caldav
 import citations
 import icalendar_parser
 import jellyfin
+import linklists
+import nb
 import nrk
 import pages
 import scholar
@@ -77,9 +79,10 @@ DEFAULT_DATA_DIR = ROOT / "data"
 DATA_FILES = {
     "LINKS_FILE": "links.txt", "FEEDS_FILE": "feeds.txt", "CACHE_FILE": "cache.json", "FEED_CACHE_FILE": "feeds.json",
     "STATE_FILE": "state.json", "SETTINGS_FILE": "settings.json", "JELLYFIN_FILE": "jellyfin.json",
-    "CALDAV_FILE": "caldav.json",
+    "CALDAV_FILE": "caldav.json", "LISTS_DIR": "lists",
 }
 LINKS_FILE = FEEDS_FILE = CACHE_FILE = FEED_CACHE_FILE = STATE_FILE = SETTINGS_FILE = JELLYFIN_FILE = CALDAV_FILE = Path()
+LISTS_DIR = Path()  # uploaded files of links, each a subscription (see linklists.py)
 # Before state.json, each of its fields had a file of its own, {url: value}.
 OLD_STATE_FILES = {"added": "added.json", "viewed": "viewed.json", "skipped": "skipped.json", "color": "colors.json"}
 TEMPLATES = {
@@ -97,6 +100,7 @@ TEMPLATES = {
 # A Jellyfin server, or a library or series on one, needs its login in jellyfin.json; see the README.
 # A private CalDAV calendar needs its login in caldav.json; credentials don't go in this list.
 # A series on NRK TV is its address, such as https://tv.nrk.no/serie/skam.
+# A file of links uploaded on the Subscriptions page is list:<its name>, kept in the lists folder here.
 # An author on arXiv is their author page (https://arxiv.org/a/lecun_y_1) or an author search on arXiv,
 # and an author on Google Scholar is their profile (https://scholar.google.com/citations?user=…).
 # The papers citing a paper are its address on arXiv (https://arxiv.org/abs/1706.03762) or on Google
@@ -166,14 +170,16 @@ def read_entries(path: Path | None = None) -> list[str]:
     known = _entries_read.get(path)
     if known is None or known[0] != stamp:
         urls = (line_url(line) for line in path.read_text(encoding="utf-8").splitlines())
-        known = _entries_read[path] = (stamp, list(dict.fromkeys(url for url in urls if url)))
+        urls = (url for url in urls if url and (path == FEEDS_FILE or not linklists.name_of(url)))  # lists are subscriptions
+        known = _entries_read[path] = (stamp, list(dict.fromkeys(urls)))
     return list(known[1])
 
 
 def line_url(line: str) -> str | None:
-    """The web address a line of links.txt or feeds.txt starts with, or None for comments and other lines."""
+    """The web address a line of links.txt or feeds.txt starts with, or an uploaded list (list:<name>), or
+    None for comments and other lines."""
     url = (line.split() or [""])[0]
-    return url if urlparse(url).scheme in ("http", "https") else None
+    return url if urlparse(url).scheme in ("http", "https") or linklists.name_of(url) else None
 
 
 MP3_FILE = re.compile(r"\.mp3(/[^/]*)?$", re.I)  # as feeds.AUDIO_FILE, for files served with another type
@@ -186,6 +192,14 @@ def fetch_metadata(url: str) -> dict:
     if yt:
         item["youtube"] = yt
         item["image"] = f"https://i.ytimg.com/vi/{yt}/hqdefault.jpg"
+    if nb.item_id(url):  # nb.no's pages are built by JavaScript, so read its API instead
+        try:
+            item.update(nb.details(url), icon="https://www.nb.no/favicon.ico")
+        except Exception as e:
+            item["error"] = str(e)[:200]
+        item["title"] = (item.get("title") or url)[:300]
+        item["description"] = (item.get("description") or "")[:500]
+        return item
     # Only an audio file's first bytes are read, for the length in its header.
     headers = {"Range": f"bytes=0-{AUDIO_HEAD_BYTES - 1}"} if feeds.is_audio_url(url) else None
     try:
@@ -433,13 +447,15 @@ def merge_posts(old: list[dict], new: list[dict], now: float) -> list[dict]:
 
 # Where a subscription's posts come from, saved as its "source" once found. Subscriptions saved before
 # sources were recorded get theirs from what was saved about them (see known_source).
-SOURCES = ("nrk", "citations", "scholar", "jellyfin", "caldav", "feed", "page")
+SOURCES = ("list", "nrk", "citations", "scholar", "jellyfin", "caldav", "feed", "page")
 
 
 def known_source(url: str, old: dict) -> str | None:
     """The subscription's source, if it has been found before."""
     if old.get("source") in SOURCES:
         return old["source"]
+    if linklists.name_of(url):
+        return "list"
     if nrk.series_id(url):
         return "nrk"
     if citations.is_paper(url):
@@ -489,6 +505,8 @@ def known_paper_titles() -> dict[str, str]:
 def fetch_source(source: str, url: str, old: dict, force: bool) -> tuple[str, dict | None]:
     """(source, posts) from a known source; posts are None when a feed is unchanged since last time."""
     known = {p["url"] for p in old.get("items", [])}
+    if source == "list":
+        return source, linklists.fetch(list_file(url))
     if source == "nrk":
         return source, nrk.fetch(url, known)
     if source == "scholar":
@@ -513,6 +531,8 @@ def fetch_source(source: str, url: str, old: dict, force: bool) -> tuple[str, di
 
 def detect_source(url: str) -> tuple[str, dict]:
     """(source, posts) for a new subscription, trying each kind of source in turn."""
+    if linklists.name_of(url):
+        return "list", linklists.fetch(list_file(url))
     if nrk.series_id(url):
         return "nrk", nrk.fetch(url)
     if citations.is_paper(url):
@@ -627,7 +647,7 @@ def schedule_older(url: str):
 def subscribe(line: str) -> str | None:
     """Add a subscription to feeds.txt, above the first folder. Returns an error message, or None."""
     url = (line.split() or [""])[0]
-    if urlparse(url).scheme not in ("http", "https"):
+    if urlparse(url).scheme not in ("http", "https") and not (linklists.name_of(url) and list_file(url).exists()):
         return "That isn't a web address."
     if urlparse(url).username is not None or urlparse(url).password is not None:
         return "Don't put credentials in a subscription URL. For CalDAV, store them in caldav.json."
@@ -646,6 +666,37 @@ def subscribe(line: str) -> str | None:
     return None
 
 
+def list_file(url: str) -> Path:
+    """Where an uploaded list (list:<name>) is kept."""
+    return LISTS_DIR / linklists.name_of(url)
+
+
+def upload_list(name: str, data: bytes) -> tuple[str | None, str | None]:
+    """Keep an uploaded file of links and subscribe to it, above the first folder, or with a list of that
+    name already subscribed to, replace it and check it again. Returns (error, the subscription's url)."""
+    kept = linklists.file_name(name)
+    if not kept:
+        return "Give the file a name, such as radio.txt.", None
+    if len(data) > linklists.MAX_BYTES:
+        return f"The file is too big: at most {linklists.MAX_BYTES // 1_000_000} MB.", None
+    try:
+        linklists.read(data.decode("utf-8-sig", errors="replace"), kept)  # check it before keeping it
+    except feeds.FeedError as e:
+        return f"Couldn't read the file: {e}", None
+    url = linklists.PREFIX + kept
+    LISTS_DIR.mkdir(exist_ok=True)
+    tmp = LISTS_DIR / (kept + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(LISTS_DIR / kept)
+    if url in read_entries(FEEDS_FILE):
+        run_now(refresh_subscription, url, True)
+        return None, url
+    error = subscribe(url)
+    if error:
+        (LISTS_DIR / kept).unlink(missing_ok=True)
+    return error, url
+
+
 def subscription_status() -> list[dict]:
     status = []
     with lock:
@@ -654,7 +705,10 @@ def subscription_status() -> list[dict]:
         next_up_map, _ = series_state(subs)
         for url in subs:
             s = subscriptions.get(url, {})
-            dates = [post_date(it) for it in s.get("items", [])]
+            items = s.get("items", [])
+            if s.get("source") == "list":
+                items = [with_page_details(p, cache.get(p["url"], {})) for p in items]
+            dates = [post_date(it) for it in items]
             states = [view_state(u) for u in {p["url"] for p in s.get("items", [])}]
             next_up_count = sum(1 for p in s.get("items", []) if p["url"] in next_up_map)
             missing = sum(missing_details({**p, "estimated_minutes": p.get("estimated_minutes")
@@ -662,6 +716,7 @@ def subscription_status() -> list[dict]:
                           for p in s.get("items", []))
             status.append({
                 "url": url,
+                "href": f"/lists/{linklists.name_of(url)}" if linklists.name_of(url) else url,  # where to open it
                 "folder": folder_of.get(url),
                 "title": s.get("title") or url,
                 "site": s.get("site"),
@@ -878,6 +933,8 @@ def unsubscribe(url: str) -> bool:
     again starts afresh. Posts that are also in links.txt or another subscription keep theirs."""
     if not replace_line(FEEDS_FILE, url, None):
         return False
+    if linklists.name_of(url):  # the uploaded file goes with it; upload it again to subscribe again
+        list_file(url).unlink(missing_ok=True)
     elsewhere = known_urls()  # feeds.txt no longer has url
     with lock:
         posts = {p["url"] for p in subscriptions.pop(url, {}).get("items", [])} - elsewhere
@@ -1605,6 +1662,16 @@ def paper_reason(s: dict, sub_url: str) -> dict | None:
     return None
 
 
+def with_page_details(post: dict, page: dict) -> dict:
+    """A post from a list of links, with what its page says (fetched as a link's is, see fetch_metadata)
+    where the list doesn't say it, such as all but the title in a plain list."""
+    details = {field: page[field] for field in ("description", "image", "published", "audio")
+               if page.get(field) and not post.get(field)}
+    if page.get("title") and post.get("title") in (None, post["url"]):
+        details["title"] = page["title"]
+    return {**post, **details}
+
+
 def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[dict], list[str]]:
     """The links and subscriptions' posts as feed items (see ranking.py for their fields), each url once,
     and the links seen for the first time. Call with lock held."""
@@ -1639,6 +1706,8 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
             if post["url"] in seen:
                 continue
             seen.add(post["url"])
+            if s.get("source") == "list":
+                post = with_page_details(post, cache.get(post["url"], {}))
             items.append({
                 **post, "youtube_playlists": playlists_by_video.get(post.get("youtube"), []),
                 "estimated_minutes": post.get("estimated_minutes") or cache.get(post["url"], {}).get("estimated_minutes"),
@@ -2063,11 +2132,31 @@ class Handler(BaseHTTPRequestHandler):
             return self._feed(path, query)
         if path in GET_APIS:
             return self._json(*GET_APIS[path](query))
+        if path.startswith("/lists/"):
+            return self._list_file(unquote(path.removeprefix("/lists/")))
         if m := IMAGE_RELAY.fullmatch(path):
             return self._relay_image(m)
         if m := RELAY.fullmatch(path):
             return self._relay(m, parsed.query)
         self._not_found()
+
+    def _list_file(self, name: str):
+        """An uploaded list of links, as it was uploaded, for "Visit source"."""
+        url = linklists.PREFIX + name
+        if not linklists.name_of(url) or url not in read_entries(FEEDS_FILE) or not list_file(url).exists():
+            return self._not_found()
+        body = list_file(url).read_bytes()
+        self._send(200, body, "application/xml" if linklists.is_feed(body[:1000].decode("utf-8", "replace"))
+                   else "text/plain; charset=utf-8")
+
+    def _upload_list(self, query: dict):
+        """POST /api/lists?name=<file name>, with the file as the body (see upload_list)."""
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > linklists.MAX_BYTES:
+            return self._json({"ok": False, "error": f"The file is too big: at most {linklists.MAX_BYTES // 1_000_000} MB."}, 413)
+        error, url = upload_list(query.get("name", [""])[0], self.rfile.read(length))
+        self._json({"ok": not error, "error": error, "url": url, "subscriptions": subscription_status(),
+                    "folders": read_folders()[0]}, 400 if error else 200)
 
     def _page(self, name: str):
         body = (ROOT / name).read_bytes()
@@ -2160,6 +2249,9 @@ class Handler(BaseHTTPRequestHandler):
                                                   "Cache-Control": "no-store"})
 
     def do_POST(self):
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/lists":  # a file, not JSON
+            return self._upload_list(parse_qs(parsed.query))
         length = min(int(self.headers.get("Content-Length") or 0), 10_000)
         try:
             body = json.loads(self.rfile.read(length) or b"{}")

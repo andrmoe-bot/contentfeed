@@ -17,6 +17,8 @@
     <input id="url" type="text" autocomplete="off" placeholder="Paste a link or feed" required>
     <button class="primary" type="submit" value="subscribe" title="Follow a feed, CalDAV calendar, .ics link, YouTube channel, blog, NRK TV series, Jellyfin server… (feeds.txt)">Subscribe</button>
     <button type="submit" value="link" title="Add this page to links.txt">Add link</button>
+    <button type="button" id="upload" title="Subscribe to a file of links: one link per line, each optionally followed by its title, or an RSS or Atom file. Uploading a file with the same name again replaces it.">Upload list…</button>
+    <input id="upload-file" type="file" accept=".txt,.xml,.rss,.atom,text/plain,application/xml,application/rss+xml,application/atom+xml" multiple hidden>
     <button type="button" id="refresh" title="Re-fetch every link and check every subscription now">Refresh all</button>
     <p class="subscription-hint">For Radicale, paste the URL of each calendar you want here, one at a time.</p>
     <p id="message" role="status"></p>

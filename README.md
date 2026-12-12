@@ -64,6 +64,7 @@ It holds:
 - `jellyfin.json`: logins for Jellyfin servers you subscribe to (see Jellyfin), if any
 - `caldav.json`: logins for private CalDAV calendars you subscribe to, if any
 - `cache.json` and `feeds.json`: fetched page details and subscription posts
+- `lists/`: the files of links you uploaded as subscriptions (see Lists of links), if any
 
 To back up or move your feed, copy this directory.
 
@@ -113,7 +114,7 @@ versions had.
 A subscription can be an RSS or Atom feed, a CalDAV calendar collection or shared `.ics` link, or a page that has one: a YouTube channel
 (`youtube.com/@handle`, `/channel/…`) or playlist, a subreddit, a blog, a Mastodon profile and so on.
 A podcast's feed, or a page listing audio files, plays its episodes in the cards (see Podcasts and audio).
-It can also be a blog or news page without a feed (see Pages without a feed), a series on NRK TV
+It can also be a file of links you upload (see Lists of links), a blog or news page without a feed (see Pages without a feed), a series on NRK TV
 (see NRK TV), an author on arXiv or Google Scholar (see Authors), the papers citing a paper (see Citations)
 or a Jellyfin server (see Jellyfin).
 Incomplete tasks appear as cards; events don't — they take place when scheduled, not whenever the
@@ -214,6 +215,34 @@ https://www.esa.int/rssfeeds/Our_Activities
 ```
 
 New subscriptions go above the first folder. Two lines with the same name are one folder.
+
+## Lists of links
+
+A file of links can be a subscription too, such as a collection of programs from an archive: each link in
+it is a post. On the Subscriptions page, **Upload list…** subscribes to one or more files at once. Each
+is kept in the data directory's `lists/` folder, under its own name (spaces become dashes), and is
+`list:<name>` in `feeds.txt`, such as `list:radio-1947.txt`. "Visit source" shows the file. The file is either:
+
+- **a plain list**: one link per line, optionally followed by its title, with lines starting with `#` as
+  comments. Each post's other details, such as its description, picture, date and length, are read from
+  its page, the way a link in `links.txt` is, so the posts enter the main feed as those are fetched (see
+  Ranking), one page a second per site.
+- **an RSS or Atom file**, for a list that carries each link's details itself: its title, date
+  (`pubDate`), description and length (`itunes:duration`), as in a podcast's feed. Its posts enter the
+  feed at once.
+
+```
+# Radio from the National Library
+https://www.nb.no/items/URN:NBN:no-nb_dra_1996-06714P  Proklamasjon av Fredrik IX som dansk konge
+https://www.youtube.com/watch?v=…
+```
+
+A list holds up to 5000 links. Uploading a file with the same name again replaces the list: new links
+are added, and links no longer in it leave the feed. Unsubscribing deletes the uploaded file.
+
+Links to the National Library of Norway (`https://www.nb.no/items/…` or `https://urn.nb.no/URN:NBN:…`), in a
+list or in `links.txt`, get their title, date, description and length from NB's open catalogue API,
+since nb.no's pages have none of these until JavaScript adds them. The card opens the item on nb.no.
 
 ## Pages without a feed
 
