@@ -291,12 +291,14 @@ function card(item) {
   if (media && !item.youtube && !item.jellyfin && !item.video && !item.audio) link.prepend(media);
   else if (media) art.append(media);
   art.append(link);
-  // The score's details, then one footer row: links to the post's page, its subscription and playlists,
-  // then when it was viewed and its color dots.
+  // The score's details, then one footer row: links to the post's page, its subscription, its series (a
+  // book or a season of a show) and playlists, then when it was viewed and its color dots.
   const playlists = item.youtube ? item.youtube_playlists || [] : [];
   const links = el("div", { class: "card-links" },
     el("a", { href: `/post?url=${encodeURIComponent(item.url)}` }, "Post & related"),
     item.sub ? el("a", { href: `/subscription?url=${encodeURIComponent(item.sub)}` }, `${source} · Subscription`) : null,
+    item.series_title && item.series_url ? el("a", { href: item.series_url, target: "_blank", rel: "noopener noreferrer" },
+      `${item.series_title} ↗`) : item.series_title ? el("span", {}, item.series_title) : null,
     ...playlists.map((id, i) => el("a", { href: `https://www.youtube.com/playlist?list=${encodeURIComponent(id)}`,
       target: "_blank", rel: "noopener noreferrer" }, playlists.length === 1 ? "YouTube playlist ↗" : `YouTube playlist ${i + 1} ↗`)),
     item.related_percent != null ? el("span", {}, `${item.related_percent}% similar`) : null);

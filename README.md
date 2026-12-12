@@ -357,7 +357,9 @@ Then subscribe to a page copied from Audiobookshelf's web app:
 Each chapter is a post, and each book is a series, the way each season of a TV show is: open a chapter and
 the next one in that book is next up, and later chapters are held back until you've opened an earlier one of
 the book. A book without chapters has a post for each of its audio files instead. A chapter is dated by when
-its book came out, or if that isn't known, when it was added to Audiobookshelf.
+its book came out, or if that isn't known, when it was added to Audiobookshelf. A chapter's card names its
+book at the bottom, such as "Saga #2 · Book ↗", linking to the book in Audiobookshelf, the way a Jellyfin
+or NRK TV episode's card names its season and a YouTube video's card links its playlists.
 
 Press play on a card to listen right there, from the chapter's start to its end. The audio comes through the
 feed server, which logs in for you, so your browser never sees the password or token. A chapter that runs on

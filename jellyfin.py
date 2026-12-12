@@ -211,6 +211,9 @@ def post(server: str, item: dict) -> dict:
     if item["Type"] == "Episode":
         season = item.get("ParentIndexNumber") or 0
         p["series"] = item.get("SeasonId") or f"{item.get('SeriesId') or item['Id']}:{season}"
+        if item.get("SeasonId"):
+            p["series_url"] = (f"{server}/web/#/details?id={quote(item['SeasonId'])}"
+                               f"&serverId={quote(item.get('ServerId', ''))}")
         p["series_title"] = " · ".join(x for x in (item.get("SeriesName"), item.get("SeasonName") or f"Season {season}") if x)
         p["episode"] = [season, item.get("IndexNumber") or 0]
     return p

@@ -84,6 +84,7 @@ def post(series: str, season: str, episode: dict, number: list[int] | None, show
     }
     if number:  # each season is a series, whose episodes follow each other in episode order
         p["series"], p["episode"] = f"{series}:{season}", number
+        p["series_url"] = f"{SITE}/serie/{series}/sesong/{quote(season)}"
         p["series_title"] = " · ".join(x for x in (show, f"Sesong {number[0]}") if x)
     else:  # dated episodes, such as the news; "5. oktober" doesn't follow "4. oktober" as a part of a series
         p["no_series"] = True

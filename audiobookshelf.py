@@ -227,6 +227,7 @@ def posts(server: str, book: dict, series_id: str | None = None) -> list[dict]:
             # Each book is a series of its own, like a season of a show; its chapters follow each other.
             "series": book["id"],
             "series_title": book_title[:300],
+            "series_url": f"{server}/item/{quote(book['id'])}",
             "episode": [sequence, i + 1],
         })
     return out

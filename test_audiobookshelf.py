@@ -46,6 +46,7 @@ class ChapterPostTests(unittest.TestCase):
         self.assertEqual(posts[1]["url"], SERVER + "/item/b1#chapter=2")
         self.assertEqual(posts[1]["estimated_minutes"], 25 / 60)
         self.assertEqual((posts[1]["series"], posts[1]["series_title"], posts[1]["episode"]), ("b1", "Saga #1 · First", [1, 2]))
+        self.assertEqual(posts[1]["series_url"], SERVER + "/item/b1")
         self.assertEqual(posts[0]["published"], 1293840000)
         self.assertEqual(posts[0]["description"], "A good book.")
         self.assertEqual(posts[0]["image"], f"/audiobookshelf/{KEY}/b1/cover")
