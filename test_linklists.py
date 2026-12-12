@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import linklists
 import nb
+import ranking
 import server
 from feeds import FeedError
 from test_server import ServerCase
@@ -113,7 +114,8 @@ class NbTests(unittest.TestCase):
     def test_details_come_from_the_manifest(self):
         manifest = {"label": {"no": ["Proklamasjon"]}, "summary": {"no": ["-\nDansk reporter\nskildrer"]},
                     "metadata": [{"label": {"no": ["Dato"]}, "value": {"no": ["21.04.1947"]}}],
-                    "items": [{"duration": 1115}]}
+                    "items": [{"duration": 1115, "items": [{"items": [
+                        {"body": {"id": "https://wow.nb.no/vod/x/playlist.m3u8", "type": "Sound"}}]}]}]}
 
         class Response:
             def __enter__(self): return self
@@ -126,6 +128,36 @@ class NbTests(unittest.TestCase):
         self.assertEqual((item["title"], item["description"]), ("Proklamasjon", "Dansk reporter skildrer"))
         self.assertAlmostEqual(item["estimated_minutes"], 1115 / 60)
         self.assertLess(item["published"], 0)
+        self.assertEqual(item["media"], "audio")  # a radio programme, though it has no file to play here
+        self.assertNotIn("audio", item)
+        self.assertEqual(ranking.media_type(item), "audio")
+        self.assertEqual(server.post_type(item), "audio")
+
+    def test_kind_of_item(self):
+        def manifest(kind):
+            return {"items": [{"items": [{"items": [{"body": {"id": "x", "type": kind}}]}]}]}
+        self.assertEqual(nb.media(manifest("Sound")), "audio")
+        self.assertEqual(nb.media(manifest("Video")), "video")
+        self.assertIsNone(nb.media(manifest("Image")))  # a scanned book or newspaper
+        self.assertIsNone(nb.media({}))
+
+    def test_a_list_post_takes_the_kind_from_its_page(self):
+        post = server.with_page_details({"url": "https://www.nb.no/items/x", "title": "Radio"},
+                                        {"title": "Radio", "media": "audio"})
+        self.assertEqual(ranking.media_type(post), "audio")
+
+    def test_items_saved_before_their_kind_are_read_again(self):
+        url, saved = "https://www.nb.no/items/x", {"url": "https://www.nb.no/items/x", "title": "Radio"}
+        with patch.dict(server.cache, {url: saved, "https://example.com/": {"url": "https://example.com/"}}), \
+                patch.object(server, "save_json"), patch.object(server, "submit_once") as submitted:
+            self.assertEqual(server.reread_nb_items(), 1)
+            self.assertEqual(submitted.call_args[0][:2], (server.refresh_nb_media, url))
+            with patch.object(nb, "details", side_effect=OSError("down")):
+                server.refresh_nb_media(url)
+            self.assertEqual(server.cache[url], saved)  # kept as it was when NB doesn't answer
+            with patch.object(nb, "details", return_value={"media": "audio"}):
+                server.refresh_nb_media(url)
+            self.assertEqual(server.cache[url], {**saved, "media": "audio"})
 
 
 if __name__ == "__main__":

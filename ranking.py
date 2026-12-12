@@ -558,10 +558,11 @@ def title_series(posts: list[dict]) -> dict[str, dict]:
 
 def media_type(item: dict) -> str:
     """"video" for YouTube, Jellyfin, NRK TV and pages with a video file, "audio" for podcast episodes and
-    other audio files, "image" for a link straight to a picture, otherwise "article"."""
-    if item.get("youtube") or item.get("jellyfin") or item.get("video"):
+    other audio files, "image" for a link straight to a picture, otherwise "article". A recording with no
+    file to play here, such as a radio programme at the National Library, says which it is in "media"."""
+    if item.get("youtube") or item.get("jellyfin") or item.get("video") or item.get("media") == "video":
         return "video"
-    if item.get("audio"):
+    if item.get("audio") or item.get("media") == "audio":
         return "audio"
     domain = item.get("domain") or urlparse(item["url"]).netloc
     if domain.lower().removeprefix("www.") == "tv.nrk.no":
