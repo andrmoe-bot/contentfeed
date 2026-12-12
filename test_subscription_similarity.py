@@ -33,7 +33,7 @@ class SubscriptionSimilarityTests(unittest.TestCase):
         self.assertEqual(ranking.similarity(first, first, ranking.DEFAULT_TERMS, NOW)[0], 100)
 
     def test_base_alone_works_without_available_components(self):
-        terms = dict(TERMS_ON, similar_publish_weight=0,
+        terms = dict(TERMS_ON, similar_age_weight=0,
                        similar_length_weight=0)
         first, second = self.pair(365)
         first['last_viewed'] = NOW - 12 * 3600
@@ -74,7 +74,7 @@ class SubscriptionSimilarityTests(unittest.TestCase):
                           title=rng.choice(['CPU design', 'CPU 12', 'Bread 12', 'the']),
                           estimated_minutes=rng.choice([None, 5, 10, 20])) for i in range(14)]
             terms = dict(TERMS_ON, similar_base_percent=rng.choice([0, 12.5, 50, 100]),
-                           similar_publish_weight=rng.choice([0, 1, 2]),
+                           similar_age_weight=rng.choice([0, 1, 2]),
                            similar_length_weight=rng.choice([0, 1, 2]))
             with self.subTest(seed=seed):
                 self.assertEqual(ranking.rank('score', posts, NOW, terms), greedy_reference(posts, terms))

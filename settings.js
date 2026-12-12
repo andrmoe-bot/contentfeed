@@ -75,7 +75,7 @@ const SETTINGS = [
     hint: "Used instead for posts in one series, when higher." },
   { group: "similarity", measure: true, key: "similar_folder_percent", label: "Same folder", after: "% alike",
     hint: "For posts from two subscriptions in the same folder, whenever they were published. Make folders on the Subscriptions page." },
-  { group: "similarity", measure: true, key: "similar_publish_weight", label: "Age weight", after: "",
+  { group: "similarity", measure: true, key: "similar_age_weight", label: "Age weight", after: "",
     hint: "Within one subscription: the younger post's age divided by the older one's." },
   { group: "similarity", measure: true, key: "similar_length_weight", label: "Length weight", after: "",
     hint: "Relative to the age weight: the shorter length divided by the longer. Unknown lengths are left out." },

@@ -80,7 +80,7 @@ DEFAULT_TERMS = {
     "similar_base_percent": 50,  # same-subscription baseline; other similarity fills the remainder
     "similar_series_percent": 75,  # baseline for posts in the same series; never below the subscription's
     "similar_folder_percent": 25,  # posts from two subscriptions in the same folder
-    "similar_publish_weight": 1,  # relative weight of age similarity: younger age ÷ older age
+    "similar_age_weight": 1,  # relative weight of age similarity: younger age ÷ older age
     "similar_length_weight": 0,  # relative weight of duration similarity: shorter ÷ longer; 0 keeps the old behavior
     "series_penalty": 0,  # added to a later part of a series when you haven't opened anything before it
     "above_similarity_penalty": 0,  # added per 100% similarity to each post above it
@@ -189,13 +189,13 @@ class SimilarityMetric:
     base for posts in the same series, if higher), plus the remainder times the weighted average of
     the components known for both items (age and length, each 0–100%). Both are ratios: the younger
     age over the older, and the shorter length over the longer."""
-    def __init__(self, publish_weight: float, length_weight: float,
+    def __init__(self, age_weight: float, length_weight: float,
                  base_percent: float = 0, series_percent: float = 0):
         self.base_percent = base_percent
         self.series_percent = max(base_percent, series_percent)
-        self.publish_weight = publish_weight
+        self.age_weight = age_weight
         self.length_weight = length_weight
-        self.enabled = bool(self.series_percent or publish_weight + length_weight)
+        self.enabled = bool(self.series_percent or age_weight + length_weight)
 
     def base(self, same_series: bool) -> float:
         return self.series_percent if same_series else self.base_percent
@@ -205,8 +205,8 @@ class SimilarityMetric:
         """Ages are seconds since publication (see age); lengths are sanitized. A length unknown for
         either item is left out of the average."""
         weighted = total = 0.0
-        if self.publish_weight:
-            weighted, total = self.publish_weight * 100 * ratio(first_age, second_age), self.publish_weight
+        if self.age_weight:
+            weighted, total = self.age_weight * 100 * ratio(first_age, second_age), self.age_weight
         if self.length_weight and first_minutes is not None and second_minutes is not None:
             weighted += self.length_weight * 100 * min(first_minutes, second_minutes) / max(first_minutes, second_minutes)
             total += self.length_weight
@@ -232,13 +232,13 @@ def age(item: dict, now: float) -> float:
 
 
 @functools.lru_cache(maxsize=128)
-def similarity_metric(publish_weight: float, length_weight: float,
+def similarity_metric(age_weight: float, length_weight: float,
                       base_percent: float = 0, series_percent: float = 0) -> SimilarityMetric:
-    return SimilarityMetric(publish_weight, length_weight, base_percent, series_percent)
+    return SimilarityMetric(age_weight, length_weight, base_percent, series_percent)
 
 
 def metric_for(terms: dict) -> SimilarityMetric:
-    return similarity_metric(terms["similar_publish_weight"], terms["similar_length_weight"],
+    return similarity_metric(terms["similar_age_weight"], terms["similar_length_weight"],
                              terms["similar_base_percent"], terms["similar_series_percent"])
 
 
@@ -265,7 +265,7 @@ def same_folder(item: dict, other: dict) -> str | None:
 
 
 def similarity_enabled(terms: dict) -> bool:
-    return bool(terms["similar_base_percent"] or terms["similar_series_percent"] or terms["similar_publish_weight"]
+    return bool(terms["similar_base_percent"] or terms["similar_series_percent"] or terms["similar_age_weight"]
                 or terms["similar_length_weight"])
 
 
@@ -311,10 +311,10 @@ def similarity_breakdown(item: dict, other: dict, terms: dict, now: float) -> di
                 "base_percent": percent, "same_series": False, "folder": folder, "self": False, "components": []}
     first_minutes, second_minutes = known_minutes(item), known_minutes(other)
     components = []
-    if terms["similar_publish_weight"]:
+    if terms["similar_age_weight"]:
         first_days, second_days = age(item, now) / 86400, age(other, now) / 86400
         components.append({"label": "Age", "percent": points(100 * ratio(first_days, second_days)),
-                           "weight": terms["similar_publish_weight"],
+                           "weight": terms["similar_age_weight"],
                            "input": f"{points(min(first_days, second_days))} ÷ {points(max(first_days, second_days))} days old"})
     if terms["similar_length_weight"]:
         first, second = first_minutes, second_minutes
@@ -393,7 +393,7 @@ def similarity_reason(item: dict, other: dict, metric: SimilarityMetric, first, 
         if first is not None and second is not None:
             published = ratio(age(item, now), age(other, now))
             length = min(first, second) / max(first, second)
-            details.append(f"age {points(100 * published)}% × {points(metric.publish_weight)}, "
+            details.append(f"age {points(100 * published)}% × {points(metric.age_weight)}, "
                            f"length {points(100 * length)}% × {points(metric.length_weight)} "
                            f"({points(first)} and {points(second)} minutes), normalized")
         else:

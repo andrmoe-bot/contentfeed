@@ -17,7 +17,7 @@ def reference_similarity(first, second, terms, now=NOW):
         return 100
     if not first.get('sub') or first.get('sub') != second.get('sub'):
         return 0
-    publish = Fraction(str(terms['similar_publish_weight']))
+    publish = Fraction(str(terms['similar_age_weight']))
     length = Fraction(str(terms['similar_length_weight']))
     ages = [max(Fraction(0), Fraction(str(now)) - Fraction(str(it['date']))) for it in (first, second)]
     date_match = min(ages) / max(ages) if max(ages) else 1
@@ -38,7 +38,7 @@ def greedy_reference(items, terms):
     positions = {it['url']: i for i, it in enumerate(items)}
     remaining, out = copy.deepcopy(base), []
     amount = terms['above_similarity_penalty']
-    if not (terms['similar_base_percent'] or terms['similar_series_percent'] or terms['similar_publish_weight'] or terms['similar_length_weight']):
+    if not (terms['similar_base_percent'] or terms['similar_series_percent'] or terms['similar_age_weight'] or terms['similar_length_weight']):
         amount = 0
     while remaining:
         candidates = []
@@ -92,7 +92,7 @@ class AboveSimilarityTests(unittest.TestCase):
     def test_length_similarity_can_match_outside_publish_window(self):
         posts = [dict(item(str(i), 'feed', date=NOW - i * 60 * 86400), estimated_minutes=n)
                  for i, n in enumerate([10, 10, 100])]
-        result = ranking.rank('score', posts, NOW, self.terms(similar_publish_weight=0, similar_length_weight=1))
+        result = ranking.rank('score', posts, NOW, self.terms(similar_age_weight=0, similar_length_weight=1))
         self.assertEqual([(it['url'], it['score']) for it in result], [('0', 0), ('2', -1.5), ('1', -16.5)])
 
     def test_missing_lengths_fall_back_to_age(self):
@@ -127,7 +127,7 @@ class AboveSimilarityTests(unittest.TestCase):
     def test_zero_amount_or_zero_components_skip_spreading(self):
         posts = [item('a', 'feed'), item('b', 'feed')]
         for terms in [self.terms(above_similarity_penalty=0),
-                        self.terms(similar_publish_weight=0, similar_length_weight=0)]:
+                        self.terms(similar_age_weight=0, similar_length_weight=0)]:
             with patch.object(ranking, 'spread_by_similarity', wraps=ranking.spread_by_similarity) as spread:
                 result = ranking.rank('score', posts, NOW, terms)
             spread.assert_not_called()
@@ -161,7 +161,7 @@ class AboveSimilarityTests(unittest.TestCase):
                 posts.append(it)
             terms = self.terms(above_similarity_penalty=rng.choice([0, -0.05, -15, -100, 15]),
                                    green_points=10, length_per_minute=-0.5,
-                                   similar_publish_weight=rng.choice([0, 1, 2]),
+                                   similar_age_weight=rng.choice([0, 1, 2]),
                                    similar_length_weight=rng.choice([0, 1, 3]))
             with self.subTest(seed=seed):
                 self.assertEqual(ranking.rank('score', posts, NOW, terms), greedy_reference(posts, terms))

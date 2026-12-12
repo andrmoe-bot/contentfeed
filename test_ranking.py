@@ -30,7 +30,7 @@ def brute_force(items, terms):
         best = None
         total = 0
         matches = 0
-        if terms["similar_penalty"] and (terms["similar_base_percent"] or terms["similar_series_percent"] or terms["similar_publish_weight"] or terms["similar_length_weight"]):
+        if terms["similar_penalty"] and (terms["similar_base_percent"] or terms["similar_series_percent"] or terms["similar_age_weight"] or terms["similar_length_weight"]):
             for other in recent:
                 percent, why = ranking.similarity(it, other, terms, NOW)
                 hours = ranking.hours_since(NOW, other["last_viewed"])
@@ -151,7 +151,7 @@ class SimilarityTests(unittest.TestCase):
             with self.subTest(hours=hours, penalty=penalty, publish=publish, length=length):
                 w = dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, similar_hours=hours,
                          similar_penalty=penalty,
-                         similar_publish_weight=publish, similar_length_weight=length)
+                         similar_age_weight=publish, similar_length_weight=length)
                 expected, actual = copy.deepcopy(items), copy.deepcopy(items)
                 brute_force(expected, w)
                 ranking.similar_to_recent(actual, NOW, w)
@@ -196,7 +196,7 @@ class SimilarityTests(unittest.TestCase):
 
 class NormalizedSimilarityTests(unittest.TestCase):
     def terms(self, publish=1, length=1, **kwargs):
-        return dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, similar_publish_weight=publish,
+        return dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, similar_age_weight=publish,
                     similar_length_weight=length, **kwargs)
 
     def pair(self, days=15, first=10, second=20):
@@ -296,7 +296,7 @@ class NormalizedSimilarityTests(unittest.TestCase):
             self.assertEqual(ranking.similarity(*self.pair(days, 1, 1000), TERMS_ON, NOW)[0], expected)
 
     def test_component_weights_are_validated(self):
-        for key in ['similar_publish_weight', 'similar_length_weight']:
+        for key in ['similar_age_weight', 'similar_length_weight']:
             for invalid in [-1, True, '1', float('nan'), float('inf'), ranking.LIMIT + 1]:
                 with self.subTest(key=key, value=invalid), self.assertRaises(ValueError):
                     ranking.check_terms(dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, **{key: invalid}))

@@ -54,7 +54,7 @@ class SimilaritySettingsTests(unittest.TestCase):
     def test_relative_weights_round_trip_including_zero_and_fractional_values(self):
         for publish, length in [(1, 1), (0.25, 0.75), (0, 1), (1, 0), (0, 0)]:
             with self.subTest(publish=publish, length=length):
-                terms = dict(ranking.DEFAULT_TERMS, similar_publish_weight=publish,
+                terms = dict(ranking.DEFAULT_TERMS, similar_age_weight=publish,
                                similar_length_weight=length)
                 self.assertIsNone(server.save_settings(terms))
                 self.assertEqual(normal(json.loads(self.path.read_text())), terms)
@@ -63,7 +63,7 @@ class SimilaritySettingsTests(unittest.TestCase):
 
     def test_older_settings_keep_new_defaults_and_existing_preferences(self):
         terms = dict(ranking.DEFAULT_TERMS, similar_hours=7, similar_penalty=60)
-        del terms['similar_publish_weight']
+        del terms['similar_age_weight']
         del terms['similar_length_weight']
         terms['similar_title_weight'] = 2  # settings that no longer exist are dropped
         terms['similar_days'] = 30
@@ -71,7 +71,7 @@ class SimilaritySettingsTests(unittest.TestCase):
         server.load_settings()
         self.assertEqual(normal()['similar_hours'], 7)
         self.assertEqual(normal()['similar_penalty'], 60)
-        self.assertEqual(normal()['similar_publish_weight'], 1)
+        self.assertEqual(normal()['similar_age_weight'], 1)
         self.assertEqual(normal()['similar_length_weight'], 0)
         self.assertNotIn('similar_title_weight', normal())
         self.assertNotIn('similar_days', normal())
@@ -81,7 +81,7 @@ class SimilaritySettingsTests(unittest.TestCase):
         self.assertIsNone(server.save_settings(original))
         saved = self.path.read_text()
         version = server.state_version
-        for key in ['similar_publish_weight', 'similar_length_weight']:
+        for key in ['similar_age_weight', 'similar_length_weight']:
             self.assertIsNotNone(server.save_settings(dict(original, **{key: -1})))
             self.assertEqual(normal(), original)
             self.assertEqual(self.path.read_text(), saved)
@@ -127,7 +127,7 @@ class SimilaritySettingsTests(unittest.TestCase):
 
             try:
                 defaults = request('/api/settings')['defaults']
-                self.assertEqual(defaults['similar_publish_weight'], 1)
+                self.assertEqual(defaults['similar_age_weight'], 1)
                 self.assertEqual(defaults['similar_length_weight'], 0)
                 self.assertNotIn('event_bonus', defaults)  # events aren't feed items, so no event terms
                 self.assertNotIn('enrich_count', defaults)  # details are fetched for every page
@@ -145,7 +145,7 @@ class SimilaritySettingsTests(unittest.TestCase):
                 equal = dict(on, similar_series_percent=50, similar_length_weight=1)
                 self.assertTrue(request('/api/settings', equal)['ok'])
                 self.assertEqual(candidate()['similar']['percent'], 65)
-                preview = dict(equal, similar_publish_weight=0)
+                preview = dict(equal, similar_age_weight=0)
                 query = '?terms=' + urllib.parse.quote(json.dumps(preview))
                 self.assertEqual(candidate(query)['similar']['percent'], 62)
                 # Previewing changes neither the saved settings nor the next normal result.
@@ -157,7 +157,7 @@ class SimilaritySettingsTests(unittest.TestCase):
                     request('/api/settings', invalid)
                 self.assertEqual(error.exception.code, 400)
                 self.assertEqual(normal(request('/api/settings')), equal)
-                off = dict(equal, similar_base_percent=0, similar_series_percent=0, similar_publish_weight=0, similar_length_weight=0)
+                off = dict(equal, similar_base_percent=0, similar_series_percent=0, similar_age_weight=0, similar_length_weight=0)
                 self.assertTrue(request('/api/settings', off)['ok'])
                 self.assertTrue(all(it['similar'] is None for it in request('/api/feed')['items']))
                 with urllib.request.urlopen(base + '/', timeout=5) as response:

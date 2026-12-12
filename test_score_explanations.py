@@ -6,7 +6,7 @@ from test_ranking import NOW, item, TERMS_ON
 
 class ScoreExplanationTests(unittest.TestCase):
     def test_component_inputs_match_weighted_similarity_and_omit_unknowns(self):
-        terms = dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, similar_publish_weight=1,
+        terms = dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, similar_age_weight=1,
                        similar_length_weight=3)
         first = dict(item('first', 'feed', date=NOW - 15 * 86400), title='CPU design', estimated_minutes=10)
         second = dict(item('second', 'feed', date=NOW - 30 * 86400),
@@ -53,7 +53,7 @@ class ScoreExplanationTests(unittest.TestCase):
 
     def test_zero_components_still_count_in_normalization(self):
         terms = dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, similar_length_weight=1,
-                       similar_publish_weight=1)
+                       similar_age_weight=1)
         first = dict(item('first', 'feed'), estimated_minutes=10)
         second = dict(item('second', 'feed', date=NOW - 20 * 86400), estimated_minutes=10)
         result = ranking.similarity_breakdown(first, second, terms, NOW)
