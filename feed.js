@@ -258,8 +258,7 @@ function card(item) {
   const icon = item.icon ? el("img", { src: item.icon, alt: "" }) : null;
   if (icon) icon.onerror = () => icon.remove();
   const source = item.kind === "subscription" ? item.feed : item.site || domain;
-  // Older YouTube videos only have dates like "3 years ago", so theirs are approximate. Jellyfin's are when
-  // the movie or episode was added to the server.
+  // Older YouTube videos only have dates like "3 years ago", so theirs are approximate.
   const relative = (unix) => {
     const seconds = Math.abs(Date.now() / 1000 - unix);
     const unit = seconds >= 86400 ? 86400 : seconds >= 3600 ? 3600 : 60;
@@ -272,7 +271,7 @@ function card(item) {
   const when = overdue ? `overdue by ${relative(calendarDate).replace(/ ago$/, "")}`
     : item.calendar_kind
     ? calendarDate ? `${item.calendar_kind === "event" ? "starts" : "due"} ${relative(calendarDate)}` : "no deadline"
-    : item.kind === "link" || item.jellyfin ? `added ${ago(item.date)}`
+    : item.kind === "link" ? `added ${ago(item.date)}`
       : item.date_approx ? `about ${ago(item.date)}` : ago(item.date);
   // The video's runtime or the article's reading time, when it is known.
   const minutes = item.estimated_minutes > 0 ? Math.max(1, Math.round(item.estimated_minutes)) : null;
