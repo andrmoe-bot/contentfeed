@@ -157,14 +157,58 @@ def number(value) -> float:
         return 0
 
 
-def published(book: dict) -> float | None:
-    """When the book came out: its date, or its year, or only if neither is known, when it was added."""
+# A year as Audiobookshelf's publishedYear may hold it for an old book: "1867", "c. 375 BC", "380 BCE", "-375"
+# (also 375 BC), or a range such as "c. 475–221 BC", where an era written only after the second year is both's.
+ERA = r"(?:\s*(?P<{0}>BCE?|AD|CE)\b\.?)?"
+YEAR = re.compile(r"(?P<circa>(?:c|ca|circa)\.?\s*)?(?P<first>-?\d{1,4})" + ERA.format("era1")
+                  + r"(?:\s*[-–—]\s*(?P<last>\d{1,4})" + ERA.format("era2") + ")?", re.IGNORECASE)
+GREGORIAN_CYCLE = 146097 * 86400  # seconds in 400 years of the Gregorian calendar, which then repeats
+
+
+def start_of_year(year: int) -> float:
+    """Unix time of 1 January of a year of the proleptic Gregorian calendar, counted astronomically:
+    0 is 1 BC and -398 is 399 BC."""
+    cycles = 0 if year >= 1 else (1 - year) // 400 + 1
+    return calendar.timegm((year + 400 * cycles, 1, 1, 0, 0, 0)) - cycles * GREGORIAN_CYCLE
+
+
+def year_of(text: str) -> tuple[int, bool] | None:
+    """The year text gives, counted astronomically (see start_of_year), and whether it's approximate:
+    marked "c.", or a range, which counts as its last year, when the book was finished. A year
+    followed by something else, such as "1999 (reprint)", is that year. None for no year."""
+    m = YEAR.fullmatch(text.strip())
+    if not m:
+        m = re.match(r"\s*(\d{4})\b", text)
+        return (int(m.group(1)), False) if m else None
+
+    def bc(number: str, era: str | None) -> int | None:
+        n = int(number)
+        if number.startswith("-"):
+            return None if era or n == 0 else 1 + n  # -375 is 375 BC, as historians write it
+        if era and era.upper().startswith("BC"):
+            return None if n == 0 else 1 - n
+        return None if n == 0 else n
+
+    era2 = m["era2"]
+    last = bc(m["last"], era2) if m["last"] else None
+    first = bc(m["first"], m["era1"] or (era2 if m["last"] and not m["first"].startswith("-") else None))
+    if first is None or (m["last"] and (last is None or first > last)):
+        return None
+    return (last if m["last"] else first), bool(m["circa"] or m["last"])
+
+
+def published(book: dict) -> tuple[float | None, bool]:
+    """When the book came out: its date, or its year, or only if neither is known, when it was added; and
+    whether that is approximate, as a year such as "c. 375 BC" or "475–221 BC" is (see year_of)."""
     meta = book.get("media", {}).get("metadata", {})
+    m = re.match(r"(\d{4})-(\d\d)(?:-(\d\d))?", str(meta.get("publishedDate") or ""))
+    if m:
+        return calendar.timegm((int(m.group(1)), int(m.group(2)), int(m.group(3) or 1), 0, 0, 0)), False
     for value in (meta.get("publishedDate"), meta.get("publishedYear")):
-        m = re.match(r"(\d{4})(?:-(\d\d)(?:-(\d\d))?)?", str(value or ""))
-        if m:
-            return calendar.timegm((int(m.group(1)), int(m.group(2) or 1), int(m.group(3) or 1), 0, 0, 0))
-    return book["addedAt"] / 1000 if book.get("addedAt") else None
+        found = year_of(str(value or ""))
+        if found:
+            return start_of_year(found[0]), found[1]
+    return (book["addedAt"] / 1000 if book.get("addedAt") else None), False
 
 
 def tracks(book: dict) -> list[dict]:
@@ -213,6 +257,7 @@ def posts(server: str, book: dict, series_id: str | None = None) -> list[dict]:
     # The series' name is the subscription's, so the book is just its place in it and its title.
     book_title = f"#{place['sequence']} · {title}" if place and place.get("sequence") else title
     files = tracks(book)
+    date, approximate = published(book)
     out = []
     for i, c in enumerate(chapters(book, files)):
         out.append({
@@ -221,7 +266,7 @@ def posts(server: str, book: dict, series_id: str | None = None) -> list[dict]:
             "description": plain(meta.get("description"))[:500],
             "image": f"/audiobookshelf/{relay_key(server)}/{book['id']}/cover" if book["media"].get("coverPath") else None,
             "youtube": None,
-            "published": published(book),
+            "published": date,
             "audiobookshelf": True,
             "audio": audio(server, book["id"], files, c["start"], c["end"]),
             "estimated_minutes": max(c["end"] - c["start"], 0) / 60 or None,
@@ -230,6 +275,7 @@ def posts(server: str, book: dict, series_id: str | None = None) -> list[dict]:
             "series_title": book_title[:300],
             "series_url": f"{server}/item/{quote(book['id'])}",
             "episode": [sequence, i + 1],
+            **({"date_approx": True} if approximate else {}),
         })
     return out
 

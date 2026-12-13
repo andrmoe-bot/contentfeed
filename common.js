@@ -14,7 +14,9 @@ function ago(unix) {
   const s = Date.now() / 1000 - unix;
   if (s < 60) return "just now";
   for (const [unit, secs] of [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]]) {
-    const n = Math.floor(s / secs);
+    // Years of 365 days, as YouTube's "3 years ago" is read, until a century, when they'd drift: from
+    // there, years as long as the calendar's on average, so a book from 399 BC is 2424 years old in 2026.
+    const n = Math.floor(s / (unit === "year" && s >= 100 * secs ? 31556952 : secs));
     if (n >= 1) return `${n} ${unit}${n > 1 ? "s" : ""} ago`;
   }
 }

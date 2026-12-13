@@ -360,7 +360,9 @@ Then subscribe to a page copied from Audiobookshelf's web app:
 Each chapter is a post, and each book is a series, the way each season of a TV show is: open a chapter and
 the next one in that book is next up, and later chapters are held back until you've opened an earlier one of
 the book. A book without chapters has a post for each of its audio files instead. A chapter is dated by when
-its book came out, or if that isn't known, when it was added to Audiobookshelf. A chapter's card names its
+its book came out, or if that isn't known, when it was added to Audiobookshelf. A book's year can be before
+our era, such as "399 BC", "399 BCE" or "-399", and approximate, such as "c. 375 BC" or a range like
+"475–221 BC" (which counts as its last year), which the card shows as "about 2400 years ago". A chapter's card names its
 book at the bottom, such as "#2 · Book ↗" (its place in the series, whose name is the subscription's), linking to the book in Audiobookshelf (see Ranking for series).
 
 Press play on a card to listen right there, from the chapter's start to its end. The audio comes through the

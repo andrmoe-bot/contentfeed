@@ -141,8 +141,8 @@ def check_terms(terms: dict) -> dict:
 def hours_label(hours: int) -> str:
     """Such as "5 hours", "3 days 4 hours", "12 days", "5 months" or "3 years"."""
     days, hours = divmod(hours, 24)
-    if days >= 730:
-        return f"{days // 365} years"
+    if days >= 730:  # in years of 365 days, as YouTube's "3 years ago" is read, but past a century the calendar's
+        return f"{days // 365 if days < 36500 else days * 400 // 146097} years"
     if days >= 60:
         return f"{days // 30} months"
     if days >= 7:
