@@ -560,16 +560,29 @@ def media_type(item: dict) -> str:
     """"video" for YouTube, Jellyfin, NRK TV and pages with a video file, "audio" for podcast episodes and
     other audio files, "image" for a link straight to a picture, otherwise "article". A recording with no
     file to play here, such as a radio programme at the National Library, says which it is in "media"."""
-    if item.get("youtube") or item.get("jellyfin") or item.get("video") or item.get("media") == "video":
-        return "video"
-    if item.get("audio") or item.get("media") == "audio":
-        return "audio"
+    return media_type_reason(item)[0]
+
+
+def media_type_reason(item: dict) -> tuple[str, str]:
+    """The item's media type (see media_type) and the rule that gave it, in words, the first that applies."""
+    if item.get("youtube"):
+        return "video", "a YouTube video"
+    if item.get("jellyfin"):
+        return "video", "a video on Jellyfin"
+    if item.get("video"):
+        return "video", "its page has a video file"
+    if item.get("media") == "video":
+        return "video", "the source says it's a video recording"
+    if item.get("audio"):
+        return "audio", "has an audio file"
+    if item.get("media") == "audio":
+        return "audio", "the source says it's an audio recording"
     domain = item.get("domain") or urlparse(item["url"]).netloc
     if domain.lower().removeprefix("www.") == "tv.nrk.no":
-        return "video"
+        return "video", "on NRK TV (tv.nrk.no)"
     if item.get("image") and item.get("image") == item["url"]:
-        return "image"
-    return "article"
+        return "image", "a link straight to a picture"
+    return "article", "none of the rules for video, audio or a picture applied"
 
 
 def middle_author(item: dict, min_count: float) -> str | None:

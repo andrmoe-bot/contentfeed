@@ -76,6 +76,34 @@ const TAG_NAMES = { green: "show again soon", white: "maybe later", red: "don't 
 
 const NEW_FOLDER = "\u0000new";
 
+// What a subscription's posts are, as a dropdown: the summary names the type most of them have, and
+// opened it lists each type with the rules that gave it (see server.media_type_counts), each rule with
+// how many posts it applied to and one of them. Null for a subscription without posts.
+function mediaTypeDetails(s) {
+  const types = s.media_types || [];
+  const total = types.reduce((n, t) => n + t.count, 0);
+  if (!total) return null;
+  const [top] = types;
+  const name = (type) => type[0].toUpperCase() + type.slice(1);
+  const posts = (n) => `${n} post${n === 1 ? "" : "s"}`;
+  const summary = top.count === total
+    ? `Media type: ${top.type}${total > 1 ? `, all ${total} posts` : ""}`
+    : `Media type: mostly ${top.type}, ${top.count} of ${total} posts`;
+  const details = el("details", { class: "media-types" },
+    el("summary", {}, summary),
+    el("ul", {}, ...types.map((t) => el("li", {},
+      el("strong", {}, `${name(t.type)}: ${posts(t.count)}`),
+      el("ul", {}, ...t.reasons.map((r) => el("li", {},
+        `${r.reason[0].toUpperCase()}${r.reason.slice(1)} (${posts(r.count)}), such as `,
+        el("em", {}, `“${r.example}”`))))))),
+    el("p", {}, "A post's type comes from the first rule that applies to it, and gives it that type's points ",
+      "(Video, Audio, Image or Article in Settings)."));
+  details.open = openMediaTypes.has(s.url);  // stays open when the page shows the subscription again
+  details.addEventListener("toggle", () => details.open ? openMediaTypes.add(s.url) : openMediaTypes.delete(s.url));
+  return details;
+}
+const openMediaTypes = new Set();
+
 // A subscription's controls, shared by the Subscriptions page and a subscription's own page: move it to
 // another folder (of folders, the names of all of them), check it now, tag the posts that meet a rule
 // and unsubscribe. onUpdate gets the new list of subscriptions and the folders after

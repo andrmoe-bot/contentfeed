@@ -835,7 +835,7 @@ function showSubscription(data, posts = "all") {
       addr.append(el("br"), "Feed: ", el("a", { href: sub.feed_url, target: "_blank", rel: "noopener noreferrer" }, sub.feed_url));
     }
     const controls = subscriptionControls(sub, () => load(), () => { location.href = "/subscriptions"; }, data.folders || []);
-    document.getElementById("subscription-manage").replaceChildren(...[addr,
+    document.getElementById("subscription-manage").replaceChildren(...[addr, mediaTypeDetails(sub),
       sub.older === "loading" ? el("div", { class: "addr" }, "Loading older videos…") : null,
       sub.older_error ? el("div", { class: "error" }, `${sub.older_error[0].toUpperCase()}${sub.older_error.slice(1)}; trying again later.`) : null,
       controls.folderForm, controls.tagForm, controls.actions].filter(Boolean));
