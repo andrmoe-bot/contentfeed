@@ -162,6 +162,7 @@ function row(s) {
     el("div", { class: "title" }, icon, el("a", { href: `/subscription?url=${encodeURIComponent(s.url)}` }, s.title)),
     addr,
     statsEl,
+    mediaTypeDetails(s),
     s.error ? el("div", { class: "error" }, `Last check failed: ${s.error}`) : null,
     s.older_error ? el("div", { class: "error" }, `${s.older_error[0].toUpperCase()}${s.older_error.slice(1)}; trying again later.`) : null,
     folderForm,

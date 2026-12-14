@@ -716,6 +716,23 @@ def upload_list(name: str, data: bytes) -> tuple[str | None, str | None]:
     return error, url
 
 
+def media_type_counts(posts: list[dict]) -> list[dict]:
+    """How a subscription's posts got their media types (see ranking.media_type_reason): for each type,
+    most posts first, {"type", "count", "reasons": [{"reason", "count", "example"}, ...]}, an example
+    being the title of one post the rule applied to."""
+    types: dict[str, dict] = {}
+    for post in posts:
+        kind, reason = ranking.media_type_reason(post)
+        t = types.setdefault(kind, {"type": kind, "count": 0, "reasons": {}})
+        t["count"] += 1
+        r = t["reasons"].setdefault(reason, {"reason": reason, "count": 0, "example": post.get("title") or post["url"]})
+        r["count"] += 1
+    out = sorted(types.values(), key=lambda t: -t["count"])
+    for t in out:
+        t["reasons"] = sorted(t["reasons"].values(), key=lambda r: -r["count"])
+    return out
+
+
 def subscription_status() -> list[dict]:
     status = []
     with lock:
@@ -748,6 +765,7 @@ def subscription_status() -> list[dict]:
                 "unseen": sum(state["last_viewed"] is None for state in states),
                 "next_up": next_up_count,
                 "missing_details": missing,  # posts left out of the main feed; see missing_details
+                "media_types": media_type_counts(items),
                 "color_counts": {color: sum(state["color"] == color for state in states) for color in ranking.TAGS},
                 "last_viewed": max((state["last_viewed"] for state in states if state["last_viewed"] is not None), default=None),
                 "latest": max(dates, default=None),
