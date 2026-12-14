@@ -388,7 +388,7 @@ function renderSubscription() {
     : [
         ...(nextUp.length ? [{ id: "next-up", title: "Next up", note: "Next in each series or after what you opened", items: nextUp }] : []),
         ...(incomplete.length ? [{ id: "missing-details", title: `Missing details (${incomplete.length})`,
-          note: "Posts without a length or an exact date, left out of the main feed until they have them", items: incomplete }] : []),
+          note: "Posts without a length, an exact date or a media type, left out of the main feed until they have them", items: incomplete }] : []),
         { id: "posts", title: nextUp.length ? "All posts" : "Posts", items, empty: search ? "No posts match your search." : "No posts in this subscription yet." },
       ];
   shown = [...new Map(groups.flatMap((g) => g.items).map((it) => [it.url, it])).values()];

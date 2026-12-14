@@ -185,6 +185,7 @@ def post(work: dict, now: float) -> dict:
         "youtube": None,
         "estimated_minutes": None,
         "published": published,
+        "media": None,  # a paper, not a recording (see ranking.media_type)
     }
 
 

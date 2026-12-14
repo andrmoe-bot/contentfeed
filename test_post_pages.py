@@ -35,7 +35,7 @@ class PostPageTests(unittest.TestCase):
         self.sub = 'https://example.com/feed'
         server.FEEDS_FILE.write_text(self.sub)
         self.posts = [dict(url=f'https://example.com/{i}', title=f'Part {i}', first_seen=100,
-                           published=i * 86400, estimated_minutes=10) for i in (3, 2, 1)]
+                           published=i * 86400, estimated_minutes=10, media=None) for i in (3, 2, 1)]
         server.subscriptions[self.sub] = {'title': 'Example', 'items': self.posts}
         self.url = self.posts[1]['url']
 

@@ -15,7 +15,8 @@ class MediaTypeReasonTest(unittest.TestCase):
             ({"url": "https://nb.no/items/2", "media": "audio"}, "audio", "audio recording"),
             ({"url": "https://tv.nrk.no/serie/x"}, "video", "NRK TV"),
             ({"url": "https://a.example/p.jpg", "image": "https://a.example/p.jpg"}, "image", "picture"),
-            ({"url": "https://a.example/post"}, "article", "none of the rules"),
+            ({"url": "https://a.example/post", "media": None}, "article", "checked"),
+            ({"url": "https://a.example/post"}, None, "nothing has checked"),
         ]
         for item, kind, words in cases:
             with self.subTest(item=item):
@@ -23,6 +24,23 @@ class MediaTypeReasonTest(unittest.TestCase):
                 self.assertEqual(got_kind, kind)
                 self.assertIn(words, reason)
                 self.assertEqual(ranking.media_type(item), kind)
+
+    def test_not_known_until_checked_wherever_it_is(self):
+        # No rule for any one site: a post with no sign of what it is has no type until something checks it
+        for url in ("https://a.example/x", "https://www.nb.no/items/URN:NBN:no-nb_dra_1994-12998P"):
+            with self.subTest(url=url):
+                self.assertIsNone(ranking.media_type({"url": url}))
+                self.assertIsNone(ranking.media_type({"url": url, "loading": True}))
+                self.assertEqual(ranking.media_type({"url": url, "media": None}), "article")
+                self.assertEqual(ranking.media_type({"url": url, "media": "audio"}), "audio")
+
+    def test_no_points_for_a_type_not_known_yet(self):
+        terms = {**ranking.DEFAULT_TERMS, "article_bonus": 5, "audio_bonus": 5}
+        item = {"url": "https://a.example/x", "kind": "link", "last_viewed": None,
+                "date": 0, "estimated_minutes": 10}
+        labels = [label for label, _ in ranking.score(item, 0, terms)]
+        self.assertNotIn("article", labels)
+        self.assertNotIn("audio", labels)
 
     def test_the_first_rule_that_applies_wins(self):
         item = {"url": "https://youtube.com/watch?v=a", "youtube": "a", "audio": "https://a.example/a.mp3"}
@@ -53,13 +71,19 @@ class MediaTypeCountsTest(unittest.TestCase):
             {"url": "https://pod.example/1", "title": "Episode 1", "audio": "https://pod.example/1.mp3"},
             {"url": "https://pod.example/2", "title": "Episode 2", "audio": "https://pod.example/2.mp3"},
             {"url": "https://nb.no/items/3", "title": "Radio", "media": "audio"},
-            {"url": "https://pod.example/news"},
+            {"url": "https://pod.example/news", "media": None},
+            {"url": "https://cal.example/1", "title": "A task", "calendar_kind": "task"},  # has no media type
         ]
         counts = server.media_type_counts(posts)
         self.assertEqual([(t["type"], t["count"]) for t in counts], [("audio", 3), ("article", 1)])
         self.assertEqual([(r["count"], r["example"]) for r in counts[0]["reasons"]],
                          [(2, "Episode 1"), (1, "Radio")])
         self.assertEqual(counts[1]["reasons"][0]["example"], "https://pod.example/news")  # no title
+
+    def test_not_known_yet_comes_last(self):
+        posts = [{"url": "https://a.example/a", "title": "A"}, {"url": "https://b.example/b", "title": "B"},
+                 {"url": "https://a.example/post", "title": "C", "media": None}]
+        self.assertEqual([(t["type"], t["count"]) for t in server.media_type_counts(posts)], [("article", 1), (None, 2)])
 
     def test_no_posts(self):
         self.assertEqual(server.media_type_counts([]), [])

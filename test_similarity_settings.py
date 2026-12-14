@@ -93,9 +93,9 @@ class SimilaritySettingsTests(unittest.TestCase):
         now = time.time()
         posts = [
             {'url': 'https://example.com/anchor', 'title': 'Building a CPU part 1',
-             'published': now - 10 * 86400, 'first_seen': now, 'estimated_minutes': 10},
+             'published': now - 10 * 86400, 'first_seen': now, 'estimated_minutes': 10, 'media': None},
             {'url': 'https://example.com/candidate', 'title': 'Building a CPU part 2',
-             'published': now - 30 * 86400, 'first_seen': now, 'estimated_minutes': 40},
+             'published': now - 30 * 86400, 'first_seen': now, 'estimated_minutes': 40, 'media': None},
         ]
         with contextlib.ExitStack() as stack:
             for name in ['LINKS_FILE', 'FEEDS_FILE', 'STATE_FILE']:

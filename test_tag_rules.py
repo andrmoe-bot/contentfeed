@@ -20,7 +20,7 @@ class TagRuleTests(ServerCase):
         self.new_episode = {"url": "https://example.com/ep.mp3", "title": "New episode", "audio": "https://example.com/ep.mp3",
                             "description": "", "published": now - 86400, "estimated_minutes": 30, "first_seen": now}
         self.paper = {"url": "https://arxiv.org/abs/1", "title": "A paper", "description": "Tidal models",
-                      "authors": ["Ada Lovelace", "Alan Turing"], "published": None, "first_seen": now}
+                      "authors": ["Ada Lovelace", "Alan Turing"], "published": None, "first_seen": now, "media": None}
         self.posts = [self.old_video, self.new_episode, self.paper]
         server.subscriptions[self.url]["items"] = self.posts
 
@@ -75,6 +75,14 @@ class TagRuleTests(ServerCase):
         server.cache[radio["url"]] = {"url": radio["url"], "media": "audio"}
         self.assertEqual(self.tag("type", "is", "audio"), 2)
         self.assertIn(radio["url"], self.tagged())
+
+    def test_a_type_not_known_yet_meets_no_rule(self):
+        # Like a length not known yet: neither "is" nor "isn't" any type
+        radio = {"url": "https://www.nb.no/items/URN:NBN:no-nb_dra_2", "title": "Radio", "published": None, "first_seen": 0}
+        self.posts.append(radio)
+        self.tag("type", "isnt", "video")
+        self.tag("type", "is", "article")
+        self.assertNotIn(radio["url"], self.tagged())
 
     def test_tagged_posts_keep_their_tag(self):
         server.colors[self.old_video["url"]] = "green"

@@ -102,6 +102,38 @@ class UploadTests(ServerCase):
         self.assertEqual(second["estimated_minutes"], 7)
 
 
+    def test_a_feed_list_of_radio_programmes_waits_for_their_kind(self):
+        # A list as an RSS file gives each NB item its title, date and length, but not whether it's a
+        # recording: until the National Library says, its type is missing, like a missing length.
+        nb_url = "https://www.nb.no/items/URN:NBN:no-nb_dra_1994-12998P"
+        rss = f"""<?xml version="1.0"?><rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+<channel><title>Land og folk</title><item><title>Fred på jordi</title><link>{nb_url}</link>
+<pubDate>Thu, 22 Dec 1966 12:00:00 GMT</pubDate><itunes:duration>12:52</itunes:duration></item></channel></rss>"""
+        _, url = server.upload_list("radio.xml", rss.encode())
+        server.cache.pop(nb_url, None)  # never fetched: the list gave everything else
+        status = next(s for s in server.subscription_status() if s["url"] == url)
+        self.assertEqual(status["missing_details"], 1)
+        self.assertEqual([(t["type"], t["count"]) for t in status["media_types"]], [(None, 1)])
+        result = server.feed("score", subscription_url=url)
+        self.assertEqual([p["url"] for p in result["incomplete"]], [nb_url])
+        self.assertEqual(server.details_job({"url": nb_url, "estimated_minutes": 13, "published": 1}, server.cache), (nb_url, 0))
+        self.assertNotIn(nb_url, [p["url"] for p in server.feed("score")["items"]])  # not in the main feed meanwhile
+
+        server.cache[nb_url] = {"url": nb_url, "media": "audio", "fetched": 2, "length_version": 1}
+        server.save_json(server.CACHE_FILE, server.cache)  # as fetching it does, which ranks the feed again
+        status = next(s for s in server.subscription_status() if s["url"] == url)
+        self.assertEqual((status["missing_details"], status["media_types"][0]["type"]), (0, "audio"))
+        self.assertIn(nb_url, [p["url"] for p in server.feed("score")["items"]])
+
+    def test_an_item_that_isnt_a_recording_is_an_article_once_nb_says_so(self):
+        nb_url = "https://www.nb.no/items/URN:NBN:no-nb_digibok_1"
+        _, url = server.upload_list("books.txt", f"{nb_url} A book\n".encode())
+        server.cache[nb_url] = {"url": nb_url, "media": None, "estimated_minutes": 300, "published": 1,
+                                "fetched": 2, "length_version": 1}
+        status = next(s for s in server.subscription_status() if s["url"] == url)
+        self.assertEqual((status["missing_details"], status["media_types"][0]["type"]), (0, "article"))
+
+
 class NbTests(unittest.TestCase):
     def test_item_ids_from_its_links(self):
         self.assertEqual(nb.item_id("https://www.nb.no/items/URN:NBN:no-nb_dra_1996-06714P"), "URN:NBN:no-nb_dra_1996-06714P")
@@ -144,19 +176,6 @@ class NbTests(unittest.TestCase):
         post = server.with_page_details({"url": "https://www.nb.no/items/x", "title": "Radio"},
                                         {"title": "Radio", "media": "audio"})
         self.assertEqual(ranking.media_type(post), "audio")
-
-    def test_items_saved_before_their_kind_are_read_again(self):
-        url, saved = "https://www.nb.no/items/x", {"url": "https://www.nb.no/items/x", "title": "Radio"}
-        with patch.dict(server.cache, {url: saved, "https://example.com/": {"url": "https://example.com/"}}), \
-                patch.object(server, "save_json"), patch.object(server, "submit_once") as submitted:
-            self.assertEqual(server.reread_nb_items(), 1)
-            self.assertEqual(submitted.call_args[0][:2], (server.refresh_nb_media, url))
-            with patch.object(nb, "details", side_effect=OSError("down")):
-                server.refresh_nb_media(url)
-            self.assertEqual(server.cache[url], saved)  # kept as it was when NB doesn't answer
-            with patch.object(nb, "details", return_value={"media": "audio"}):
-                server.refresh_nb_media(url)
-            self.assertEqual(server.cache[url], {**saved, "media": "audio"})
 
 
 if __name__ == "__main__":

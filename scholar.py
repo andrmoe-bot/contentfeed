@@ -106,6 +106,7 @@ def dated(papers: list[dict], known: dict[str, float | None], now: float) -> lis
             "published": published,
             "date_approx": True,
             "scholar": True,
+            "media": None,  # a paper, not a recording (see ranking.media_type)
             # The profile shows the first few authors, then "..." (see authors.middle)
             "authors": names,
             "authors_cut": cut,

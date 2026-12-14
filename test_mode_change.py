@@ -83,9 +83,9 @@ class ModeChangeServerTests(unittest.TestCase):
         self.stack.enter_context(patch.object(server, "schedule_subscription", return_value=None))
         self.url = "https://example.com/feed"
         self.short = {"url": "https://example.com/short", "title": "Short", "first_seen": 1_000_000,
-                      "published": 1_000_000, "estimated_minutes": 10}
+                      "published": 1_000_000, "estimated_minutes": 10, "media": None}
         self.long = {"url": "https://example.com/long", "title": "Long", "first_seen": 1_000_000,
-                     "published": 1_000_000, "estimated_minutes": 120}
+                     "published": 1_000_000, "estimated_minutes": 120, "media": None}
         server.FEEDS_FILE.write_text(self.url)
         server.subscriptions[self.url] = {"title": "Example", "feed_url": self.url,
                                           "items": [self.short, self.long], "fetched": 1}
@@ -124,7 +124,7 @@ class ModeChangeServerTests(unittest.TestCase):
     def test_only_the_latest_viewed_post_is_exempt(self):
         server.subscriptions[self.url]["events"] = [self.dinner(60)]  # Meeting mode in 30 minutes
         other_long = {"url": "https://example.com/other-long", "title": "Other long", "first_seen": 1_000_000,
-                      "published": 1_000_000, "estimated_minutes": 90}
+                      "published": 1_000_000, "estimated_minutes": 90, "media": None}
         server.subscriptions[self.url]["items"].append(other_long)
         now = time.time()
         server.viewed[other_long["url"]] = now - 600  # opened earlier

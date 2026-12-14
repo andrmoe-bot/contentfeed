@@ -1,4 +1,5 @@
 import contextlib
+from email.message import Message
 import copy
 import os
 import tempfile
@@ -47,7 +48,7 @@ class ServerCase(unittest.TestCase):
         """Mark posts' pages as read long ago, so the ones missing details are due to be fetched again
         (see server.enrichment_key)."""
         for post in posts:
-            server.cache[post["url"]] = {"url": post["url"], "fetched": 1, "length_version": 1}
+            server.cache[post["url"]] = {"url": post["url"], "fetched": 1, "length_version": 1, "media": None}
         return list(posts)
 
     def refresh(self, fresh):
@@ -473,7 +474,7 @@ class MissingDetailsTests(ServerCase):
         server.schedule.assert_called_once_with(self.post['url'], force=True)  # without being asked
         self.assertEqual(len(server.feed('score', subscription_url=self.url)['items']), 1)  # its page lists it
         server.cache[self.post['url']] = {"url": self.post['url'], "fetched": time.time(), "length_version": 1,
-                                          "estimated_minutes": 12}
+                                          "estimated_minutes": 12, "media": None}
         server.state_version += 1
         result = server.feed('score')
         self.assertEqual(([it['url'] for it in result['items']], result['waiting']), ([self.post['url']], 0))
@@ -486,13 +487,13 @@ class MissingDetailsTests(ServerCase):
         self.assertEqual((result['items'], result['waiting']), ([], 1))
 
     def test_the_subscription_lists_and_counts_its_posts_missing_details(self):
-        complete = dict(self.post, url='https://example.com/complete', estimated_minutes=5)
+        complete = dict(self.post, url='https://example.com/complete', estimated_minutes=5, media=None)
         server.subscriptions[self.url]['items'] = [self.post, complete]
         page = server.feed('score', subscription_url=self.url)
         self.assertEqual([it['url'] for it in page['incomplete']], [self.post['url']])
         self.assertEqual(len(page['items']), 2)
         self.assertEqual(server.subscription_status()[0]['missing_details'], 1)
-        server.cache[self.post['url']] = {"url": self.post['url'], "estimated_minutes": 12}  # a fetched length counts
+        server.cache[self.post['url']] = {"url": self.post['url'], "estimated_minutes": 12, "media": None}  # fetched
         self.assertEqual(server.subscription_status()[0]['missing_details'], 0)
 
     def test_youtube_posts_wait_for_their_video_details(self):
@@ -506,14 +507,44 @@ class MissingDetailsTests(ServerCase):
         self.assertEqual(server.feed('score')['waiting'], 0)
 
     def test_complete_posts_and_ones_that_cant_be_fetched_enter_at_once(self):
-        for post in (dict(self.post, estimated_minutes=5), dict(self.post, scholar=True), dict(self.post, jellyfin=True)):
+        for post in (dict(self.post, estimated_minutes=5, media=None), dict(self.post, scholar=True), dict(self.post, jellyfin=True)):
             server.subscriptions[self.url]['items'] = [post]
             server.state_version += 1
             self.assertEqual(len(server.feed('score')['items']), 1, post)
-        late = dict(self.post, estimated_minutes=5, date_approx=True)  # its exact date is missing
+        unchecked = dict(self.post, estimated_minutes=5)  # length and date, but nothing has checked its type
+        server.subscriptions[self.url]['items'] = [unchecked]
+        server.state_version += 1
+        self.assertEqual(server.feed('score')['waiting'], 1)
+        late = dict(self.post, estimated_minutes=5, media=None, date_approx=True)  # its exact date is missing
         server.subscriptions[self.url]['items'] = [late]
         server.state_version += 1
         self.assertEqual(server.feed('score')['waiting'], 1)
+
+    def test_a_post_a_rule_types_isnt_fetched_for_its_type(self):
+        # A podcast episode and a YouTube video have their type from their own details: nothing to check
+        episode = dict(self.post, url='https://pod.example/3', audio='https://cdn.example/3.mp3', estimated_minutes=30)
+        video = dict(self.post, url='https://www.youtube.com/watch?v=x', youtube='x', estimated_minutes=9)
+        server.subscriptions[self.url]['items'] = [episode, video]
+        result = server.feed('score')
+        self.assertEqual((len(result['items']), result['waiting']), (2, 0))
+        server.schedule.assert_not_called()
+
+    def test_reading_a_page_records_what_it_is(self):
+        class Page:
+            def __init__(self, html):
+                self.html = html.encode()
+                self.headers = Message()
+                self.headers["Content-Type"] = "text/html; charset=utf-8"
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def geturl(self): return "https://a.example/p"
+            def read(self, n=-1): return self.html
+        with patch.object(server.feeds, "open_url", return_value=Page("<title>Text</title><p>words</p>")):
+            self.assertIsNone(server.fetch_metadata("https://a.example/p")["media"])  # checked: not a recording
+        with patch.object(server.feeds, "open_url", return_value=Page('<title>Clip</title><video src="c.mp4"></video>')):
+            self.assertEqual(server.fetch_metadata("https://a.example/p")["media"], "video")
+        with patch.object(server.feeds, "open_url", side_effect=OSError("down")):
+            self.assertNotIn("media", server.fetch_metadata("https://a.example/p"))  # not checked: try again later
 
     def test_an_audio_file_without_a_length_waits_and_is_fetched(self):
         audio = dict(self.post, url='https://archive.example/a.mp3', audio='https://archive.example/a.mp3')

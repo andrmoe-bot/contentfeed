@@ -80,7 +80,8 @@ class PodcastFeedTests(unittest.TestCase):
 
     def test_audio_is_its_own_media_type(self):
         self.assertEqual(ranking.media_type({"url": "https://pod.example/2", "audio": "https://cdn.example/a.mp3"}), "audio")
-        self.assertEqual(ranking.media_type({"url": "https://pod.example/2"}), "article")
+        self.assertIsNone(ranking.media_type({"url": "https://pod.example/2"}))  # not checked yet
+        self.assertEqual(ranking.media_type({"url": "https://pod.example/2", "media": None}), "article")
         self.assertEqual(ranking.DEFAULT_TERMS["audio_bonus"], 0)
         self.assertIn("audio_bonus", ranking.SIGNED)
 
