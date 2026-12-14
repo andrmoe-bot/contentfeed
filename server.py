@@ -741,9 +741,7 @@ def subscription_status() -> list[dict]:
         next_up_map, _ = series_state(subs)
         for url in subs:
             s = subscriptions.get(url, {})
-            items = s.get("items", [])
-            if s.get("source") == "list":
-                items = [with_page_details(p, cache.get(p["url"], {})) for p in items]
+            items = [sub_post(s, p) for p in s.get("items", [])]
             dates = [post_date(it) for it in items]
             states = [view_state(u) for u in {p["url"] for p in s.get("items", [])}]
             next_up_count = sum(1 for p in s.get("items", []) if p["url"] in next_up_map)
@@ -1100,19 +1098,11 @@ def set_color(url: str, color: str) -> bool:
 
 # Rules for tagging a subscription's posts at once, by their details: a field, a comparison and a value.
 # Numbers are compared by size (age in seconds since it was published, length in minutes), text by
-# whether it contains the value, ignoring case, and a post's type (see post_type) by equality.
+# whether it contains the value, ignoring case, and a post's media type (see ranking.media_type) by equality.
 TAG_RULE_FIELDS = {"age": "number", "length": "number", "title": "text", "description": "text",
                    "author": "text", "address": "text", "type": "type"}
 TAG_RULE_OPS = {"number": ("over", "under"), "text": ("contains", "lacks"), "type": ("is", "isnt")}
-POST_TYPES = ("video", "audio", "text")
-
-
-def post_type(post: dict) -> str:
-    """"video" for a YouTube post, "audio" for a podcast episode or another recording (see
-    ranking.media_type), otherwise "text"."""
-    if post.get("youtube") or post.get("media") == "video":
-        return "video"
-    return "audio" if post.get("audio") or post.get("media") == "audio" else "text"
+POST_TYPES = ("video", "audio", "image", "article")  # as ranking.media_type gives them
 
 
 def tag_rule(body: dict) -> dict | str:
@@ -1153,7 +1143,7 @@ def post_field(post: dict, field: str, now: float):
     if field == "address":
         return post["url"]
     if field == "type":
-        return post_type(post)
+        return ranking.media_type(post)
     return post.get(field) or ""
 
 
@@ -1180,8 +1170,9 @@ def tag_matching(url: str, rule: dict, color: str) -> int | None:
         return None
     now = time.time()
     with lock:
-        posts = [p["url"] for p in subscriptions.get(url, {}).get("items", [])
-                 if p["url"] not in colors and rule_matches(rule, p, now)]
+        s = subscriptions.get(url, {})
+        posts = [p["url"] for p in s.get("items", [])
+                 if p["url"] not in colors and rule_matches(rule, sub_post(s, p), now)]
         for post in posts:
             colors[post] = color
     save_state()
@@ -1749,6 +1740,17 @@ def with_page_details(post: dict, page: dict) -> dict:
     return {**post, **details}
 
 
+def sub_post(s: dict, post: dict) -> dict:
+    """A subscription's post with what was fetched about its page (see fetch_metadata) where it helps: for
+    a list of links all that it doesn't say (see with_page_details), for others the kind of recording
+    ("media", see nb.details), such as for a radio programme at the National Library a feed links to,
+    which its feed doesn't say. Call with lock held."""
+    page = cache.get(post["url"], {})
+    if s.get("source") == "list":
+        return with_page_details(post, page)
+    return {**post, "media": page["media"]} if page.get("media") and not post.get("media") else post
+
+
 def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[dict], list[str]]:
     """The links and subscriptions' posts as feed items (see ranking.py for their fields), each url once,
     and the links seen for the first time. Call with lock held."""
@@ -1779,8 +1781,7 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
             if post["url"] in seen:
                 continue
             seen.add(post["url"])
-            if s.get("source") == "list":
-                post = with_page_details(post, cache.get(post["url"], {}))
+            post = sub_post(s, post)
             items.append({
                 **post,
                 "estimated_minutes": post.get("estimated_minutes") or cache.get(post["url"], {}).get("estimated_minutes"),

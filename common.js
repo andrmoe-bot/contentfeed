@@ -71,7 +71,7 @@ const TAG_RULE_FIELDS = {
   address: { label: "address", kind: "text", ops: TEXT_OPS },
   type: { label: "type", kind: "type", ops: { is: "is", isnt: "isn't" } },
 };
-const POST_TYPES = { video: "video", audio: "audio", text: "text" };
+const POST_TYPES = { video: "video", audio: "audio", image: "image", article: "article" };  // as server.POST_TYPES
 const TAG_NAMES = { green: "show again soon", white: "maybe later", red: "don't show again" };
 
 const NEW_FOLDER = "\u0000new";
