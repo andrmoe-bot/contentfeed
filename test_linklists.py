@@ -131,7 +131,6 @@ class NbTests(unittest.TestCase):
         self.assertEqual(item["media"], "audio")  # a radio programme, though it has no file to play here
         self.assertNotIn("audio", item)
         self.assertEqual(ranking.media_type(item), "audio")
-        self.assertEqual(server.post_type(item), "audio")
 
     def test_kind_of_item(self):
         def manifest(kind):

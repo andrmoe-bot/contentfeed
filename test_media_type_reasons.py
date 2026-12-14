@@ -29,6 +29,24 @@ class MediaTypeReasonTest(unittest.TestCase):
         self.assertEqual(ranking.media_type_reason(item), ("video", "a YouTube video"))
 
 
+class SubPostTest(unittest.TestCase):
+    URL = "https://www.nb.no/items/URN:NBN:no-nb_dra_1994-12998P"
+
+    def tearDown(self):
+        server.cache.pop(self.URL, None)
+
+    def test_a_feeds_post_gets_the_kind_of_recording_from_its_page(self):
+        server.cache[self.URL] = {"url": self.URL, "media": "audio", "title": "From the page"}
+        post = server.sub_post({"source": "feed"}, {"url": self.URL, "title": "From the feed"})
+        self.assertEqual(ranking.media_type(post), "audio")
+        self.assertEqual(post["title"], "From the feed")  # only the kind is taken from the page
+
+    def test_what_the_feed_says_wins(self):
+        server.cache[self.URL] = {"url": self.URL, "media": "audio"}
+        post = server.sub_post({"source": "feed"}, {"url": self.URL, "media": "video"})
+        self.assertEqual(post["media"], "video")
+
+
 class MediaTypeCountsTest(unittest.TestCase):
     def test_types_and_rules_most_posts_first(self):
         posts = [

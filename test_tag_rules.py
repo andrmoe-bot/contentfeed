@@ -58,6 +58,24 @@ class TagRuleTests(ServerCase):
         self.tag("type", "is", "video", "white")
         self.assertEqual(self.tagged(), {self.old_video["url"]: "white"})
 
+    def test_types_are_the_rankings_media_types(self):
+        # Jellyfin, a page's video file and NRK TV are video, as ranking.media_type says; a paper is an article
+        jellyfin = {"url": "https://jf.example/1", "title": "Film", "jellyfin": {"id": "1"}, "published": None, "first_seen": 0}
+        nrk = {"url": "https://tv.nrk.no/serie/x/1", "title": "Episode", "published": None, "first_seen": 0}
+        self.posts += [jellyfin, nrk]
+        self.assertEqual(self.tag("type", "is", "video"), 3)
+        self.assertEqual(self.tag("type", "is", "article", "white"), 1)
+        self.assertEqual(self.tagged()[self.paper["url"]], "white")
+
+    def test_kind_of_recording_from_the_page_cache(self):
+        # A radio programme at the National Library, which the feed links to but doesn't say is audio
+        radio = {"url": "https://www.nb.no/items/URN:NBN:no-nb_dra_1994-12998P", "title": "Fred på jordi",
+                 "published": None, "first_seen": 0}
+        self.posts.append(radio)
+        server.cache[radio["url"]] = {"url": radio["url"], "media": "audio"}
+        self.assertEqual(self.tag("type", "is", "audio"), 2)
+        self.assertIn(radio["url"], self.tagged())
+
     def test_tagged_posts_keep_their_tag(self):
         server.colors[self.old_video["url"]] = "green"
         self.assertEqual(self.tag("length", "over", 0), 1)
