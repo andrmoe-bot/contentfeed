@@ -231,8 +231,11 @@ def fetch_metadata(url: str) -> dict:
                 img = m.get("og:image") or m.get("og:image:url") or m.get("twitter:image")
                 if img and "image" not in item:
                     item["image"] = urljoin(final_url, img)
+                if parser.video and not parser.video.startswith("blob:"):
+                    item["media"] = "video"
                 item["site"] = m.get("og:site_name") or ""
                 item["icon"] = urljoin(final_url, parser.icon or "/favicon.ico")
+        item.setdefault("media", "audio" if item.get("audio") else None)  # checked (see ranking.media_type)
     except Exception as e:  # network errors, bad encodings, etc. — still show the link
         item["error"] = str(e)[:200]
     item["title"] = (item.get("title") or url)[:300]
@@ -723,6 +726,8 @@ def media_type_counts(posts: list[dict]) -> list[dict]:
     applied to."""
     types: dict[str, dict] = {}
     for post in posts:
+        if post.get("calendar_kind"):  # an event or a task has no media type
+            continue
         kind, reason = ranking.media_type_reason(post)
         t = types.setdefault(kind, {"type": kind, "count": 0, "reasons": {}})
         t["count"] += 1
@@ -1737,7 +1742,7 @@ def with_page_details(post: dict, page: dict) -> dict:
     where the list doesn't say it, such as all but the title in a plain list."""
     details = {field: page[field] for field in ("description", "image", "published", "audio")
                if page.get(field) and not post.get(field)}
-    if "media" in page and not post.get("media"):  # None too: the National Library said it isn't a recording
+    if "media" in page and not post.get("media"):  # None too: its page was read and it isn't a recording
         details["media"] = page["media"]
     if page.get("title") and post.get("title") in (None, post["url"]):
         details["title"] = page["title"]
@@ -1746,9 +1751,8 @@ def with_page_details(post: dict, page: dict) -> dict:
 
 def sub_post(s: dict, post: dict) -> dict:
     """A subscription's post with what was fetched about its page (see fetch_metadata) where it helps: for
-    a list of links all that it doesn't say (see with_page_details), for others the kind of recording
-    ("media", see nb.details), such as for a radio programme at the National Library a feed links to,
-    which its feed doesn't say. Call with lock held."""
+    a list of links all that it doesn't say (see with_page_details), for others what recording it is,
+    if any ("media", see ranking.media_type), which a feed seldom says. Call with lock held."""
     page = cache.get(post["url"], {})
     if s.get("source") == "list":
         return with_page_details(post, page)
@@ -2117,31 +2121,6 @@ def check_calendar(url: str):
             failed = True
         state["unreachable"] = (state["unreachable"] or time.time()) if failed else None
         state["checked"] = time.monotonic()
-
-
-def reread_nb_items() -> int:
-    """Fetch again the National Library items saved before their kind was ("media", see nb.details), so
-    that radio programmes saved then count as audio. Returns how many."""
-    with lock:
-        outdated = [url for url, item in cache.items() if nb.item_id(url) and "media" not in item]
-    for url in outdated:
-        submit_once(refresh_nb_media, url, site=urlparse(url).netloc.lower())
-    return len(outdated)
-
-
-@job("nb-media:")
-def refresh_nb_media(url: str):
-    """Add an item's kind to what's saved about it, keeping the rest if NB doesn't answer."""
-    try:
-        kind = nb.details(url)["media"]
-    except Exception as e:
-        print(f"Reading {url} again failed: {e}")
-        return
-    with lock:
-        if url not in cache:
-            return
-        cache[url] = {**cache[url], "media": kind}
-    save_json(CACHE_FILE, cache)
 
 
 def reread_outdated_calendars() -> int:
@@ -2597,8 +2576,6 @@ def main():
     feed(args.ranker)  # warm the caches in the background
     if outdated := reread_outdated_calendars():
         print(f"Reading {outdated} calendar(s) again with the current parser.")
-    if outdated := reread_nb_items():
-        print(f"Reading {outdated} National Library item(s) again for their kind.")
     threading.Thread(target=poll_subscriptions, daemon=True).start()
 
     suffix = "" if args.port == 80 else f":{args.port}"

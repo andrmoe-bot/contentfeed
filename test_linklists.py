@@ -177,19 +177,6 @@ class NbTests(unittest.TestCase):
                                         {"title": "Radio", "media": "audio"})
         self.assertEqual(ranking.media_type(post), "audio")
 
-    def test_items_saved_before_their_kind_are_read_again(self):
-        url, saved = "https://www.nb.no/items/x", {"url": "https://www.nb.no/items/x", "title": "Radio"}
-        with patch.dict(server.cache, {url: saved, "https://example.com/": {"url": "https://example.com/"}}), \
-                patch.object(server, "save_json"), patch.object(server, "submit_once") as submitted:
-            self.assertEqual(server.reread_nb_items(), 1)
-            self.assertEqual(submitted.call_args[0][:2], (server.refresh_nb_media, url))
-            with patch.object(nb, "details", side_effect=OSError("down")):
-                server.refresh_nb_media(url)
-            self.assertEqual(server.cache[url], saved)  # kept as it was when NB doesn't answer
-            with patch.object(nb, "details", return_value={"media": "audio"}):
-                server.refresh_nb_media(url)
-            self.assertEqual(server.cache[url], {**saved, "media": "audio"})
-
 
 if __name__ == "__main__":
     unittest.main()

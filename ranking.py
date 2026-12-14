@@ -63,7 +63,6 @@ from typing import Callable, Iterator
 from urllib.parse import urlparse
 
 import authors
-import nb
 
 Reasons = list[tuple[str, float]]
 Ranker = Callable[[dict, float, dict], Reasons]
@@ -561,10 +560,10 @@ def media_type(item: dict) -> str | None:
     """"video" for YouTube, Jellyfin, NRK TV and pages with a video file, "audio" for podcast episodes and
     other audio files, "image" for a link straight to a picture, otherwise "article". A recording with no
     file to play here, such as a radio programme at the National Library, says which it is in "media".
-    None while it isn't known yet, as a length or a date can be (see server.missing_details): a link whose
-    page is still being read, or an item at the National Library before it has said whether it is a
-    recording (no "media" at all; None once it has said it isn't one). A post without one gets no points
-    for its type."""
+    An article only once something has checked: reading the post's page, or the source, says in "media"
+    what recording it is, None for none (see server.fetch_metadata). Until then a post without any of the
+    signs above has no type yet (None), as a length or a date can be missing (see server.missing_details).
+    A post without one gets no points for its type."""
     return media_type_reason(item)[0]
 
 
@@ -588,11 +587,9 @@ def media_type_reason(item: dict) -> tuple[str | None, str]:
         return "video", "on NRK TV (tv.nrk.no)"
     if item.get("image") and item.get("image") == item["url"]:
         return "image", "a link straight to a picture"
-    if item.get("loading"):
-        return None, "its page hasn't been read yet"
-    if nb.item_id(item["url"]) and "media" not in item:
-        return None, "the National Library hasn't said yet whether it's a recording"
-    return "article", "none of the rules for video, audio or a picture applied"
+    if "media" not in item:
+        return None, "nothing has checked yet whether it's a recording"
+    return "article", "checked, and it isn't a recording or a picture"
 
 
 def middle_author(item: dict, min_count: float) -> str | None:

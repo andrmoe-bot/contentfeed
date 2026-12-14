@@ -20,7 +20,7 @@ class TagRuleTests(ServerCase):
         self.new_episode = {"url": "https://example.com/ep.mp3", "title": "New episode", "audio": "https://example.com/ep.mp3",
                             "description": "", "published": now - 86400, "estimated_minutes": 30, "first_seen": now}
         self.paper = {"url": "https://arxiv.org/abs/1", "title": "A paper", "description": "Tidal models",
-                      "authors": ["Ada Lovelace", "Alan Turing"], "published": None, "first_seen": now}
+                      "authors": ["Ada Lovelace", "Alan Turing"], "published": None, "first_seen": now, "media": None}
         self.posts = [self.old_video, self.new_episode, self.paper]
         server.subscriptions[self.url]["items"] = self.posts
 

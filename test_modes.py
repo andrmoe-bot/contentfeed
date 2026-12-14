@@ -64,7 +64,7 @@ class ServerTestCase(unittest.TestCase):
         self.feed_url, self.cal_url = "https://example.com/feed", "https://example.com/cal.ics"
         server.FEEDS_FILE.write_text(f"{self.feed_url}\n{self.cal_url}\n")
         post = {"url": "https://example.com/post", "title": "Post", "first_seen": 1_000_000, "published": 1_000_000,
-                "estimated_minutes": 5}
+                "estimated_minutes": 5, "media": None}
         server.subscriptions[self.feed_url] = {"title": "Example", "feed_url": self.feed_url, "items": [post], "fetched": 1}
         server.cache[post["url"]] = {"url": post["url"], "fetched": 1, "length_version": 1}
         server.subscriptions[self.cal_url] = {"title": "Calendar", "items": [], "events": [], "fetched": 1}
@@ -508,7 +508,7 @@ class LeadTimeTests(ServerTestCase):
         self.mode("Normal", {"free_time"}, 0)
         self.set_events(event("m1", self.at(-10), self.at(10)), event("m2", self.at(30), self.at(60)))
         long = {"url": "https://example.com/long", "title": "Long", "first_seen": 1_000_000,
-                "published": 1_000_000, "estimated_minutes": 45}
+                "published": 1_000_000, "estimated_minutes": 45, "media": None}
         server.subscriptions[self.feed_url]["items"].append(long)
         past = lambda result: [r["label"] for it in result["items"] if it["url"] == long["url"]
                                for r in it["reasons"] if "past the mode change" in r["label"]]

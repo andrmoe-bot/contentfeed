@@ -340,6 +340,7 @@ def read_post(post: dict) -> dict:
                    or text_date(description)),
         site_name=m.get("og:site_name"),
     )
+    item["media"] = None  # its page is read: a recording only if it has a video (see ranking.media_type)
     if parser.video and not parser.video.startswith("blob:"):
         item["video"] = urljoin(post["url"], parser.video)
     return item

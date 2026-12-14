@@ -15,7 +15,8 @@ class MediaTypeReasonTest(unittest.TestCase):
             ({"url": "https://nb.no/items/2", "media": "audio"}, "audio", "audio recording"),
             ({"url": "https://tv.nrk.no/serie/x"}, "video", "NRK TV"),
             ({"url": "https://a.example/p.jpg", "image": "https://a.example/p.jpg"}, "image", "picture"),
-            ({"url": "https://a.example/post"}, "article", "none of the rules"),
+            ({"url": "https://a.example/post", "media": None}, "article", "checked"),
+            ({"url": "https://a.example/post"}, None, "nothing has checked"),
         ]
         for item, kind, words in cases:
             with self.subTest(item=item):
@@ -24,17 +25,18 @@ class MediaTypeReasonTest(unittest.TestCase):
                 self.assertIn(words, reason)
                 self.assertEqual(ranking.media_type(item), kind)
 
-    def test_not_known_yet(self):
-        # A link still loading, and an NB item before NB has said whether it's a recording
-        self.assertEqual(ranking.media_type_reason({"url": "https://a.example/x", "loading": True})[0], None)
-        nb_url = "https://www.nb.no/items/URN:NBN:no-nb_dra_1994-12998P"
-        self.assertEqual(ranking.media_type_reason({"url": nb_url}),
-                         (None, "the National Library hasn't said yet whether it's a recording"))
-        self.assertEqual(ranking.media_type({"url": nb_url, "media": None}), "article")  # NB said: no recording
+    def test_not_known_until_checked_wherever_it_is(self):
+        # No rule for any one site: a post with no sign of what it is has no type until something checks it
+        for url in ("https://a.example/x", "https://www.nb.no/items/URN:NBN:no-nb_dra_1994-12998P"):
+            with self.subTest(url=url):
+                self.assertIsNone(ranking.media_type({"url": url}))
+                self.assertIsNone(ranking.media_type({"url": url, "loading": True}))
+                self.assertEqual(ranking.media_type({"url": url, "media": None}), "article")
+                self.assertEqual(ranking.media_type({"url": url, "media": "audio"}), "audio")
 
     def test_no_points_for_a_type_not_known_yet(self):
         terms = {**ranking.DEFAULT_TERMS, "article_bonus": 5, "audio_bonus": 5}
-        item = {"url": "https://www.nb.no/items/URN:NBN:no-nb_dra_1", "kind": "link", "last_viewed": None,
+        item = {"url": "https://a.example/x", "kind": "link", "last_viewed": None,
                 "date": 0, "estimated_minutes": 10}
         labels = [label for label, _ in ranking.score(item, 0, terms)]
         self.assertNotIn("article", labels)
@@ -69,7 +71,8 @@ class MediaTypeCountsTest(unittest.TestCase):
             {"url": "https://pod.example/1", "title": "Episode 1", "audio": "https://pod.example/1.mp3"},
             {"url": "https://pod.example/2", "title": "Episode 2", "audio": "https://pod.example/2.mp3"},
             {"url": "https://nb.no/items/3", "title": "Radio", "media": "audio"},
-            {"url": "https://pod.example/news"},
+            {"url": "https://pod.example/news", "media": None},
+            {"url": "https://cal.example/1", "title": "A task", "calendar_kind": "task"},  # has no media type
         ]
         counts = server.media_type_counts(posts)
         self.assertEqual([(t["type"], t["count"]) for t in counts], [("audio", 3), ("article", 1)])
@@ -78,8 +81,8 @@ class MediaTypeCountsTest(unittest.TestCase):
         self.assertEqual(counts[1]["reasons"][0]["example"], "https://pod.example/news")  # no title
 
     def test_not_known_yet_comes_last(self):
-        posts = [{"url": "https://www.nb.no/items/a", "title": "A"}, {"url": "https://www.nb.no/items/b", "title": "B"},
-                 {"url": "https://a.example/post", "title": "C"}]
+        posts = [{"url": "https://a.example/a", "title": "A"}, {"url": "https://b.example/b", "title": "B"},
+                 {"url": "https://a.example/post", "title": "C", "media": None}]
         self.assertEqual([(t["type"], t["count"]) for t in server.media_type_counts(posts)], [("article", 1), (None, 2)])
 
     def test_no_posts(self):
