@@ -718,8 +718,9 @@ def upload_list(name: str, data: bytes) -> tuple[str | None, str | None]:
 
 def media_type_counts(posts: list[dict]) -> list[dict]:
     """How a subscription's posts got their media types (see ranking.media_type_reason): for each type,
-    most posts first, {"type", "count", "reasons": [{"reason", "count", "example"}, ...]}, an example
-    being the title of one post the rule applied to."""
+    most posts first and the posts whose type isn't known yet (type None) last, {"type", "count",
+    "reasons": [{"reason", "count", "example"}, ...]}, an example being the title of one post the rule
+    applied to."""
     types: dict[str, dict] = {}
     for post in posts:
         kind, reason = ranking.media_type_reason(post)
@@ -727,7 +728,7 @@ def media_type_counts(posts: list[dict]) -> list[dict]:
         t["count"] += 1
         r = t["reasons"].setdefault(reason, {"reason": reason, "count": 0, "example": post.get("title") or post["url"]})
         r["count"] += 1
-    out = sorted(types.values(), key=lambda t: -t["count"])
+    out = sorted(types.values(), key=lambda t: (t["type"] is None, -t["count"]))
     for t in out:
         t["reasons"] = sorted(t["reasons"].values(), key=lambda r: -r["count"])
     return out
@@ -747,7 +748,7 @@ def subscription_status() -> list[dict]:
             next_up_count = sum(1 for p in s.get("items", []) if p["url"] in next_up_map)
             missing = sum(missing_details({**p, "estimated_minutes": p.get("estimated_minutes")
                                            or cache.get(p["url"], {}).get("estimated_minutes")})
-                          for p in s.get("items", []))
+                          for p in items)
             status.append({
                 "url": url,
                 "href": f"/lists/{linklists.name_of(url)}" if linklists.name_of(url) else url,  # where to open it
@@ -1132,8 +1133,8 @@ def tag_rule(body: dict) -> dict | str:
 
 def post_field(post: dict, field: str, now: float):
     """A post's value for a rule's field, or None when the post doesn't have it: posts without a date
-    have no age, ones whose length isn't known yet no length, and ones without an author list (only
-    arXiv's feeds have them) no author. Call with lock held."""
+    have no age, ones whose length or media type isn't known yet no length or type, and ones without an
+    author list (only arXiv's feeds have them) no author. Call with lock held."""
     if field == "age":
         return now - post["published"] if post.get("published") else None
     if field == "length":
@@ -1662,16 +1663,17 @@ ranked_cache: dict[tuple, CachedRanking] = {}
 
 
 def missing_details(post: dict) -> bool:
-    """Whether a post lacks its length or exact date, which keeps it out of the main feed. Tasks, Jellyfin,
-    Audiobookshelf and Google Scholar posts never count as missing them: their details can't be fetched."""
+    """Whether a post lacks its length, exact date or media type (see ranking.media_type), which keeps it
+    out of the main feed. Tasks, Jellyfin, Audiobookshelf and Google Scholar posts never count as missing
+    them: their details can't be fetched."""
     if post.get("calendar_kind") or post.get("jellyfin") or post.get("audiobookshelf") or post.get("scholar"):
         return False
-    return not post.get("estimated_minutes") or bool(post.get("date_approx"))
+    return not post.get("estimated_minutes") or bool(post.get("date_approx")) or ranking.media_type(post) is None
 
 
 def details_job(post: dict, cached: dict) -> tuple[str, float] | None:
-    """For a post whose length or exact date is missing and can be fetched: (the fetch's job key, when
-    it was last fetched, or 0 if never). None for a complete post, or one whose details can't be
+    """For a post whose length, exact date or media type is missing and can be fetched: (the fetch's job
+    key, when it was last fetched, or 0 if never). None for a complete post, or one whose details can't be
     fetched (see missing_details). A podcast episode's page isn't fetched either, since its text would
     give a reading time, but an audio file that is the post's own address is, for the length in its header."""
     if not missing_details(post) or (post.get("audio") and post["audio"] != post["url"]):
@@ -1733,8 +1735,10 @@ def paper_reason(s: dict, sub_url: str) -> dict | None:
 def with_page_details(post: dict, page: dict) -> dict:
     """A post from a list of links, with what its page says (fetched as a link's is, see fetch_metadata)
     where the list doesn't say it, such as all but the title in a plain list."""
-    details = {field: page[field] for field in ("description", "image", "published", "audio", "media")
+    details = {field: page[field] for field in ("description", "image", "published", "audio")
                if page.get(field) and not post.get(field)}
+    if "media" in page and not post.get("media"):  # None too: the National Library said it isn't a recording
+        details["media"] = page["media"]
     if page.get("title") and post.get("title") in (None, post["url"]):
         details["title"] = page["title"]
     return {**post, **details}
@@ -1748,7 +1752,7 @@ def sub_post(s: dict, post: dict) -> dict:
     page = cache.get(post["url"], {})
     if s.get("source") == "list":
         return with_page_details(post, page)
-    return {**post, "media": page["media"]} if page.get("media") and not post.get("media") else post
+    return {**post, "media": page["media"]} if "media" in page and not post.get("media") else post
 
 
 def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[dict], list[str]]:
@@ -1818,7 +1822,7 @@ def ranking_for(ranker: str, terms: dict, entries: dict, subs: dict, search: str
                 change: float | None, now: float, complete_only: bool = False) -> tuple[ranking.RankedItems, list[dict]]:
     """The ranked feed and the posts left out of it, from the cache when it's recent and was marked for
     the same next mode change (see mark_past_mode_change), which changes with time alone. With
-    complete_only, as for the main feed, posts missing their length or exact date are left out (see
+    complete_only, as for the main feed, posts missing their length, exact date or type are left out (see
     missing_details); they enter once fetching them saves the details, which rebuilds the ranking."""
     with lock:
         # Folders are part of it: moving or renaming one can leave the subscriptions as they were.

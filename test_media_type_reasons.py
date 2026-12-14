@@ -24,6 +24,22 @@ class MediaTypeReasonTest(unittest.TestCase):
                 self.assertIn(words, reason)
                 self.assertEqual(ranking.media_type(item), kind)
 
+    def test_not_known_yet(self):
+        # A link still loading, and an NB item before NB has said whether it's a recording
+        self.assertEqual(ranking.media_type_reason({"url": "https://a.example/x", "loading": True})[0], None)
+        nb_url = "https://www.nb.no/items/URN:NBN:no-nb_dra_1994-12998P"
+        self.assertEqual(ranking.media_type_reason({"url": nb_url}),
+                         (None, "the National Library hasn't said yet whether it's a recording"))
+        self.assertEqual(ranking.media_type({"url": nb_url, "media": None}), "article")  # NB said: no recording
+
+    def test_no_points_for_a_type_not_known_yet(self):
+        terms = {**ranking.DEFAULT_TERMS, "article_bonus": 5, "audio_bonus": 5}
+        item = {"url": "https://www.nb.no/items/URN:NBN:no-nb_dra_1", "kind": "link", "last_viewed": None,
+                "date": 0, "estimated_minutes": 10}
+        labels = [label for label, _ in ranking.score(item, 0, terms)]
+        self.assertNotIn("article", labels)
+        self.assertNotIn("audio", labels)
+
     def test_the_first_rule_that_applies_wins(self):
         item = {"url": "https://youtube.com/watch?v=a", "youtube": "a", "audio": "https://a.example/a.mp3"}
         self.assertEqual(ranking.media_type_reason(item), ("video", "a YouTube video"))
@@ -60,6 +76,11 @@ class MediaTypeCountsTest(unittest.TestCase):
         self.assertEqual([(r["count"], r["example"]) for r in counts[0]["reasons"]],
                          [(2, "Episode 1"), (1, "Radio")])
         self.assertEqual(counts[1]["reasons"][0]["example"], "https://pod.example/news")  # no title
+
+    def test_not_known_yet_comes_last(self):
+        posts = [{"url": "https://www.nb.no/items/a", "title": "A"}, {"url": "https://www.nb.no/items/b", "title": "B"},
+                 {"url": "https://a.example/post", "title": "C"}]
+        self.assertEqual([(t["type"], t["count"]) for t in server.media_type_counts(posts)], [("article", 1), (None, 2)])
 
     def test_no_posts(self):
         self.assertEqual(server.media_type_counts([]), [])

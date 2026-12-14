@@ -78,17 +78,21 @@ const NEW_FOLDER = "\u0000new";
 
 // What a subscription's posts are, as a dropdown: the summary names the type most of them have, and
 // opened it lists each type with the rules that gave it (see server.media_type_counts), each rule with
-// how many posts it applied to and one of them. Null for a subscription without posts.
+// how many posts it applied to and one of them, and last the posts whose type isn't known yet and why.
+// Null for a subscription without posts.
 function mediaTypeDetails(s) {
   const types = s.media_types || [];
   const total = types.reduce((n, t) => n + t.count, 0);
   if (!total) return null;
-  const [top] = types;
-  const name = (type) => type[0].toUpperCase() + type.slice(1);
+  const top = types.find((t) => t.type);  // types the server knows come first, so it's the most common
+  const unknown = types.find((t) => !t.type)?.count || 0;
+  const name = (type) => type ? type[0].toUpperCase() + type.slice(1) : "Not known yet";
   const posts = (n) => `${n} post${n === 1 ? "" : "s"}`;
-  const summary = top.count === total
-    ? `Media type: ${top.type}${total > 1 ? `, all ${total} posts` : ""}`
-    : `Media type: mostly ${top.type}, ${top.count} of ${total} posts`;
+  const later = unknown ? `; ${unknown} not known yet` : "";
+  const summary = !top ? `Media type: not known yet for ${total > 1 ? `all ${total} posts` : "its post"}`
+    : top.count === total ? `Media type: ${top.type}${total > 1 ? `, all ${total} posts` : ""}`
+    : top.count === total - unknown ? `Media type: ${top.type}${later}`
+    : `Media type: mostly ${top.type}, ${top.count} of ${total} posts${later}`;
   const details = el("details", { class: "media-types" },
     el("summary", {}, summary),
     el("ul", {}, ...types.map((t) => el("li", {},
@@ -97,7 +101,8 @@ function mediaTypeDetails(s) {
         `${r.reason[0].toUpperCase()}${r.reason.slice(1)} (${posts(r.count)}), such as `,
         el("em", {}, `“${r.example}”`))))))),
     el("p", {}, "A post's type comes from the first rule that applies to it, and gives it that type's points ",
-      "(Video, Audio, Image or Article in Settings)."));
+      "(Video, Audio, Image or Article in Settings). One whose type isn't known yet gets none, and waits ",
+      "with the posts missing details."));
   details.open = openMediaTypes.has(s.url);  // stays open when the page shows the subscription again
   details.addEventListener("toggle", () => details.open ? openMediaTypes.add(s.url) : openMediaTypes.delete(s.url));
   return details;

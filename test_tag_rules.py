@@ -76,6 +76,14 @@ class TagRuleTests(ServerCase):
         self.assertEqual(self.tag("type", "is", "audio"), 2)
         self.assertIn(radio["url"], self.tagged())
 
+    def test_a_type_not_known_yet_meets_no_rule(self):
+        # Like a length not known yet: neither "is" nor "isn't" any type
+        radio = {"url": "https://www.nb.no/items/URN:NBN:no-nb_dra_2", "title": "Radio", "published": None, "first_seen": 0}
+        self.posts.append(radio)
+        self.tag("type", "isnt", "video")
+        self.tag("type", "is", "article")
+        self.assertNotIn(radio["url"], self.tagged())
+
     def test_tagged_posts_keep_their_tag(self):
         server.colors[self.old_video["url"]] = "green"
         self.assertEqual(self.tag("length", "over", 0), 1)
