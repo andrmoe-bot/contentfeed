@@ -42,7 +42,7 @@ import nb
 import nrk
 import pages
 import scholar
-from content_length import mp3_minutes, page_minutes, youtube_minutes
+from content_length import mp3_minutes, mp4_minutes, page_minutes, youtube_minutes
 
 import ranking
 import series
@@ -186,6 +186,37 @@ def line_url(line: str) -> str | None:
 
 MP3_FILE = re.compile(r"\.mp3(/[^/]*)?$", re.I)  # as feeds.AUDIO_FILE, for files served with another type
 AUDIO_HEAD_BYTES = 65536  # enough for an MP3's tags, unless they hold a large picture, and its first frame
+VIDEO_FILE_TYPES = ("video/mp4", "video/quicktime", "video/x-m4v", "application/octet-stream")
+
+
+MP4_FILE = re.compile(r"\.(mp4|m4v|mov)$", re.I)
+
+
+def page_video_file(parser: feeds.MetaParser, page_url: str) -> str | None:
+    """The address of the video file a page plays: its <video>'s, or its og:video where that is an MP4
+    file rather than a player to embed."""
+    if parser.video and not parser.video.startswith("blob:"):
+        url = urljoin(page_url, parser.video)
+    else:
+        m = parser.meta
+        url = urljoin(page_url, m.get("og:video:secure_url") or m.get("og:video:url") or m.get("og:video") or "")
+        if not MP4_FILE.search(urlparse(url).path):
+            return None
+    return url if urlparse(url).scheme in ("http", "https") else None
+
+
+def video_file_minutes(url: str) -> float | None:
+    """A video file's length from its MP4 header, read in a few small ranges rather than downloaded.
+    None if the address isn't such a file, or its server won't send parts of it."""
+    def read(start: int, length: int) -> bytes:
+        with feeds.open_url(url, "video/*", {"Range": f"bytes={start}-{start + length - 1}"}) as resp:
+            if resp.headers.get_content_type() not in VIDEO_FILE_TYPES or (start and resp.status != 206):
+                return b""
+            return resp.read(length)
+    try:
+        return mp4_minutes(read)
+    except (OSError, ValueError):
+        return None
 
 
 def fetch_metadata(url: str) -> dict:
@@ -221,9 +252,18 @@ def fetch_metadata(url: str) -> dict:
                 parser = feeds.MetaParser()
                 html = resp.read(feeds.MAX_WATCH_PAGE_BYTES if yt else MAX_BYTES).decode(charset, errors="replace")
                 parser.feed(html)
-                item["estimated_minutes"] = (youtube_minutes(html) if yt else None) or page_minutes(
-                    parser, video=bool(yt) or item["domain"] == "tv.nrk.no")
                 m = parser.meta
+                # A page with a video file but no length for it, such as stortinget.no's archive, gives
+                # the file's own length, not the time to read the page's text.
+                video_file = page_video_file(parser, final_url) if not yt else None
+                video = bool(yt) or item["domain"] == "tv.nrk.no"
+                item["estimated_minutes"] = (youtube_minutes(html) if yt else None) or page_minutes(
+                    parser, video=video or bool(video_file))
+                if video_file and not item["estimated_minutes"]:
+                    if minutes := video_file_minutes(video_file):
+                        item["estimated_minutes"], item["media"] = minutes, "video"
+                    else:
+                        item["estimated_minutes"] = page_minutes(parser, video=video)
                 item["title"] = m.get("og:title") or m.get("twitter:title") or parser.title.strip()
                 item["description"] = (
                     m.get("og:description") or m.get("twitter:description") or m.get("description") or ""

@@ -113,3 +113,36 @@ def mp3_minutes(head, total_bytes):
         seconds = frames * samples / sample_rate if frames else (total_bytes - i) * 8 / bitrate
         return duration_minutes(seconds)
     return None
+
+
+def mp4_minutes(read):
+    """An MP4 or QuickTime file's length from its movie header, where read(start, length) gives that many
+    of the file's bytes from start (fewer at its end). The boxes before the header are skipped by their
+    sizes, so the file is read in a few small pieces even when its header comes after its video data.
+    None if it isn't such a file or has no header."""
+    start = 0
+    for _ in range(8):  # ftyp, free, mdat, … come before moov in only a few boxes
+        head = read(start, 16)
+        if len(head) < 8:
+            return None
+        size, kind = int.from_bytes(head[:4], 'big'), head[4:8]
+        header = 8
+        if size == 1 and len(head) == 16:
+            size, header = int.from_bytes(head[8:16], 'big'), 16
+        if not re.fullmatch(rb'[a-z0-9 ]{4}', kind) or (size < header and size != 0):
+            return None
+        if kind == b'moov':
+            box = read(start + header, 128)  # mvhd comes first in moov
+            at = box.find(b'mvhd')
+            if at < 4:
+                return None
+            v = box[at + 4:at + 5]
+            fields = box[at + 16:at + 24] if v == b'\0' else box[at + 24:at + 36] if v == b'\1' else b''
+            if len(fields) < 8:
+                return None
+            scale, duration = int.from_bytes(fields[:4], 'big'), int.from_bytes(fields[4:], 'big')
+            return duration_minutes(duration / scale) if scale and duration != (1 << 8 * (len(fields) - 4)) - 1 else None
+        if size == 0:  # the box runs to the file's end
+            return None
+        start += size
+    return None

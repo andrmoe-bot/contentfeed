@@ -1,4 +1,10 @@
+import io
 import unittest
+from email.message import Message
+from unittest import mock
+
+import content_length
+import server
 
 from content_length import duration_minutes, page_minutes, youtube_minutes
 from feeds import MetaParser, parse
@@ -70,3 +76,81 @@ class ContentLengthTests(unittest.TestCase):
             result = feeds.video_metadata('abc')
         self.assertEqual(result['estimated_minutes'], 2)
         self.assertEqual(result['published'], feeds.parse_date('2020-01-01'))
+
+
+def mp4_box(kind, body=b""):
+    return (8 + len(body)).to_bytes(4, "big") + kind + body
+
+
+def mp4_file(seconds, scale=1000, moov_last=False, version=0):
+    """An MP4 file's boxes: ftyp, a movie header giving its length, and some video data before or after it."""
+    if version == 0:
+        mvhd = bytes(12) + scale.to_bytes(4, "big") + (seconds * scale).to_bytes(4, "big")
+    else:
+        mvhd = b"\1" + bytes(19) + scale.to_bytes(4, "big") + (seconds * scale).to_bytes(8, "big")
+    boxes = [mp4_box(b"moov", mp4_box(b"mvhd", mvhd + bytes(80))), mp4_box(b"mdat", bytes(5000))]
+    return mp4_box(b"ftyp", b"isom" + bytes(4)) + b"".join(reversed(boxes) if moov_last else boxes)
+
+
+class VideoFileLengthTests(unittest.TestCase):
+    def reader(self, data):
+        self.reads = []
+        def read(start, length):
+            self.reads.append((start, length))
+            return data[start:start + length]
+        return read
+
+    def test_length_from_the_movie_header(self):
+        self.assertAlmostEqual(content_length.mp4_minutes(self.reader(mp4_file(13800))), 230)
+        self.assertAlmostEqual(content_length.mp4_minutes(self.reader(mp4_file(90, version=1))), 1.5)
+
+    def test_a_header_after_the_video_data_is_reached_by_skipping_it(self):
+        self.assertAlmostEqual(content_length.mp4_minutes(self.reader(mp4_file(600, moov_last=True))), 10)
+        self.assertTrue(all(length <= 128 for _, length in self.reads))  # the video data is never read
+
+    def test_not_an_mp4(self):
+        self.assertIsNone(content_length.mp4_minutes(self.reader(b"<!DOCTYPE html><html>" + bytes(200))))
+        self.assertIsNone(content_length.mp4_minutes(self.reader(b"")))
+        self.assertIsNone(content_length.mp4_minutes(self.reader(mp4_box(b"ftyp", b"isom") + mp4_box(b"mdat", bytes(50)))))
+
+
+class Response(io.BytesIO):
+    def __init__(self, data, content_type, url, status=200):
+        super().__init__(data)
+        self.headers = Message()
+        self.headers["Content-Type"] = content_type
+        self.status, self.url = status, url
+
+    def geturl(self):
+        return self.url
+
+
+class VideoPageLengthTests(unittest.TestCase):
+    PAGE = "https://www.stortinget.no/videoarkiv/?meid=1"
+    FILE = "https://cdn.example/assets/meeting_1080p.mp4"
+
+    def fetch(self, html, file):
+        def open_url(url, accept, headers=None):
+            if url == self.PAGE:
+                return Response(html.encode(), "text/html; charset=utf-8", url)
+            start, end = map(int, headers["Range"].removeprefix("bytes=").split("-"))
+            return Response(file[start:end + 1], "video/mp4", url, 206)
+        with mock.patch.object(server.feeds, "open_url", side_effect=open_url):
+            return server.fetch_metadata(self.PAGE)
+
+    def test_a_page_with_an_mp4_but_no_length_gives_the_files_length(self):
+        # as stortinget.no's video archive: an og:video file, and only a few words of text
+        html = f'<meta name="og:video" content="{self.FILE}"><title>Storting</title><p>Opptak av stortingsmøte</p>'
+        result = self.fetch(html, mp4_file(13800))
+        self.assertAlmostEqual(result["estimated_minutes"], 230)
+        self.assertEqual(result["media"], "video")
+
+    def test_a_player_to_embed_is_not_read_and_the_text_still_counts(self):
+        html = '<meta property="og:video" content="https://player.example/embed/1"><p>' + "word " * 1000 + "</p>"
+        result = self.fetch(html, b"")
+        self.assertEqual(result["estimated_minutes"], 5)
+        self.assertIsNone(result["media"])
+
+    def test_a_file_that_cant_be_read_leaves_the_reading_time(self):
+        html = f'<meta property="og:video" content="{self.FILE}"><p>' + "word " * 1000 + "</p>"
+        self.assertEqual(self.fetch(html, b"")["estimated_minutes"], 5)
