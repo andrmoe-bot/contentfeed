@@ -114,5 +114,34 @@ class TagRuleTests(ServerCase):
         self.assertEqual(server.colors, {})
 
 
+    def untag(self, posts, color="red", url=None):
+        return server.untag_posts_api({"url": url or self.url, "posts": posts, "tag": color})
+
+    def test_undo_removes_the_tags_it_gave(self):
+        server.colors[self.paper["url"]] = "green"  # tagged before, so the rule leaves it alone
+        body, _ = server.tag_posts_api({"url": self.url, "field": "length", "op": "over", "value": 0, "tag": "red"})
+        self.assertEqual(sorted(body["tagged"]), sorted([self.old_video["url"], self.new_episode["url"]]))
+        body, status = self.untag(body["tagged"])
+        self.assertEqual((status, body["untagged"]), (200, 2))
+        self.assertEqual(self.tagged(), {self.paper["url"]: "green"})
+
+    def test_undo_keeps_tags_changed_since(self):
+        body, _ = server.tag_posts_api({"url": self.url, "field": "length", "op": "over", "value": 0, "tag": "red"})
+        server.colors[self.old_video["url"]] = "white"
+        self.assertEqual(self.untag(body["tagged"])[0]["untagged"], 1)
+        self.assertEqual(self.tagged(), {self.old_video["url"]: "white"})
+
+    def test_undo_only_touches_the_subscriptions_posts(self):
+        server.colors["https://elsewhere.example/post"] = "red"
+        self.assertEqual(self.untag(["https://elsewhere.example/post"])[0]["untagged"], 0)
+        self.assertEqual(server.colors, {"https://elsewhere.example/post": "red"})
+
+    def test_undo_rejects_bad_requests(self):
+        for posts, color in (("https://a", "red"), ([1], "red"), ([], "blue")):
+            with self.subTest(posts=posts, color=color):
+                self.assertEqual(self.untag(posts, color)[1], 400)
+        self.assertEqual(self.untag([], url="https://elsewhere.example/feed")[1], 404)
+
+
 if __name__ == "__main__":
     unittest.main()

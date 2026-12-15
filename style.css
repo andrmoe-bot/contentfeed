@@ -49,3 +49,4 @@ nav a:hover { text-decoration: underline; }
 .media-types strong { color: var(--text); font-weight: 600; }
 .media-types em { overflow-wrap: anywhere; }
 .media-types p { margin: 6px 0 0; }
+#message .message-action { margin-left: 4px; padding: 2px 8px; font-size: 13px; }
