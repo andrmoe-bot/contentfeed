@@ -4,10 +4,16 @@ import unittest
 from unittest.mock import patch
 
 import feeds
+import outbound
 import server
 
 
 class PlaylistTests(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.object(outbound, "MIN_INTERVAL", 0)  # the pages are fakes: no need to space them
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_import_channel_playlists_and_classic_video_order(self):
         def page(data):
             return io.BytesIO(('var ytInitialData = ' + json.dumps(data) + ';</script>'
@@ -151,6 +157,8 @@ class ImportLifecycleTests(unittest.TestCase):
 
 
 class ParserEdgeTests(unittest.TestCase):
+    setUp = PlaylistTests.setUp
+
     def page(self, data):
         return io.BytesIO(('var ytInitialData = ' + json.dumps(data) + ';</script>'
                            '"INNERTUBE_CLIENT_VERSION":"1"').encode())
