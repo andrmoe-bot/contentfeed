@@ -51,9 +51,19 @@ async function api(path, body) {
 
 const messageEl = document.getElementById("message");
 
-function say(text, isError = false) {
+// Show a message, with a button after it when action ({label, run}) is given, as for undoing what
+// it reports. The next message replaces both.
+function say(text, isError = false, action = null) {
   messageEl.textContent = text;
   messageEl.className = isError ? "error" : "";
+  if (action) {
+    const button = el("button", { type: "button", class: "message-action" }, action.label);
+    button.addEventListener("click", () => {
+      button.disabled = true;
+      action.run();
+    });
+    messageEl.append(" ", button);
+  }
 }
 
 const AGE_UNITS = { days: 86400, weeks: 7 * 86400, months: 30 * 86400, years: 365 * 86400 };
@@ -74,6 +84,8 @@ const TAG_RULE_FIELDS = {
 const POST_TYPES = { video: "video", audio: "audio", image: "image", article: "article" };  // as server.POST_TYPES
 const TAG_NAMES = { green: "show again soon", white: "maybe later", red: "don't show again" };
 
+const postCount = (n) => `${n} post${n === 1 ? "" : "s"}`;  // "1 post", "2 posts"
+
 const NEW_FOLDER = "\u0000new";
 
 // What a subscription's posts are, as a dropdown: the summary names the type most of them have, and
@@ -87,7 +99,6 @@ function mediaTypeDetails(s) {
   const top = types.find((t) => t.type);  // types the server knows come first, so it's the most common
   const unknown = types.find((t) => !t.type)?.count || 0;
   const name = (type) => type ? type[0].toUpperCase() + type.slice(1) : "Not known yet";
-  const posts = (n) => `${n} post${n === 1 ? "" : "s"}`;
   const later = unknown ? `; ${unknown} not known yet` : "";
   const summary = !top ? `Media type: not known yet for ${total > 1 ? `all ${total} posts` : "its post"}`
     : top.count === total ? `Media type: ${top.type}${total > 1 ? `, all ${total} posts` : ""}`
@@ -96,9 +107,9 @@ function mediaTypeDetails(s) {
   const details = el("details", { class: "media-types" },
     el("summary", {}, summary),
     el("ul", {}, ...types.map((t) => el("li", {},
-      el("strong", {}, `${name(t.type)}: ${posts(t.count)}`),
+      el("strong", {}, `${name(t.type)}: ${postCount(t.count)}`),
       el("ul", {}, ...t.reasons.map((r) => el("li", {},
-        `${r.reason[0].toUpperCase()}${r.reason.slice(1)} (${posts(r.count)}), such as `,
+        `${r.reason[0].toUpperCase()}${r.reason.slice(1)} (${postCount(r.count)}), such as `,
         el("em", {}, `“${r.example}”`))))))),
     el("p", {}, "A post's type comes from the first rule that applies to it, and gives it that type's points ",
       "(Video, Audio, Image or Article in Settings). One whose type isn't known yet gets none, and waits ",
@@ -150,7 +161,7 @@ function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
   });
 
   // Tag the posts that meet a rule on one of their details (see server.tag_rule) with a tag of your
-  // choice. Posts you've already tagged keep their tag.
+  // choice. Posts you've already tagged keep their tag. The message after it can undo it.
   const fieldSelect = el("select", { "aria-label": `Detail for ${s.title}` },
     ...Object.entries(TAG_RULE_FIELDS).map(([f, { label }]) => el("option", { value: f }, label)));
   const opSelect = el("select", { "aria-label": "Comparison" });
@@ -192,11 +203,20 @@ function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
     const rule = `whose ${fieldSelect.selectedOptions[0].textContent} ${opSelect.selectedOptions[0].textContent} ${shown}`;
     const tag = TAG_NAMES[tagSelect.value];
     if (!confirm(`Tag the posts in ${s.title} ${rule} as “${tag}”? Posts you've already tagged keep their tag.`)) return;
-    const { ok, data } = await api("/api/subscriptions/tag", { url: s.url, field, op: opSelect.value, value, tag: tagSelect.value });
-    say(ok ? `Tagged ${data.marked} post${data.marked === 1 ? "" : "s"} in ${s.title} ${rule} as “${tag}”.`
-      : `Couldn't tag posts: ${data.error || "is it still in feeds.txt?"}`, !ok);
+    const color = tagSelect.value;
+    const { ok, data } = await api("/api/subscriptions/tag", { url: s.url, field, op: opSelect.value, value, tag: color });
+    if (!ok) say(`Couldn't tag posts: ${data.error || "is it still in feeds.txt?"}`, true);
+    else say(`Tagged ${postCount(data.marked)} in ${s.title} ${rule} as “${tag}”.`, false,
+      data.marked ? { label: "Undo", run: () => untag(data.tagged, color, tag) } : null);
     if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
   });
+  // Undo a tagging: posts you've tagged differently since keep their new tag.
+  async function untag(tagged, color, tag) {
+    const { ok, data } = await api("/api/subscriptions/untag", { url: s.url, posts: tagged, tag: color });
+    say(ok ? `Removed “${tag}” from ${postCount(data.untagged)} in ${s.title}.`
+      : `Couldn't undo: ${data.error || "is it still in feeds.txt?"}`, !ok);
+    if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
+  }
 
   const removeBtn = el("button", { type: "button", class: "danger" }, "Unsubscribe");
   removeBtn.addEventListener("click", async () => {

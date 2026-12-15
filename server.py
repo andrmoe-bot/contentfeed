@@ -1166,10 +1166,10 @@ def rule_matches(rule: dict, post: dict, now: float) -> bool:
     return (value.casefold() in have.casefold()) == (op == "contains")
 
 
-def tag_matching(url: str, rule: dict, color: str) -> int | None:
+def tag_matching(url: str, rule: dict, color: str) -> list[str] | None:
     """Tag the subscription's posts that meet the rule (see tag_rule) with color (see ranking.TAGS),
-    except ones you've already tagged, which keep their tag. Returns how many were tagged, or None if
-    it isn't subscribed."""
+    except ones you've already tagged, which keep their tag. Returns the posts it tagged, for undoing
+    (see untag_posts), or None if it isn't subscribed."""
     if color not in ranking.TAGS:
         raise ValueError(f"unknown tag {color!r}")
     if url not in read_entries(FEEDS_FILE):
@@ -1182,7 +1182,22 @@ def tag_matching(url: str, rule: dict, color: str) -> int | None:
         for post in posts:
             colors[post] = color
     save_state()
-    return len(posts)
+    return posts
+
+
+def untag_posts(url: str, posts: list[str], color: str) -> int | None:
+    """Undo tag_matching: remove the tag from those of the subscription's posts that still have color,
+    so a post you've tagged differently since keeps its tag. Returns how many were untagged, or None if
+    it isn't subscribed."""
+    if url not in read_entries(FEEDS_FILE):
+        return None
+    with lock:
+        own = {p["url"] for p in subscriptions.get(url, {}).get("items", [])}
+        undone = [p for p in dict.fromkeys(posts) if p in own and colors.get(p) == color]
+        for post in undone:
+            del colors[post]
+    save_state()
+    return len(undone)
 
 
 def settings(choice: tuple[str, float] | None = None) -> dict:
@@ -2448,8 +2463,21 @@ def tag_posts_api(body):
     color = body.get("tag")
     if color not in ranking.TAGS:
         return {"error": f"tag must be one of {', '.join(ranking.TAGS)}"}, 400
-    marked = tag_matching(str(body.get("url", "")), rule, color)
-    return ok(marked is not None, marked=marked, subscriptions=subscription_status())
+    tagged = tag_matching(str(body.get("url", "")), rule, color)
+    return ok(tagged is not None, marked=None if tagged is None else len(tagged), tagged=tagged,
+              subscriptions=subscription_status())
+
+
+def untag_posts_api(body):
+    """{"url": subscription, "tag": one of ranking.TAGS, "posts": [post, ...]}: undo tag_posts_api with
+    the posts it tagged (see untag_posts)."""
+    color, posts = body.get("tag"), body.get("posts")
+    if color not in ranking.TAGS:
+        return {"error": f"tag must be one of {', '.join(ranking.TAGS)}"}, 400
+    if not isinstance(posts, list) or not all(isinstance(p, str) for p in posts):
+        return {"error": "posts must be a list of addresses"}, 400
+    untagged = untag_posts(str(body.get("url", "")), posts, color)
+    return ok(untagged is not None, untagged=untagged, subscriptions=subscription_status())
 
 
 def query_choice(query: dict) -> tuple[str, float] | None:
@@ -2518,6 +2546,7 @@ POST_APIS = {
     "/api/subscriptions/remove": lambda body: with_status(unsubscribe(str(body.get("url", "")))),
     "/api/subscriptions/check": lambda body: with_status(check_subscription(str(body.get("url", "")))),
     "/api/subscriptions/tag": tag_posts_api,
+    "/api/subscriptions/untag": untag_posts_api,
     "/api/viewed": lambda body: ok(set_viewed(str(body.get("url", "")))),
     "/api/not-next-up": lambda body: ok(set_not_next_up(str(body.get("url", "")))),
     "/api/color": lambda body: ok(set_color(str(body.get("url", "")), str(body.get("color", "")))),
