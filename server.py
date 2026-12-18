@@ -270,11 +270,11 @@ def fetch_metadata(url: str) -> dict:
                 video = bool(yt) or item["domain"] == "tv.nrk.no"
                 item["estimated_minutes"] = (youtube_minutes(html) if yt else None) or page_minutes(
                     parser, video=video or bool(video_file))
+                # If the file's length can't be read either, the length stays empty rather than the time to
+                # read the page's text, which for a page that is mostly a player would rank it first.
                 if video_file and not item["estimated_minutes"]:
                     if minutes := video_file_minutes(video_file):
                         item["estimated_minutes"], item["media"] = minutes, "video"
-                    else:
-                        item["estimated_minutes"] = page_minutes(parser, video=video)
                 item["title"] = m.get("og:title") or m.get("twitter:title") or parser.title.strip()
                 item["description"] = (
                     m.get("og:description") or m.get("twitter:description") or m.get("description") or ""
@@ -2431,6 +2431,24 @@ def migrate_playlist_titles() -> bool:
     return changed
 
 
+def migrate_summary_lengths() -> bool:
+    """Drop the lengths feeds' posts were given from their summaries' reading time before only full texts
+    gave one (see feeds.parse): a summary gave a minute, a guess that ranked the post first. Those posts
+    then miss their length, and their own pages are fetched for it. A length a feed states comes back with
+    its next check."""
+    changed = False
+    with lock:
+        for url, s in subscriptions.items():
+            if known_source(url, s) != "feed":
+                continue
+            for post in s.get("items", []):
+                if (post.get("estimated_minutes") == 1 and not post.get("youtube") and not post.get("audio")
+                        and not post.get("video")):
+                    del post["estimated_minutes"]
+                    changed = True
+    return changed
+
+
 def migrate_jellyfin_images() -> bool:
     """Move cached Jellyfin thumbnails onto the feed origin after upgrading."""
     changed = False
@@ -2844,7 +2862,7 @@ def main():
     migrated_credentials = migrate_caldav_url_credentials()
     if migrated_credentials:
         print(f"Moved credentials out of {FEEDS_FILE} for {migrated_credentials} CalDAV subscription(s).")
-    if migrate_calendar_events() | migrate_jellyfin_images() | migrate_playlist_titles():
+    if migrate_calendar_events() | migrate_jellyfin_images() | migrate_playlist_titles() | migrate_summary_lengths():
         save_json(FEED_CACHE_FILE, subscriptions, affects_feed=False)
     load_state()
     load_settings()
