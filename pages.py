@@ -255,6 +255,13 @@ def page_date(value: str | None) -> float | None:
     return parse_date(value.replace("Z", "+00:00")) or text_date(value)
 
 
+def meta_date(parser: MetaParser) -> float | None:
+    """The date a page states it was published, in its metadata (see DATE_META), its JSON-LD's
+    datePublished or its first <time datetime>; None if it states none. Never a date found in its text."""
+    value = next((parser.meta[k] for k in DATE_META if parser.meta.get(k)), None)
+    return page_date(value or json_ld_date(parser.json_ld) or parser.time)
+
+
 def cell_date(text: str) -> float | None:
     """The date in a cell that holds only a date, such as 1924/06/26 or 1920 (as its first day)."""
     m = CELL_DATE.fullmatch(text.strip())
@@ -333,12 +340,11 @@ def read_post(post: dict) -> dict:
     title = m.get("og:title") or m.get("twitter:title") or m.get("citation_title") or parser.title.strip()
     image = m.get("og:image") or m.get("og:image:url") or m.get("twitter:image")
     description = html_to_text(m.get("og:description") or m.get("twitter:description") or m.get("description") or "")[0]
-    meta_date = next((m[k] for k in DATE_META if m.get(k)), None) or json_ld_date(parser.json_ld) or parser.time
     item.update(
         title=html_to_text(title)[0][:300] or item["title"],
         description=description[:500],
         image=urljoin(post["url"], image) if image else item["image"],
-        published=(page_date(meta_date) or item["published"] or text_date(" ".join(parser.text))
+        published=(meta_date(parser) or item["published"] or text_date(" ".join(parser.text))
                    or text_date(description)),
         site_name=m.get("og:site_name"),
     )
