@@ -93,6 +93,17 @@ class PodcastFeedTests(unittest.TestCase):
         self.assertEqual(server.details_job(post, {}), ("https://cdn.example/a.mp3", 0))
         self.assertIsNone(server.details_job({**post, "estimated_minutes": 4}, {}))
 
+    def test_a_minute_saved_by_an_older_version_is_fetched_again_once(self):
+        url = "https://stortinget.no/videoarkiv/?msid=311"
+        post = {"url": url, "estimated_minutes": 1, "published": 1, "media": "article"}
+        old = {url: {"url": url, "estimated_minutes": 1, "fetched": 5, "length_version": 1}}
+        self.assertEqual(server.details_job(post, old), (url, 0))
+        # Fetched by this version, a short page's minute stays; so does an older version's longer length
+        new = {url: {**old[url], "length_version": server.LENGTH_VERSION}}
+        self.assertIsNone(server.details_job(post, new))
+        self.assertIsNone(server.details_job({**post, "estimated_minutes": 7},
+                                             {url: {**old[url], "estimated_minutes": 7}}))
+
 
 def mp3_head(bitrate_byte=0x90, xing_frames=None, id3=b""):
     """An MP3 file's first bytes: optional ID3 tags, then one MPEG-1 layer III mono frame header at

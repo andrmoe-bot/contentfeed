@@ -66,7 +66,7 @@ class ServerTestCase(unittest.TestCase):
         post = {"url": "https://example.com/post", "title": "Post", "first_seen": 1_000_000, "published": 1_000_000,
                 "estimated_minutes": 5, "media": None}
         server.subscriptions[self.feed_url] = {"title": "Example", "feed_url": self.feed_url, "items": [post], "fetched": 1}
-        server.cache[post["url"]] = {"url": post["url"], "fetched": 1, "length_version": 1}
+        server.cache[post["url"]] = {"url": post["url"], "fetched": 1, "length_version": server.LENGTH_VERSION}
         server.subscriptions[self.cal_url] = {"title": "Calendar", "items": [], "events": [], "fetched": 1}
 
     def set_events(self, *events):

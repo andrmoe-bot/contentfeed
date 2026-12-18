@@ -219,8 +219,13 @@ def video_file_minutes(url: str) -> float | None:
         return None
 
 
+# Raised when a page's length is found in a new way: a length saved by an older version that was only the
+# minute an almost empty page takes to read (see stale_length) is fetched again, once.
+LENGTH_VERSION = 2
+
+
 def fetch_metadata(url: str) -> dict:
-    item = {"url": url, "domain": urlparse(url).netloc.removeprefix("www."), "fetched": time.time(), "length_version": 1}
+    item = {"url": url, "domain": urlparse(url).netloc.removeprefix("www."), "fetched": time.time(), "length_version": LENGTH_VERSION}
     yt = feeds.youtube_id(url)
     if yt:
         item["youtube"] = yt
@@ -1731,17 +1736,25 @@ def missing_details(post: dict) -> bool:
     return not post.get("estimated_minutes") or bool(post.get("date_approx")) or ranking.media_type(post) is None
 
 
+def stale_length(metadata: dict) -> bool:
+    """Whether a page's saved length is the minute an almost empty page takes to read, saved before
+    LENGTH_VERSION: such a page may be an audio or video file, or play one, whose length is now found."""
+    return (0 < (metadata.get("estimated_minutes") or 0) <= 1
+            and (metadata.get("length_version") or 0) < LENGTH_VERSION)
+
+
 def details_job(post: dict, cached: dict) -> tuple[str, float] | None:
     """For a post whose length, exact date or media type is missing and can be fetched: (the fetch's job
     key, when it was last fetched, or 0 if never). None for a complete post, or one whose details can't be
-    fetched (see missing_details). A podcast episode's page isn't fetched either, since its text would
-    give a reading time, but an audio file that is the post's own address is, for the length in its header."""
-    if not missing_details(post) or (post.get("audio") and post["audio"] != post["url"]):
+    fetched (see missing_details), unless its saved length is stale (see stale_length). A podcast
+    episode's page isn't fetched either, since its text would give a reading time, but an audio file that
+    is the post's own address is, for the length in its header."""
+    metadata = cached.get(post["url"], {})
+    if not (missing_details(post) or stale_length(metadata)) or (post.get("audio") and post["audio"] != post["url"]):
         return None
     video = post.get("youtube") if post.get("kind") == "subscription" else None
-    metadata = cached.get(post["url"], {})
     checked = post.get("video_metadata_checked", 0) if video else (
-        metadata.get("fetched", 0) if metadata.get("length_version") == 1 else 0)
+        metadata.get("fetched", 0) if metadata.get("length_version") == LENGTH_VERSION else 0)
     return ("video:" + video if video else post["url"]), checked
 
 

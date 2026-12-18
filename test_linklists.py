@@ -94,7 +94,7 @@ class UploadTests(ServerCase):
         _, url = server.upload_list("l.txt", b"https://a.example/1\nhttps://a.example/2 My title\n")
         for u in ("https://a.example/1", "https://a.example/2"):
             server.cache[u] = {"url": u, "title": "Page title", "description": "About it", "published": 1_500_000,
-                               "estimated_minutes": 7, "fetched": 2, "length_version": 1}
+                               "estimated_minutes": 7, "fetched": 2, "length_version": server.LENGTH_VERSION}
         items = {p["url"]: p for p in server.feed("score", subscription_url=url)["items"]}
         first, second = items["https://a.example/1"], items["https://a.example/2"]
         self.assertEqual((first["title"], first["description"], first["date"]), ("Page title", "About it", 1_500_000))
@@ -119,7 +119,7 @@ class UploadTests(ServerCase):
         self.assertEqual(server.details_job({"url": nb_url, "estimated_minutes": 13, "published": 1}, server.cache), (nb_url, 0))
         self.assertNotIn(nb_url, [p["url"] for p in server.feed("score")["items"]])  # not in the main feed meanwhile
 
-        server.cache[nb_url] = {"url": nb_url, "media": "audio", "fetched": 2, "length_version": 1}
+        server.cache[nb_url] = {"url": nb_url, "media": "audio", "fetched": 2, "length_version": server.LENGTH_VERSION}
         server.save_json(server.CACHE_FILE, server.cache)  # as fetching it does, which ranks the feed again
         status = next(s for s in server.subscription_status() if s["url"] == url)
         self.assertEqual((status["missing_details"], status["media_types"][0]["type"]), (0, "audio"))
@@ -129,7 +129,7 @@ class UploadTests(ServerCase):
         nb_url = "https://www.nb.no/items/URN:NBN:no-nb_digibok_1"
         _, url = server.upload_list("books.txt", f"{nb_url} A book\n".encode())
         server.cache[nb_url] = {"url": nb_url, "media": None, "estimated_minutes": 300, "published": 1,
-                                "fetched": 2, "length_version": 1}
+                                "fetched": 2, "length_version": server.LENGTH_VERSION}
         status = next(s for s in server.subscription_status() if s["url"] == url)
         self.assertEqual((status["missing_details"], status["media_types"][0]["type"]), (0, "article"))
 

@@ -48,7 +48,7 @@ class ServerCase(unittest.TestCase):
         """Mark posts' pages as read long ago, so the ones missing details are due to be fetched again
         (see server.enrichment_key)."""
         for post in posts:
-            server.cache[post["url"]] = {"url": post["url"], "fetched": 1, "length_version": 1, "media": None}
+            server.cache[post["url"]] = {"url": post["url"], "fetched": 1, "length_version": server.LENGTH_VERSION, "media": None}
         return list(posts)
 
     def refresh(self, fresh):
@@ -364,7 +364,7 @@ class LengthEnrichmentTests(ServerCase):
         result = server.feed("score", enrich=True, subscription_url=self.url)
         server.schedule.assert_called_with(self.post["url"], force=True)
         self.assertEqual(result["items"][0]["score"], 0)
-        server.cache[self.post["url"]] = {"estimated_minutes": 12, "length_version": 1}
+        server.cache[self.post["url"]] = {"estimated_minutes": 12, "length_version": server.LENGTH_VERSION}
         server.state_version += 1
         server.schedule.reset_mock()
         result = server.feed("score", subscription_url=self.url)
@@ -399,7 +399,7 @@ class LengthEnrichmentTests(ServerCase):
         with patch.object(server.feeds, "open_url", return_value=response):
             result = server.fetch_metadata(response.geturl())
         self.assertEqual(result['estimated_minutes'], 12)
-        self.assertEqual(result['length_version'], 1)
+        self.assertEqual(result['length_version'], server.LENGTH_VERSION)
 
     def test_video_update_gets_date_and_runtime_for_every_copy(self):
         self.post.update(youtube='abc', date_approx=True)
@@ -473,7 +473,7 @@ class MissingDetailsTests(ServerCase):
         self.assertEqual((result['items'], result['total'], result['waiting']), ([], 0, 1))
         server.schedule.assert_called_once_with(self.post['url'], force=True)  # without being asked
         self.assertEqual(len(server.feed('score', subscription_url=self.url)['items']), 1)  # its page lists it
-        server.cache[self.post['url']] = {"url": self.post['url'], "fetched": time.time(), "length_version": 1,
+        server.cache[self.post['url']] = {"url": self.post['url'], "fetched": time.time(), "length_version": server.LENGTH_VERSION,
                                           "estimated_minutes": 12, "media": None}
         server.state_version += 1
         result = server.feed('score')
@@ -481,7 +481,7 @@ class MissingDetailsTests(ServerCase):
         self.assertEqual(result['items'][0]['estimated_minutes'], 12)
 
     def test_a_post_whose_details_are_unavailable_stays_out(self):
-        server.cache[self.post['url']] = {"url": self.post['url'], "fetched": time.time(), "length_version": 1,
+        server.cache[self.post['url']] = {"url": self.post['url'], "fetched": time.time(), "length_version": server.LENGTH_VERSION,
                                           "error": "timed out"}
         result = server.feed('score')
         self.assertEqual((result['items'], result['waiting']), ([], 1))
