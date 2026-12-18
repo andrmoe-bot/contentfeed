@@ -187,3 +187,15 @@ class AudioPageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VideoPagePostTests(unittest.TestCase):
+    def test_a_post_whose_page_plays_a_video_file_gets_no_reading_time(self):
+        url = "https://stortinget.example/videoarkiv/?msid=311"
+        post = {"url": url, "title": "Storting", "image": None, "published": None}
+        html = ('<html><head><meta property="og:video" content="https://cdn.example/m_1080p.mp4"></head>'
+                '<body>Storting tirsdag.</body></html>')
+        with mock.patch.object(pages, "open_url", return_value=FakeResponse(url, html)):
+            self.assertIsNone(pages.read_post(post)["estimated_minutes"])
+        with mock.patch.object(pages, "open_url", return_value=FakeResponse(url, html.replace("og:video", "og:audio"))):
+            self.assertEqual(pages.read_post(post)["estimated_minutes"], 1)
