@@ -64,6 +64,15 @@ class SubPostTest(unittest.TestCase):
         post = server.sub_post({"source": "feed"}, {"url": self.URL, "media": "video"})
         self.assertEqual(post["media"], "video")
 
+    def test_a_pages_post_gets_its_length_from_its_page_s_fetch(self):
+        # Read with the page's list as the time to read it, before its video file's length was read
+        server.cache[self.URL] = {"url": self.URL, "media": "video", "estimated_minutes": 229.5}
+        post = {"url": self.URL, "estimated_minutes": 1}
+        self.assertEqual(server.sub_post({"source": "page"}, post)["estimated_minutes"], 229.5)
+        self.assertEqual(server.sub_post({"source": "feed"}, post)["estimated_minutes"], 1)  # a feed's says
+        server.cache[self.URL] = {"url": self.URL, "media": None}  # not fetched yet, or no length found
+        self.assertEqual(server.sub_post({"source": "page"}, post)["estimated_minutes"], 1)
+
 
 class MediaTypeCountsTest(unittest.TestCase):
     def test_types_and_rules_most_posts_first(self):

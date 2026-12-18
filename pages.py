@@ -326,8 +326,10 @@ def read_post(post: dict) -> dict:
             parser.feed(r.read(MAX_FEED_BYTES).decode(r.headers.get_content_charset() or "utf-8", errors="replace"))
     except (OSError, ValueError):  # keep what the list said
         return item
-    item["estimated_minutes"] = page_minutes(parser)
     m = parser.meta
+    # A page that plays a video file, such as stortinget.no's archive, isn't given the time to read its
+    # text: without a length, it waits for its page's fetch to read the file's (see server.fetch_metadata).
+    item["estimated_minutes"] = page_minutes(parser, video=bool(m.get("og:video") or m.get("og:video:url")))
     title = m.get("og:title") or m.get("twitter:title") or m.get("citation_title") or parser.title.strip()
     image = m.get("og:image") or m.get("og:image:url") or m.get("twitter:image")
     description = html_to_text(m.get("og:description") or m.get("twitter:description") or m.get("description") or "")[0]
