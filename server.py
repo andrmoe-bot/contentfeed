@@ -27,6 +27,7 @@ import urllib.error
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from typing import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
@@ -723,36 +724,6 @@ def merge_posts(old: list[dict], new: list[dict], now: float) -> list[dict]:
     return newest_first(list(merged.values()))
 
 
-# Where a subscription's posts come from, saved as its "source" once found. Subscriptions saved before
-# sources were recorded get theirs from what was saved about them (see known_source).
-SOURCES = ("list", "nrk", "citations", "scholar", "jellyfin", "audiobookshelf", "caldav", "feed", "page")
-
-
-def known_source(url: str, old: dict) -> str | None:
-    """The subscription's source, if it has been found before."""
-    if old.get("source") in SOURCES:
-        return old["source"]
-    if linklists.name_of(url):
-        return "list"
-    if nrk.series_id(url):
-        return "nrk"
-    if citations.is_paper(url):
-        return "citations"
-    if scholar.user_id(url):
-        return "scholar"
-    if any(p.get("jellyfin") for p in old.get("items", [])):
-        return "jellyfin"
-    if any(p.get("audiobookshelf") for p in old.get("items", [])):
-        return "audiobookshelf"
-    if old.get("page"):
-        return "page"
-    if old.get("feed_url"):
-        return "feed"
-    if old.get("events") or any(p.get("calendar_kind") for p in old.get("items", [])):
-        return "caldav"
-    return None
-
-
 def fetch_calendar(url: str) -> dict:
     """A CalDAV calendar or .ics file, with its login from caldav.json. A missing login is a FeedError."""
     logins, problem = caldav.read_logins(CALDAV_FILE)
@@ -790,66 +761,132 @@ def known_paper_titles() -> dict[str, str]:
                 for p in s.get("items", [])}
 
 
+def saved_urls(prior: dict | None) -> set[str]:
+    """The addresses of the posts saved about a subscription."""
+    return {p["url"] for p in (prior or {}).get("items", [])}
+
+
+def checked_lately(prior: dict | None, field: str, interval: float, force: bool) -> bool:
+    """Whether a source that turns away clients that ask often was read lately enough to skip."""
+    return prior is not None and not force and time.time() - prior.get(field, 0) < interval
+
+
+def has_login(read_logins, login_for, path) -> Callable[[str], bool]:
+    return lambda url: login_for(url, read_logins(path)[0]) is not None
+
+
+def read_feed(url: str, prior: dict | None, force: bool) -> dict | None:
+    """A feed: the one found before, asked whether it changed since unless forced, or else the one the
+    page links to. A feed found before that is gone raises feeds.NoFeed (see read_source)."""
+    if prior is None:
+        return feeds.fetch(feeds.discover(url))
+    return feeds.fetch(prior["feed_url"], *(() if force else (prior.get("etag"), prior.get("modified"))))
+
+
+def read_citations(url: str, prior: dict | None, force: bool) -> dict | None:
+    if checked_lately(prior, "citations_checked", citations.CHECK_INTERVAL, force):
+        return None  # citing papers come slowly, and OpenAlex has a small free daily budget
+    cited = (prior or {}).get("cited")
+    # Other subscriptions' titles save asking Google Scholar for the cited paper's (see citations.resolve).
+    return citations.fetch(url, cited, None if cited else known_paper_titles())
+
+
+def read_scholar(url: str, prior: dict | None, force: bool) -> dict | None:
+    if checked_lately(prior, "scholar_checked", scholar.CHECK_INTERVAL, force):
+        return None  # Google Scholar turns away clients that ask often
+    if prior is None:
+        return scholar.fetch(url)
+    return scholar.fetch(url, {p["url"]: p.get("published") for p in prior.get("items", [])})
+
+
+@dataclass(frozen=True)
+class Source:
+    """A kind of subscription: how to read its posts, and how to tell a subscription is one.
+
+    read(url, prior, force): its posts like feeds.fetch(), or None if unchanged since last time. prior is
+    what was saved about the subscription, or None to read it from scratch: every shortcut a source
+    takes, such as not reading again the posts it has, is driven by prior. force reads it even if it
+    was read lately.
+    claims(url): whether a new subscription is this kind by its address, or a login for its server.
+    saved_as(old): whether a subscription saved before sources were recorded is this kind."""
+    name: str
+    read: Callable[[str, dict | None, bool], dict | None]
+    claims: Callable[[str], bool] = lambda url: False
+    saved_as: Callable[[dict], bool] = lambda old: False
+
+
+# The kinds of subscription, in the order a new one's address is tried (see detect_source). A
+# subscription's kind is saved as its "source" once found.
+SOURCE_TABLE = (
+    Source("list", lambda url, prior, force: linklists.fetch(list_file(url)), claims=lambda url: bool(linklists.name_of(url))),
+    Source("nrk", lambda url, prior, force: nrk.fetch(url, saved_urls(prior)), claims=lambda url: bool(nrk.series_id(url))),
+    Source("citations", read_citations, claims=citations.is_paper),
+    Source("scholar", read_scholar, claims=lambda url: bool(scholar.user_id(url))),
+    Source("jellyfin", lambda url, prior, force: jellyfin.fetch(url, jellyfin_login(url)),
+           claims=lambda url: has_login(jellyfin.read_logins, jellyfin.login_for, JELLYFIN_FILE)(url),
+           saved_as=lambda old: any(p.get("jellyfin") for p in old.get("items", []))),
+    Source("audiobookshelf", lambda url, prior, force: audiobookshelf.fetch(url, audiobookshelf_login(url)),
+           claims=lambda url: has_login(audiobookshelf.read_logins, audiobookshelf.login_for, AUDIOBOOKSHELF_FILE)(url),
+           saved_as=lambda old: any(p.get("audiobookshelf") for p in old.get("items", []))),
+    Source("page", lambda url, prior, force: pages.fetch(url, saved_urls(prior)), saved_as=lambda old: bool(old.get("page"))),
+    Source("feed", read_feed, saved_as=lambda old: bool(old.get("feed_url"))),
+    Source("caldav", lambda url, prior, force: fetch_calendar(url),
+           saved_as=lambda old: bool(old.get("events")) or any(p.get("calendar_kind") for p in old.get("items", []))),
+)
+SOURCE_BY_NAME = {source.name: source for source in SOURCE_TABLE}
+SOURCES = tuple(SOURCE_BY_NAME)
+
+
+def known_source(url: str, old: dict) -> str | None:
+    """The subscription's kind, if it has been found before or its address says."""
+    if old.get("source") in SOURCE_BY_NAME:
+        return old["source"]
+    for source in SOURCE_TABLE:
+        # A login says it only for a new subscription: a saved one's posts say it (saved_as).
+        if (source.claims(url) and source.name not in ("jellyfin", "audiobookshelf")) or source.saved_as(old):
+            return source.name
+    return None
+
+
 def fetch_source(source: str, url: str, old: dict, force: bool) -> tuple[str, dict | None]:
-    """(source, posts) from a known source; posts are None when a feed is unchanged since last time."""
-    known = {p["url"] for p in old.get("items", [])}
-    if source == "list":
-        return source, linklists.fetch(list_file(url))
-    if source == "nrk":
-        return source, nrk.fetch(url, known)
-    if source == "scholar":
-        if not force and time.time() - old.get("scholar_checked", 0) < scholar.CHECK_INTERVAL:
-            return source, None  # Google Scholar turns away clients that ask often
-        return source, scholar.fetch(url, {p["url"]: p.get("published") for p in old.get("items", [])})
-    if source == "citations":
-        if not force and time.time() - old.get("citations_checked", 0) < citations.CHECK_INTERVAL:
-            return source, None  # citing papers come slowly, and OpenAlex has a small free daily budget
-        return source, citations.fetch(url, old.get("cited"), None if old.get("cited") else known_paper_titles())
-    if source == "jellyfin":
-        return source, jellyfin.fetch(url, jellyfin_login(url))
-    if source == "audiobookshelf":
-        return source, audiobookshelf.fetch(url, audiobookshelf_login(url))
-    if source == "page":
-        return source, pages.fetch(url, known)
-    if source == "caldav":
-        return source, fetch_calendar(url)
+    """(source, posts) from a known source; posts are None when it's unchanged since last time."""
     try:
-        return source, feeds.fetch(old["feed_url"], *(() if force else (old.get("etag"), old.get("modified"))))
+        return source, SOURCE_BY_NAME[source].read(url, old, force)
     except feeds.NoFeed:
-        return "page", pages.fetch(url)  # the feed is gone, so read the posts from the page
+        if source != "feed":
+            raise
+        return "page", SOURCE_BY_NAME["page"].read(url, None, force)  # the feed is gone, so read the page
 
 
 def detect_source(url: str) -> tuple[str, dict]:
-    """(source, posts) for a new subscription, trying each kind of source in turn."""
-    if linklists.name_of(url):
-        return "list", linklists.fetch(list_file(url))
-    if nrk.series_id(url):
-        return "nrk", nrk.fetch(url)
-    if citations.is_paper(url):
-        return "citations", citations.fetch(url, None, known_paper_titles())
-    if scholar.user_id(url):
-        return "scholar", scholar.fetch(url)
-    logins, problem = jellyfin.read_logins(JELLYFIN_FILE)
-    login = jellyfin.login_for(url, logins)
-    if login is not None:
-        return "jellyfin", jellyfin.fetch(url, login)
-    if audiobookshelf.login_for(url, audiobookshelf.read_logins(AUDIOBOOKSHELF_FILE)[0]) is not None:
-        return "audiobookshelf", audiobookshelf.fetch(url, audiobookshelf_login(url))
+    """(source, posts) for a new subscription, or one read from scratch: the first kind whose address
+    it is (see Source.claims), else a calendar, a feed, or a page without one, read with no prior."""
+    for source in SOURCE_TABLE:
+        if source.claims(url):
+            return source.name, source.read(url, None, True)
     try:
         try:
-            return "caldav", fetch_calendar(url)
+            return "caldav", SOURCE_BY_NAME["caldav"].read(url, None, True)
         except caldav.CalDAVError:
             pass  # not a calendar
-        return "feed", feeds.fetch(feeds.discover(url))
+        return "feed", SOURCE_BY_NAME["feed"].read(url, None, True)
     except feeds.FeedError as e:
         if jellyfin.is_jellyfin(url):
+            logins, problem = jellyfin.read_logins(JELLYFIN_FILE)
             raise feeds.FeedError(jellyfin.missing_login(url, logins, problem, JELLYFIN_FILE)) from e
         if audiobookshelf.is_audiobookshelf(url):
             abs_logins, abs_problem = audiobookshelf.read_logins(AUDIOBOOKSHELF_FILE)
             raise feeds.FeedError(audiobookshelf.missing_login(url, abs_logins, abs_problem, AUDIOBOOKSHELF_FILE)) from e
         if not isinstance(e, feeds.NoFeed):
             raise
-        return "page", pages.fetch(url)  # no feed, so read the posts from the page
+        return "page", SOURCE_BY_NAME["page"].read(url, None, True)  # no feed, so read the posts from the page
+
+
+def read_source(url: str, prior: dict | None, force: bool) -> tuple[str, dict | None]:
+    """(source, posts) of a subscription: from the kind it's known to be, with what was saved about it
+    (prior), or, with no prior, found again and read from scratch (see detect_source)."""
+    source = known_source(url, prior) if prior is not None else None
+    return fetch_source(source, url, prior, force) if source else detect_source(url)
 
 
 @job("feed:")
@@ -861,8 +898,7 @@ def refresh_subscription(url: str, force: bool = False):
             return
         old = dict(subscriptions.get(url, {}))
     try:
-        source = known_source(url, old)
-        source, fresh = fetch_source(source, url, old, force) if source else detect_source(url)
+        source, fresh = read_source(url, old, force)
     except Exception as e:  # keep the old posts; show the error in the subscriptions list
         with lock:
             subscriptions[url] = {**old, "error": str(e)[:600], "fetched": time.time()}
