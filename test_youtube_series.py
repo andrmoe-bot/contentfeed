@@ -115,20 +115,25 @@ class ImportLifecycleTests(unittest.TestCase):
         for p in self.patches:
             self.addCleanup(p.stop)
 
+    @property
+    def saved(self):
+        """The subscription as saved now: changes replace the entry, not change it in place."""
+        return self.subs['channel']
+
     def test_playlist_failure_retains_history_and_retry_skips_history(self):
         self.mocks[3].return_value = [{'url': 'a', 'youtube': 'a', 'published': 1}]
         self.mocks[4].side_effect = feeds.FeedError('offline')
         server.load_older('channel')
-        self.assertEqual(self.entry['items'][0]['url'], 'a')
-        self.assertIn('older_loaded', self.entry)
-        self.assertNotIn('playlists_loaded', self.entry)
-        self.assertIn('older_error', self.entry)
+        self.assertEqual(self.saved['items'][0]['url'], 'a')
+        self.assertIn('older_loaded', self.saved)
+        self.assertNotIn('playlists_loaded', self.saved)
+        self.assertIn('older_error', self.saved)
         self.assertNotIn('older:channel', server.pending)
         self.mocks[4].side_effect = None
         server.load_older('channel')
         self.assertEqual(self.mocks[3].call_count, 1)
-        self.assertIn('playlists_loaded', self.entry)
-        self.assertNotIn('older_error', self.entry)
+        self.assertIn('playlists_loaded', self.saved)
+        self.assertNotIn('older_error', self.saved)
 
     def test_completed_import_is_not_downloaded_again(self):
         server.load_older('channel')
@@ -143,17 +148,17 @@ class ImportLifecycleTests(unittest.TestCase):
         self.assertNotIn('older:channel', server.pending)
 
     def test_failed_import_is_throttled(self):
-        self.entry['older_error'] = {'time': server.time.time()}
+        self.saved['older_error'] = {'time': server.time.time()}
         server.pending.clear()
         with patch.object(server.executor, 'submit') as submit:
             server.schedule_older('channel')
         submit.assert_not_called()
 
     def test_backfill_does_not_reload_history(self):
-        self.entry['older_loaded'] = 1
+        self.saved['older_loaded'] = 1
         server.load_older('channel')
         self.mocks[3].assert_not_called()
-        self.assertEqual(self.entry['youtube_playlists'][0]['id'], 'PL')
+        self.assertEqual(self.saved['youtube_playlists'][0]['id'], 'PL')
 
 
 class ParserEdgeTests(unittest.TestCase):
@@ -238,7 +243,7 @@ class PlaylistIntegrationTests(server_tests.FeedCacheTests):
         self.assertEqual(ranked['b']['series_first'], 'First')
         self.assertEqual(ranked['b']['score'], ranked['a']['score'] + ranking.TERMS['series_penalty'])
         self.refresh({'items': [dict(second)], 'title': 'Example'})
-        self.assertEqual(entry['youtube_playlists'], server.subscriptions[self.url]['youtube_playlists'])
+        self.assertEqual(server.subscriptions[self.url]['youtube_playlists'], [{'id': 'PL', 'videos': ['a', 'b']}])
         server.viewed[first['url']] = 100
         server.state_version += 1
         ranked = {p['youtube']: p for p in server.feed('score')['items']}
