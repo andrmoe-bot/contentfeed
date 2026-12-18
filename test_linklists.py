@@ -173,8 +173,8 @@ class NbTests(unittest.TestCase):
         self.assertIsNone(nb.media({}))
 
     def test_a_list_post_takes_the_kind_from_its_page(self):
-        post = server.with_page_details({"url": "https://www.nb.no/items/x", "title": "Radio"},
-                                        {"title": "Radio", "media": "audio"})
+        post = server.resolve({"source": "list"}, {"url": "https://www.nb.no/items/x", "title": "Radio"},
+                              {"title": "Radio", "media": "audio"})
         self.assertEqual(ranking.media_type(post), "audio")
 
 
