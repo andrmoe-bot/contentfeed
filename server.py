@@ -294,6 +294,10 @@ def audio_file_minutes(url: str) -> float | None:
         return None
 
 
+# Answers that say a page is no longer there, rather than that fetching it failed (see fetch_metadata)
+GONE_STATUSES = (404, 410)
+
+
 def fetch_metadata(url: str) -> dict:
     item = {"url": url, "domain": urlparse(url).netloc.removeprefix("www."), "fetched": time.time(), "length_version": 1}
     yt = feeds.youtube_id(url)
@@ -359,6 +363,8 @@ def fetch_metadata(url: str) -> dict:
         item.setdefault("media", "audio" if item.get("audio") else None)  # checked (see ranking.media_type)
     except Exception as e:  # network errors, bad encodings, etc. — still show the link
         item["error"] = str(e)[:200]
+        if isinstance(e, urllib.error.HTTPError) and e.code in GONE_STATUSES:
+            item["gone"] = True  # the page says it's no longer there, not merely that it failed
     item["title"] = (item.get("title") or url)[:300]
     item["description"] = (item.get("description") or "")[:500]
     return item
@@ -774,10 +780,38 @@ def detect_source(url: str) -> tuple[str, dict]:
         return "page", pages.fetch(url)  # no feed, so read the posts from the page
 
 
+# A subscription's saved fields that the feed shows or ranks by (see build_items, resolve, paper_reason
+# and series.listing); the others say when and how it was last read
+FEED_FIELDS = ("items", "events", "title", "icon", "youtube_playlists", "source", "page", "feed_url", "cited")
+
+
+def apply_change(url: str, change) -> bool:
+    """The one way a subscription's saved entry changes. change(current) gives its new entry without
+    changing current, or None to leave it; it's called with lock held, with {} for a subscription not
+    saved yet. Posts the change adds or removes count against the daily limit (see admit_change): past
+    it, nothing is saved. Returns whether the change was saved."""
+    with lock:
+        old = subscriptions.get(url, {})
+        entry = change(old)
+        if entry is None:
+            return False
+        before, after = {post_key(p) for p in old.get("items", [])}, {post_key(p) for p in entry.get("items", [])}
+        added, removed = len(after - before), len(before - after)
+        admitted = not (added or removed) or admit_change(url, entry.get("title") or url, added, removed)
+        if admitted:
+            affects_feed = any(old.get(field) != entry.get(field) for field in FEED_FIELDS)
+            subscriptions[url] = entry
+    if added or removed:
+        save_daily_limit()
+    if admitted:
+        save_json(FEED_CACHE_FILE, subscriptions, affects_feed=affects_feed)
+    return admitted
+
+
 @job("feed:")
 def refresh_subscription(url: str, force: bool = False):
     """Check one subscription and merge its posts, keeping posts that have left the feed. Not while the
-    daily limit is paused, and its posts aren't saved if they would go past it (see admit_change)."""
+    daily limit is paused, and its posts aren't saved if they would go past it (see apply_change)."""
     with lock:
         if daily_limit.get("paused"):
             return
@@ -786,32 +820,23 @@ def refresh_subscription(url: str, force: bool = False):
         source = known_source(url, old)
         source, fresh = fetch_source(source, url, old, force) if source else detect_source(url)
     except Exception as e:  # keep the old posts; show the error in the subscriptions list
-        with lock:
-            subscriptions[url] = {**old, "error": str(e)[:600], "fetched": time.time()}
-        save_json(FEED_CACHE_FILE, subscriptions, affects_feed=False)
+        failed = time.time()
+        apply_change(url, lambda current: {**current, "error": str(e)[:600], "fetched": failed})
         return
     now = time.time()
-    if fresh is None:  # not modified since last check
-        entry = {**old, "fetched": now, "source": source}
-    else:
-        kept = old.get("items", [])
-        if fresh.get("complete"):  # the source lists everything it has, so posts missing from it are gone
-            current = {post_key(p) for p in fresh["items"]}
-            kept = [p for p in kept if post_key(p) in current]
-        entry = {**old, **fresh, "items": merge_posts(kept, fresh["items"], now), "fetched": now, "source": source}
-    entry.pop("error", None)
-    before, after = {post_key(p) for p in old.get("items", [])}, {post_key(p) for p in entry.get("items", [])}
-    with lock:
-        admitted = admit_change(url, entry.get("title") or url, len(after - before), len(before - after))
-        if admitted:
-            affects_feed = any(old.get(field) != entry.get(field) for field in ("items", "events", "title", "icon"))
-            subscriptions[url] = entry
-    if not admitted:
-        save_daily_limit()
-        return
-    if after != before:
-        save_daily_limit()
-    save_json(FEED_CACHE_FILE, subscriptions, affects_feed=affects_feed)
+
+    def change(current):
+        if fresh is None:  # not modified since last check
+            entry = {**current, "fetched": now, "source": source}
+        else:
+            kept = current.get("items", [])
+            if fresh.get("complete"):  # the source lists everything it has, so posts missing from it are gone
+                listed = {post_key(p) for p in fresh["items"]}
+                kept = [p for p in kept if post_key(p) in listed]
+            entry = {**current, **fresh, "items": merge_posts(kept, fresh["items"], now), "fetched": now, "source": source}
+        entry.pop("error", None)
+        return entry
+    apply_change(url, change)
 
 
 def schedule_subscription(url: str, force: bool = False):
@@ -839,40 +864,28 @@ def load_older(url: str):
         try:
             result = fetch(feed_url)
         except feeds.FeedError as e:
-            with lock:
-                s = subscriptions.get(url)
-                if s is None or s.get("feed_url") != feed_url:
-                    return
-                s["older_error"] = {"error": str(e)[:300], "time": time.time()}
-            save_json(FEED_CACHE_FILE, subscriptions, affects_feed=False)
+            failure = {"error": str(e)[:300], "time": time.time()}
+            apply_change(url, lambda s: {**s, "older_error": failure} if s.get("feed_url") == feed_url else None)
             return
         now = time.time()
-        with lock:
-            s = subscriptions.get(url)
-            if s is None or s.get("feed_url") != feed_url:
-                return
-            known = {post_key(p) for p in s.get("items", [])}
-            added = len({post_key(p) for p in result} - known) if kind == "older" else 0
-            if not admit_change(url, s.get("title") or url, added, 0):
-                blocked = True  # loaded again once you allow it (see schedule_older)
+
+        def change(s):
+            if s.get("feed_url") != feed_url:  # unsubscribed, or its feed changed meanwhile
+                return None
+            entry = {key: value for key, value in s.items() if key != "older_error"}
+            if kind == "older":
+                known = {post_key(p) for p in s.get("items", [])}
+                durations = {post_key(p): p.get("estimated_minutes") for p in result}
+                items = [{**p, "estimated_minutes": durations[post_key(p)]}
+                         if not p.get("estimated_minutes") and durations.get(post_key(p)) else p
+                         for p in s.get("items", [])]
+                entry["items"] = merge_posts(items, [p for p in result if post_key(p) not in known], now)
             else:
-                blocked = False
-                if kind == "older":
-                    durations = {post_key(p): p.get("estimated_minutes") for p in result}
-                    for post in s.get("items", []):
-                        if not post.get("estimated_minutes") and durations.get(post_key(post)):
-                            post["estimated_minutes"] = durations[post_key(post)]
-                    s["items"] = merge_posts(s.get("items", []),
-                                             [p for p in result if post_key(p) not in known], now)
-                else:
-                    s["youtube_playlists"] = result
-                s[kind + "_loaded"] = now
-                s.pop("older_error", None)
-        if added or blocked:
-            save_daily_limit()
-        if blocked:
+                entry["youtube_playlists"] = result
+            entry[kind + "_loaded"] = now
+            return entry
+        if not apply_change(url, change):  # past the daily limit: loaded again once you allow it (see schedule_older)
             return
-        save_json(FEED_CACHE_FILE, subscriptions)
 
 
 def schedule_older(url: str):
@@ -1359,22 +1372,24 @@ def update_video_metadata(video: str):
     """Enrich every copy of a video with its exact date and runtime in one fetch."""
     metadata = feeds.video_metadata(video)
     now = time.time()
-    with lock:
-        for subscription in subscriptions.values():
-            changed_date = False
-            for post in subscription.get("items", []):
-                if post.get("youtube") != video:
-                    continue
-                post["video_metadata_checked"] = now
+
+    def change(s):
+        items, changed_date = [], False
+        for post in s.get("items", []):
+            if post.get("youtube") == video:
+                post = {**post, "video_metadata_checked": now}
                 if metadata.get("estimated_minutes"):
                     post["estimated_minutes"] = metadata["estimated_minutes"]
                 if (post.get("date_approx") or not post.get("published")) and metadata.get("published"):
                     post["published"] = metadata["published"]
                     post.pop("date_approx", None)
                     changed_date = True
-            if changed_date:
-                subscription["items"] = newest_first(subscription["items"])
-    save_json(FEED_CACHE_FILE, subscriptions)
+            items.append(post)
+        return {**s, "items": newest_first(items) if changed_date else items}
+    with lock:
+        having = [url for url, s in subscriptions.items() if any(p.get("youtube") == video for p in s.get("items", []))]
+    for url in having:
+        apply_change(url, change)
 
 
 def schedule_video_metadata(video: str):
