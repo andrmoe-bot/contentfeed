@@ -34,7 +34,7 @@ class PostPageTests(unittest.TestCase):
                                                       "terms": ranking.TERMS}]))
         self.sub = 'https://example.com/feed'
         server.FEEDS_FILE.write_text(self.sub)
-        self.posts = [dict(url=f'https://example.com/{i}', title=f'Part {i}', first_seen=100,
+        self.posts = [dict(url=f'https://example.com/{i}', title=f'Part {i}',
                            published=i * 86400, estimated_minutes=10, media=None) for i in (3, 2, 1)]
         server.subscriptions[self.sub] = {'title': 'Example', 'items': self.posts}
         self.url = self.posts[1]['url']
@@ -106,9 +106,9 @@ class PostPageTests(unittest.TestCase):
 
     def test_subscription_next_up_view_across_series(self):
         s1 = [dict(url=f'https://example.com/s1/{i}', series='S1', episode=[1, i],
-                   title=f'Show 1 Ep {i}', first_seen=100, published=i * 100) for i in (3, 2, 1)]
+                   title=f'Show 1 Ep {i}', published=i * 100) for i in (3, 2, 1)]
         s2 = [dict(url=f'https://example.com/s2/{i}', series='S2', episode=[1, i],
-                   title=f'Show 2 Ep {i}', first_seen=100, published=i * 100) for i in (2, 1)]
+                   title=f'Show 2 Ep {i}', published=i * 100) for i in (2, 1)]
         server.subscriptions[self.sub]['items'] = s1 + s2
 
         page = server.feed('score', 300, subscription_url=self.sub)
@@ -143,7 +143,7 @@ class PostPageTests(unittest.TestCase):
 
     def test_not_next_up_lasts_until_you_open_another_post(self):
         s1 = [dict(url=f'https://example.com/s1/{i}', series='S1', episode=[1, i],
-                   title=f'Show 1 Ep {i}', first_seen=100, published=i * 100) for i in (3, 2, 1)]
+                   title=f'Show 1 Ep {i}', published=i * 100) for i in (3, 2, 1)]
         server.subscriptions[self.sub]['items'] = s1
         next_up = lambda: self.urls(server.feed('score', 300, subscription_url=self.sub)['next_up'])
         server.viewed[s1[2]['url']] = 100  # Ep 1

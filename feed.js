@@ -272,7 +272,7 @@ function card(item) {
     : item.calendar_kind
     ? calendarDate ? `${item.calendar_kind === "event" ? "starts" : "due"} ${relative(calendarDate)}` : "no deadline"
     : item.kind === "link" ? `added ${ago(item.date)}`
-      : item.date_approx ? `about ${ago(item.date)}` : ago(item.date);
+      : item.date == null ? null : item.date_approx ? `about ${ago(item.date)}` : ago(item.date);
   // The video's runtime or the article's reading time, when it is known.
   const length = lengthLabel(item.estimated_minutes);
 

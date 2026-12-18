@@ -82,9 +82,9 @@ class ModeChangeServerTests(unittest.TestCase):
         self.stack.enter_context(patch.object(server, "schedule", return_value=None))
         self.stack.enter_context(patch.object(server, "schedule_subscription", return_value=None))
         self.url = "https://example.com/feed"
-        self.short = {"url": "https://example.com/short", "title": "Short", "first_seen": 1_000_000,
+        self.short = {"url": "https://example.com/short", "title": "Short",
                       "published": 1_000_000, "estimated_minutes": 10, "media": None}
-        self.long = {"url": "https://example.com/long", "title": "Long", "first_seen": 1_000_000,
+        self.long = {"url": "https://example.com/long", "title": "Long",
                      "published": 1_000_000, "estimated_minutes": 120, "media": None}
         server.FEEDS_FILE.write_text(self.url)
         server.subscriptions[self.url] = {"title": "Example", "feed_url": self.url,
@@ -123,7 +123,7 @@ class ModeChangeServerTests(unittest.TestCase):
 
     def test_only_the_latest_viewed_post_is_exempt(self):
         server.subscriptions[self.url]["events"] = [self.dinner(60)]  # Meeting mode in 30 minutes
-        other_long = {"url": "https://example.com/other-long", "title": "Other long", "first_seen": 1_000_000,
+        other_long = {"url": "https://example.com/other-long", "title": "Other long",
                       "published": 1_000_000, "estimated_minutes": 90, "media": None}
         server.subscriptions[self.url]["items"].append(other_long)
         now = time.time()
@@ -177,7 +177,7 @@ class ModeChangeServerTests(unittest.TestCase):
 
     def test_events_are_not_feed_items(self):
         start = time.time() + 5 * 3600  # far enough that both posts fit before the mode changes
-        event = {"url": self.url + "#item=dinner", "title": "Dinner", "first_seen": 1_000_000,
+        event = {"url": self.url + "#item=dinner", "title": "Dinner",
                  "published": start, "calendar_kind": "event", "calendar_start": start,
                  "deadline": start + 3600}
         server.subscriptions[self.url]["events"] = [event]
@@ -189,7 +189,7 @@ class ModeChangeServerTests(unittest.TestCase):
 
     def test_event_post_page_is_not_found(self):
         start = time.time() + 5 * 3600
-        event = {"url": self.url + "#item=dinner", "title": "Dinner", "first_seen": 1_000_000,
+        event = {"url": self.url + "#item=dinner", "title": "Dinner",
                  "published": start, "calendar_kind": "event", "calendar_start": start,
                  "deadline": start + 3600}
         server.subscriptions[self.url]["events"] = [event]
@@ -203,7 +203,7 @@ class ModeChangeServerTests(unittest.TestCase):
 
     def dinner(self, minutes_from_now):
         start = time.time() + minutes_from_now * 60
-        return {"url": self.url + "#item=dinner", "title": "Dinner", "first_seen": 1_000_000,
+        return {"url": self.url + "#item=dinner", "title": "Dinner",
                 "published": start, "calendar_kind": "event", "calendar_start": start, "deadline": start + 3600}
 
     def test_a_busy_event_stops_watching_only_through_a_mode(self):

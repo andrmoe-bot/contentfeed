@@ -39,7 +39,7 @@ class ServerCase(unittest.TestCase):
         self.stack.enter_context(patch.object(server.jellyfin, "login_for", return_value=None))
         self.url = "https://example.com/feed"
         self.post = {"url": "https://example.com/post", "title": "Example",
-                     "first_seen": 1_000_000, "published": 1_000_000, "estimated_minutes": 5}
+                     "published": 1_000_000, "estimated_minutes": 5}
         server.FEEDS_FILE.write_text(self.url)
         server.subscriptions[self.url] = {"title": "Example", "feed_url": self.url,
                                            "items": [self.post], "fetched": 1}

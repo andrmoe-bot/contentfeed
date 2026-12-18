@@ -15,12 +15,11 @@ class TagRuleTests(ServerCase):
         super().setUp()
         now = time.time()
         self.old_video = {"url": "https://www.youtube.com/watch?v=a", "title": "An Old Talk", "youtube": "a",
-                          "description": "About tides", "published": now - 3 * YEAR, "estimated_minutes": 90,
-                          "first_seen": now}
+                          "description": "About tides", "published": now - 3 * YEAR, "estimated_minutes": 90}
         self.new_episode = {"url": "https://example.com/ep.mp3", "title": "New episode", "audio": "https://example.com/ep.mp3",
-                            "description": "", "published": now - 86400, "estimated_minutes": 30, "first_seen": now}
+                            "description": "", "published": now - 86400, "estimated_minutes": 30}
         self.paper = {"url": "https://arxiv.org/abs/1", "title": "A paper", "description": "Tidal models",
-                      "authors": ["Ada Lovelace", "Alan Turing"], "published": None, "first_seen": now, "media": None}
+                      "authors": ["Ada Lovelace", "Alan Turing"], "published": None, "media": None}
         self.posts = [self.old_video, self.new_episode, self.paper]
         server.subscriptions[self.url]["items"] = self.posts
 
@@ -60,8 +59,8 @@ class TagRuleTests(ServerCase):
 
     def test_types_are_the_rankings_media_types(self):
         # Jellyfin, a page's video file and NRK TV are video, as ranking.media_type says; a paper is an article
-        jellyfin = {"url": "https://jf.example/1", "title": "Film", "jellyfin": {"id": "1"}, "published": None, "first_seen": 0}
-        nrk = {"url": "https://tv.nrk.no/serie/x/1", "title": "Episode", "published": None, "first_seen": 0}
+        jellyfin = {"url": "https://jf.example/1", "title": "Film", "jellyfin": {"id": "1"}, "published": None}
+        nrk = {"url": "https://tv.nrk.no/serie/x/1", "title": "Episode", "published": None}
         self.posts += [jellyfin, nrk]
         self.assertEqual(self.tag("type", "is", "video"), 3)
         self.assertEqual(self.tag("type", "is", "article", "white"), 1)
@@ -70,7 +69,7 @@ class TagRuleTests(ServerCase):
     def test_kind_of_recording_from_the_page_cache(self):
         # A radio programme at the National Library, which the feed links to but doesn't say is audio
         radio = {"url": "https://www.nb.no/items/URN:NBN:no-nb_dra_1994-12998P", "title": "Fred på jordi",
-                 "published": None, "first_seen": 0}
+                 "published": None}
         self.posts.append(radio)
         server.cache[radio["url"]] = {"url": radio["url"], "media": "audio"}
         self.assertEqual(self.tag("type", "is", "audio"), 2)
@@ -78,7 +77,7 @@ class TagRuleTests(ServerCase):
 
     def test_a_type_not_known_yet_meets_no_rule(self):
         # Like a length not known yet: neither "is" nor "isn't" any type
-        radio = {"url": "https://www.nb.no/items/URN:NBN:no-nb_dra_2", "title": "Radio", "published": None, "first_seen": 0}
+        radio = {"url": "https://www.nb.no/items/URN:NBN:no-nb_dra_2", "title": "Radio", "published": None}
         self.posts.append(radio)
         self.tag("type", "isnt", "video")
         self.tag("type", "is", "article")
