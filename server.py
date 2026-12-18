@@ -353,6 +353,8 @@ def fetch_metadata(url: str) -> dict:
                 if parser.video and not parser.video.startswith("blob:"):
                     item["media"] = "video"
                 item["site"] = m.get("og:site_name") or ""
+                if published := pages.meta_date(parser):  # for a subscription's post whose source has none
+                    item["published"] = published
                 item["icon"] = urljoin(final_url, parser.icon or "/favicon.ico")
         item.setdefault("media", "audio" if item.get("audio") else None)  # checked (see ranking.media_type)
     except Exception as e:  # network errors, bad encodings, etc. — still show the link
@@ -2081,13 +2083,16 @@ def with_page_details(post: dict, page: dict) -> dict:
 def sub_post(s: dict, post: dict) -> dict:
     """A subscription's post with what was fetched about its page (see fetch_metadata) where it helps: for
     a list of links all that it doesn't say (see with_page_details), for others what recording it is,
-    if any ("media", see ranking.media_type), which a feed seldom says. For a page without a feed, the
+    if any ("media", see ranking.media_type), which a feed seldom says, and the date its page states where
+    the source gave none or only an approximate one (date_approx). For a page without a feed, the
     length too: its posts' own were read with the page's list of them (see pages.read_post), its page's
     fetch is the fuller one, which reads a video file's length, and is what refreshing it renews. Call
     with lock held."""
     page = cache.get(post["url"], {})
     if s.get("source") == "list":
         return with_page_details(post, page)
+    if page.get("published") and (not post.get("published") or post.get("date_approx")):
+        post = {key: value for key, value in post.items() if key != "date_approx"} | {"published": page["published"]}
     if (s.get("source") == "page" or s.get("page")) and page.get("estimated_minutes"):
         post = {**post, "estimated_minutes": page["estimated_minutes"]}
     return {**post, "media": page["media"]} if "media" in page and not post.get("media") else post
