@@ -484,18 +484,96 @@ def job(prefix: str):
             finally:
                 with lock:
                     pending.discard(prefix + arg)
+                    ended = [b for b in batches if b.ended()]
+                for batch in ended:
+                    batch.finish()
         run.key = lambda arg: prefix + arg
         return run
     return wrap
 
 
-def submit_once(work, arg, *args, unless=None, site: str | None = None) -> bool:
+class Batch:
+    """Jobs queued together, such as a full refresh's fetches (see submit_once): how many are done, a way
+    to drop those still waiting, and what to do once none is left. A job that was already pending when
+    the batch asked for it is waited for, but isn't the batch's to drop.
+
+    Submit its jobs, then seal it: on_done(batch) runs once, in the thread that ends its last job (or
+    in the one that seals or cancels it, if none is left then)."""
+
+    def __init__(self, on_done=None):
+        self.keys: set[str] = set()  # every job it waits for
+        self.own: set[str] = set()  # those it queued, which cancel drops while they wait
+        self.dropped: set[str] = set()
+        self.sealed = self.cancelled = self.finished = False
+        self.on_done = on_done
+        self.done_event = threading.Event()
+
+    def progress(self) -> tuple[int, int]:
+        """(jobs done, jobs in it); dropped ones aren't done. Call with lock held."""
+        return sum(k not in pending and k not in self.dropped for k in self.keys), len(self.keys)
+
+    def ended(self) -> bool:
+        """Whether it's sealed, none of its jobs is left and on_done hasn't run. Call with lock held."""
+        return self.sealed and not self.finished and not any(k in pending for k in self.keys)
+
+    def seal(self):
+        """No more jobs: on_done runs once those submitted are done."""
+        with lock:
+            self.sealed = True
+            batches.append(self)
+            ended = self.ended()
+        if ended:
+            self.finish()
+
+    def cancel(self):
+        """Drop its jobs still waiting in the site queues; those already done or running stay so."""
+        with lock:
+            self.cancelled = True
+            for queue in site_queues.values():
+                waiting = [job for job in queue if job[0].key(job[1]) in self.own]
+                for job in waiting:
+                    queue.remove(job)
+                    key = job[0].key(job[1])
+                    pending.discard(key)
+                    self.dropped.add(key)
+            ended = self.ended()
+        if ended:
+            self.finish()
+
+    def finish(self):
+        with lock:
+            if self.finished:
+                return
+            self.finished = True
+            if self in batches:
+                batches.remove(self)
+        try:
+            if self.on_done:
+                self.on_done(self)
+        finally:
+            self.done_event.set()
+
+    def wait(self, timeout: float | None = None) -> bool:
+        return self.done_event.wait(timeout)
+
+
+batches: list[Batch] = []  # sealed batches whose on_done hasn't run
+
+
+def submit_once(work, arg, *args, unless=None, site: str | None = None, batch: Batch | None = None) -> bool:
     """Queue a job unless it's already pending or unless() (called with lock held) is true. With a
-    site, the job waits in that site's queue (see site_queues) instead of the shared executor."""
+    site, the job waits in that site's queue (see site_queues) instead of the shared executor. With a
+    batch, the batch waits for it, even if it was already pending."""
     key = work.key(arg)
     with lock:
-        if key in pending or (unless is not None and unless()):
+        if unless is not None and unless():
             return False
+        if batch is not None:
+            batch.keys.add(key)
+        if key in pending:
+            return False
+        if batch is not None:
+            batch.own.add(key)
         pending.add(key)
         if site is not None:
             queue = site_queues.get(site)
@@ -545,8 +623,8 @@ def refresh(url: str):
     save_json(CACHE_FILE, cache)
 
 
-def schedule(url: str, force: bool = False):
-    submit_once(refresh, url, unless=lambda: url in cache and not force, site=urlparse(url).netloc.lower())
+def schedule(url: str, force: bool = False, batch: Batch | None = None):
+    submit_once(refresh, url, unless=lambda: url in cache and not force, site=urlparse(url).netloc.lower(), batch=batch)
 
 
 def post_key(post: dict) -> str:
@@ -1238,23 +1316,32 @@ def shown_details(s: dict, post: dict) -> dict:
 def full_refresh_subscription(url: str):
     """Check a subscription for new posts, then fetch every post's details again (see details_key), even
     those it has, so details saved by older versions or from a page that has changed are replaced. Its
-    progress and, once done, what changed are in full_refreshes."""
+    progress and, once done, what changed are in full_refreshes; its fetches are a Batch, which says
+    when they're done (see finish_full_refresh)."""
     with lock:
         s = subscriptions.get(url, {})
         before = {p["url"]: shown_details(s, p) for p in s.get("items", [])}
-        full_refreshes[url] = {"started": time.time(), "phase": "feed", "keys": [], "before": before}
+        run = full_refreshes[url] = {"started": time.time(), "phase": "feed", "before": before,
+                                     "batch": Batch(on_done=lambda batch: finish_full_refresh(url, run))}
     try:
         run_now(refresh_subscription, url, True)
         with lock:
             s = subscriptions.get(url, {})
             keys = list(dict.fromkeys(k for p in s.get("items", [])
                                       if (k := details_key({**p, "kind": "subscription"})) is not None))
-            full_refreshes[url].update(phase="details", keys=keys)
+            run["phase"] = "details"
         for key in keys:
-            schedule_details(key, force=True)
+            schedule_details(key, force=True, batch=run["batch"])
+        run["batch"].seal()
     except Exception as e:  # say it stopped, rather than seem under way forever
         with lock:
-            full_refreshes[url].update(phase="done", finished=time.time(), error=str(e)[:300])
+            run.update(phase="done", finished=time.time(), error=str(e)[:300])
+
+
+def finish_full_refresh(url: str, run: dict):
+    """Once a full refresh's fetches are done: say what changed (see refresh_summary)."""
+    with lock:
+        run.update(phase="done", finished=time.time(), summary=refresh_summary(subscriptions.get(url, {}), run["before"]))
 
 
 def full_refresh_status(url: str) -> dict | None:
@@ -1264,11 +1351,9 @@ def full_refresh_status(url: str) -> dict | None:
     run = full_refreshes.get(url)
     if run is None:
         return None
-    if run["phase"] == "details" and not any(k in pending for k in run["keys"]):
-        run.update(phase="done", finished=time.time(), summary=refresh_summary(subscriptions.get(url, {}), run["before"]))
-    done = sum(k not in pending for k in run["keys"])
+    done, total = run["batch"].progress()
     return {"phase": run["phase"], "started": run["started"], "finished": run.get("finished"),
-            "done": done, "total": len(run["keys"]), "summary": run.get("summary"), "error": run.get("error")}
+            "done": done, "total": total, "summary": run.get("summary"), "error": run.get("error")}
 
 
 def refresh_summary(s: dict, before: dict) -> dict:
@@ -1377,8 +1462,8 @@ def update_video_metadata(video: str):
     save_json(FEED_CACHE_FILE, subscriptions)
 
 
-def schedule_video_metadata(video: str):
-    submit_once(update_video_metadata, video, site="www.youtube.com")
+def schedule_video_metadata(video: str, batch: Batch | None = None):
+    submit_once(update_video_metadata, video, site="www.youtube.com", batch=batch)
 
 
 def set_not_next_up(url: str) -> bool:
@@ -2023,12 +2108,14 @@ def details_job(post: dict, cached: dict) -> tuple[str, float] | None:
     return key, checked
 
 
-def schedule_details(key: str, force: bool = False):
-    """Queue the fetch of a post's details by its job key (see details_key); with force, even if fetched."""
+def schedule_details(key: str, force: bool = False, batch: Batch | None = None):
+    """Queue the fetch of a post's details by its job key (see details_key); with force, even if fetched.
+    With a batch, as one of its jobs (see Batch)."""
+    extra = {"batch": batch} if batch is not None else {}
     if key.startswith("video:"):
-        schedule_video_metadata(key.removeprefix("video:"))
+        schedule_video_metadata(key.removeprefix("video:"), **extra)
     else:
-        schedule(key, force=force)
+        schedule(key, force=force, **extra)
 
 
 def enrichment_key(post: dict, cached: dict, pending_keys: set, now: float) -> str | None:
