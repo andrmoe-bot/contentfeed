@@ -326,13 +326,6 @@ function render() {
   renderList(feedEl, items, "feed");
 }
 
-// A length in minutes as "5 min" or "2 h 5 min", or null when it isn't known.
-function lengthLabel(estimated) {
-  const minutes = estimated > 0 ? Math.max(1, Math.round(estimated)) : null;
-  return minutes == null ? null
-    : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
-}
-
 // One row of the subscription's Series view: a picture (its first part's), the series' name, which opens its first part's page (the series
 // in order), a link to its own page elsewhere, if it has one, how much of it you've opened and its next up part.
 function seriesRow(s) {
@@ -819,7 +812,12 @@ function showPost(data) {
 // posts is "all" to show the subscription's posts in their new order, "more" to add the ones not
 // shown yet, or "none" to keep the posts shown and only update the header.
 let subPollTimer;
+let subWasRefreshing = false;  // whether the last answer had a full refresh under way, to redraw its posts when it ends
 function showSubscription(data, posts = "all") {
+  // Checks keep the cards shown as they were (see refreshCards), but once a full refresh you watched is
+  // done, the posts are shown again, with the details it fetched.
+  if (posts === "none" && subWasRefreshing && data.subscription && !refreshing(data.subscription)) posts = "all";
+  subWasRefreshing = !!data.subscription && refreshing(data.subscription);
   subData = posts === "none" ? { ...data, next_up: subData?.next_up || [], incomplete: subData?.incomplete || [] } : data;
   const sub = data.subscription;
   if (sub) {
@@ -838,9 +836,9 @@ function showSubscription(data, posts = "all") {
     document.getElementById("subscription-manage").replaceChildren(...[addr, mediaTypeDetails(sub),
       sub.older === "loading" ? el("div", { class: "addr" }, "Loading older videos…") : null,
       sub.older_error ? el("div", { class: "error" }, `${sub.older_error[0].toUpperCase()}${sub.older_error.slice(1)}; trying again later.`) : null,
-      controls.folderForm, controls.tagForm, controls.actions].filter(Boolean));
+      controls.folderForm, controls.tagForm, controls.actions, controls.refreshStatus].filter(Boolean));
     clearTimeout(subPollTimer);
-    if (sub.checking || sub.older === "loading") subPollTimer = setTimeout(() => load(), 2000);
+    if (sub.checking || sub.older === "loading" || refreshing(sub)) subPollTimer = setTimeout(() => load(), 2000);
     const stats = [
       ["Posts", sub.posts, "all"],
       ["Next up", sub.next_up, "next-up"],

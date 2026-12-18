@@ -818,6 +818,7 @@ def subscription_status() -> list[dict]:
                 "older": "loading" if "older:" + url in pending else "loaded" if s.get("older_loaded") else None,
                 "older_error": s.get("older_error", {}).get("error"),
                 "checking": "feed:" + url in pending,
+                "full_refresh": full_refresh_status(url),
             })
     return status
 
@@ -1033,6 +1034,87 @@ def check_subscription(url: str) -> bool:
     if url not in read_entries(FEEDS_FILE):
         return False
     run_now(refresh_subscription, url, True)
+    return True
+
+
+# Full refreshes of subscriptions, by their url, while under way and after (until the next one or a restart):
+# {"started", "phase": "feed", "details" or "done", "keys": the details' fetches, "before": each post's
+# details before, "summary" once done (see refresh_summary)}.
+full_refreshes: dict[str, dict] = {}
+
+
+def shown_details(s: dict, post: dict) -> dict:
+    """A subscription's post's length and media type as the feed has them (see build_items), to compare
+    before and after a full refresh. Call with lock held."""
+    item = sub_post(s, post)
+    minutes = item.get("estimated_minutes") or cache.get(post["url"], {}).get("estimated_minutes")
+    return {"minutes": minutes, "media": ranking.media_type({**item, "estimated_minutes": minutes}),
+            "missing": missing_details({**item, "estimated_minutes": minutes})}
+
+
+@job("full:")
+def full_refresh_subscription(url: str):
+    """Check a subscription for new posts, then fetch every post's details again (see details_key), even
+    those it has, so details saved by older versions or from a page that has changed are replaced. Its
+    progress and, once done, what changed are in full_refreshes."""
+    with lock:
+        s = subscriptions.get(url, {})
+        before = {p["url"]: shown_details(s, p) for p in s.get("items", [])}
+        full_refreshes[url] = {"started": time.time(), "phase": "feed", "keys": [], "before": before}
+    try:
+        run_now(refresh_subscription, url, True)
+        with lock:
+            s = subscriptions.get(url, {})
+            keys = list(dict.fromkeys(k for p in s.get("items", [])
+                                      if (k := details_key({**p, "kind": "subscription"})) is not None))
+            full_refreshes[url].update(phase="details", keys=keys)
+        for key in keys:
+            schedule_details(key, force=True)
+    except Exception as e:  # say it stopped, rather than seem under way forever
+        with lock:
+            full_refreshes[url].update(phase="done", finished=time.time(), error=str(e)[:300])
+
+
+def full_refresh_status(url: str) -> dict | None:
+    """A subscription's full refresh as the page shows it: its phase, how many of its posts' fetches are
+    done, and once all are, what changed (see refresh_summary). None if there hasn't been one. Call with
+    lock held."""
+    run = full_refreshes.get(url)
+    if run is None:
+        return None
+    if run["phase"] == "details" and not any(k in pending for k in run["keys"]):
+        run.update(phase="done", finished=time.time(), summary=refresh_summary(subscriptions.get(url, {}), run["before"]))
+    done = sum(k not in pending for k in run["keys"])
+    return {"phase": run["phase"], "started": run["started"], "finished": run.get("finished"),
+            "done": done, "total": len(run["keys"]), "summary": run.get("summary"), "error": run.get("error")}
+
+
+def refresh_summary(s: dict, before: dict) -> dict:
+    """What a full refresh changed: the posts that are new, those whose length or media type changed (each
+    with its title and details before and after), and how many still miss details or failed to fetch.
+    Call with lock held."""
+    changed, new, failed = [], 0, 0
+    for p in s.get("items", []):
+        after = shown_details(s, p)
+        old = before.get(p["url"])
+        if cache.get(p["url"], {}).get("error"):
+            failed += 1
+        if old is None:
+            new += 1
+        elif (old["minutes"], old["media"]) != (after["minutes"], after["media"]):
+            changed.append({"url": p["url"], "title": p.get("title") or p["url"], "before": old, "after": after})
+    return {"new": new, "changed": changed, "failed": failed,
+            "missing": sum(shown_details(s, p)["missing"] for p in s.get("items", []))}
+
+
+def start_full_refresh(url: str) -> bool:
+    """Start a subscription's full refresh (see full_refresh_subscription) unless one is under way."""
+    if url not in read_entries(FEEDS_FILE):
+        return False
+    with lock:
+        if url in full_refreshes and full_refresh_status(url)["phase"] != "done":
+            return True
+    submit_once(full_refresh_subscription, url)
     return True
 
 
@@ -1731,18 +1813,38 @@ def missing_details(post: dict) -> bool:
     return not post.get("estimated_minutes") or bool(post.get("date_approx")) or ranking.media_type(post) is None
 
 
+def details_key(post: dict) -> str | None:
+    """The job key that fetches a post's details: its video's for a subscription's YouTube video, else its
+    page's. None if its details can't be fetched: Tasks, Jellyfin, Audiobookshelf and Google Scholar posts
+    (see missing_details), and a podcast episode, whose page's text would give a reading time; an audio file
+    that is the post's own address is fetched, though, for the length in its header."""
+    if post.get("calendar_kind") or post.get("jellyfin") or post.get("audiobookshelf") or post.get("scholar"):
+        return None
+    if post.get("audio") and post["audio"] != post["url"]:
+        return None
+    video = post.get("youtube") if post.get("kind") == "subscription" else None
+    return "video:" + video if video else post["url"]
+
+
 def details_job(post: dict, cached: dict) -> tuple[str, float] | None:
     """For a post whose length, exact date or media type is missing and can be fetched: (the fetch's job
     key, when it was last fetched, or 0 if never). None for a complete post, or one whose details can't be
-    fetched (see missing_details). A podcast episode's page isn't fetched either, since its text would
-    give a reading time, but an audio file that is the post's own address is, for the length in its header."""
-    if not missing_details(post) or (post.get("audio") and post["audio"] != post["url"]):
+    fetched (see details_key)."""
+    key = details_key(post) if missing_details(post) else None
+    if key is None:
         return None
-    video = post.get("youtube") if post.get("kind") == "subscription" else None
     metadata = cached.get(post["url"], {})
-    checked = post.get("video_metadata_checked", 0) if video else (
+    checked = post.get("video_metadata_checked", 0) if key.startswith("video:") else (
         metadata.get("fetched", 0) if metadata.get("length_version") == 1 else 0)
-    return ("video:" + video if video else post["url"]), checked
+    return key, checked
+
+
+def schedule_details(key: str, force: bool = False):
+    """Queue the fetch of a post's details by its job key (see details_key); with force, even if fetched."""
+    if key.startswith("video:"):
+        schedule_video_metadata(key.removeprefix("video:"))
+    else:
+        schedule(key, force=force)
 
 
 def enrichment_key(post: dict, cached: dict, pending_keys: set, now: float) -> str | None:
@@ -1769,10 +1871,7 @@ def enrich_posts(ranked: list[dict]):
         if key is None or key in seen:
             continue
         seen.add(key)
-        if key.startswith("video:"):
-            schedule_video_metadata(key.removeprefix("video:"))
-        else:
-            schedule(post["url"], force=True)
+        schedule_details(key, force=True)
 
 
 ARXIV_AUTHOR_TITLE = re.compile(r"^(.+?)(?:'s articles)? on arXiv$")
@@ -2585,6 +2684,7 @@ POST_APIS = {
     "/api/folders": folders_api,
     "/api/subscriptions/remove": lambda body: with_status(unsubscribe(str(body.get("url", "")))),
     "/api/subscriptions/check": lambda body: with_status(check_subscription(str(body.get("url", "")))),
+    "/api/subscriptions/full-refresh": lambda body: with_status(start_full_refresh(str(body.get("url", "")))),
     "/api/subscriptions/tag": tag_posts_api,
     "/api/subscriptions/untag": untag_posts_api,
     "/api/viewed": lambda body: ok(set_viewed(str(body.get("url", "")))),
