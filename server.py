@@ -969,9 +969,7 @@ def subscription_status() -> list[dict]:
             dates = [date for date in map(post_date, items) if date]
             states = [view_state(u) for u in {p["url"] for p in s.get("items", [])}]
             next_up_count = sum(1 for p in s.get("items", []) if p["url"] in next_up_map)
-            missing = sum(missing_details({**p, "estimated_minutes": p.get("estimated_minutes")
-                                           or cache.get(p["url"], {}).get("estimated_minutes")})
-                          for p in items)
+            missing = sum(map(missing_details, items))
             status.append({
                 "url": url,
                 "href": f"/lists/{linklists.name_of(url)}" if linklists.name_of(url) else url,  # where to open it
@@ -1229,9 +1227,8 @@ def shown_details(s: dict, post: dict) -> dict:
     """A subscription's post's length and media type as the feed has them (see build_items), to compare
     before and after a full refresh. Call with lock held."""
     item = sub_post(s, post)
-    minutes = item.get("estimated_minutes") or cache.get(post["url"], {}).get("estimated_minutes")
-    return {"minutes": minutes, "media": ranking.media_type({**item, "estimated_minutes": minutes}),
-            "missing": missing_details({**item, "estimated_minutes": minutes})}
+    return {"minutes": item.get("estimated_minutes"), "media": ranking.media_type(item),
+            "missing": missing_details(item)}
 
 
 @job("full:")
@@ -2075,34 +2072,41 @@ def paper_reason(s: dict, sub_url: str) -> dict | None:
     return None
 
 
-def with_page_details(post: dict, page: dict) -> dict:
-    """A post from a list of links, with what its page says (fetched as a link's is, see fetch_metadata)
-    where the list doesn't say it, such as all but the title in a plain list."""
-    details = {field: page[field] for field in ("description", "image", "published", "audio")
-               if page.get(field) and not post.get(field)}
-    if "media" in page and not post.get("media"):  # None too: its page was read and it isn't a recording
-        details["media"] = page["media"]
-    if page.get("title") and post.get("title") in (None, post["url"]):
-        details["title"] = page["title"]
-    return {**post, **details}
+def resolve(s: dict, post: dict, page: dict) -> dict:
+    """A subscription's post as the feed shows it: what its source said (post) and what its own page said
+    (page, as fetch_metadata saves it), combined by one rule for each field. The source's word wins
+    where it says something; the page fills in what it doesn't:
+      title                  the page's if the source gave none, or only the address
+      description, image,    the page's if the source gave none, such as all but the title in a plain
+      audio                  list of links
+      published              the page's if the source gave none, or only an approximate one (date_approx)
+      media                  the page's if the source didn't say (None too: its page was read and it
+                             isn't a recording, see ranking.media_type), which a feed seldom does
+      estimated_minutes      the page's if the source gave none. For a page without a feed the page's
+                             wins: its posts' own were read with the page's list of them (see
+                             pages.read_post), its page's fetch is the fuller one, which reads a video
+                             file's length, and is what refreshing it renews."""
+    out = dict(post)
+    for field in ("description", "image", "audio"):
+        if page.get(field) and not post.get(field):
+            out[field] = page[field]
+    if page.get("title") and post.get("title") in (None, "", post["url"]):
+        out["title"] = page["title"]
+    if page.get("published") and (not post.get("published") or post.get("date_approx")):
+        out["published"] = page["published"]
+        out.pop("date_approx", None)
+    if "media" in page and not post.get("media"):
+        out["media"] = page["media"]
+    page_first = s.get("source") == "page" or s.get("page")
+    if page.get("estimated_minutes") and (page_first or not post.get("estimated_minutes")):
+        out["estimated_minutes"] = page["estimated_minutes"]
+    return out
 
 
 def sub_post(s: dict, post: dict) -> dict:
-    """A subscription's post with what was fetched about its page (see fetch_metadata) where it helps: for
-    a list of links all that it doesn't say (see with_page_details), for others what recording it is,
-    if any ("media", see ranking.media_type), which a feed seldom says, and the date its page states where
-    the source gave none or only an approximate one (date_approx). For a page without a feed, the
-    length too: its posts' own were read with the page's list of them (see pages.read_post), its page's
-    fetch is the fuller one, which reads a video file's length, and is what refreshing it renews. Call
-    with lock held."""
-    page = cache.get(post["url"], {})
-    if s.get("source") == "list":
-        return with_page_details(post, page)
-    if page.get("published") and (not post.get("published") or post.get("date_approx")):
-        post = {key: value for key, value in post.items() if key != "date_approx"} | {"published": page["published"]}
-    if (s.get("source") == "page" or s.get("page")) and page.get("estimated_minutes"):
-        post = {**post, "estimated_minutes": page["estimated_minutes"]}
-    return {**post, "media": page["media"]} if "media" in page and not post.get("media") else post
+    """A subscription's post as the feed shows it, with what was fetched about its page (see resolve).
+    Call with lock held."""
+    return resolve(s, post, cache.get(post["url"], {}))
 
 
 def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[dict], list[str]]:
@@ -2138,7 +2142,6 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
             post = sub_post(s, post)
             items.append({
                 **post,
-                "estimated_minutes": post.get("estimated_minutes") or cache.get(post["url"], {}).get("estimated_minutes"),
                 "kind": "subscription", "folder": folder_of.get(sub_url),
                 "feed": s["title"], "icon": s.get("icon"),
                 "domain": domain(post["url"]),

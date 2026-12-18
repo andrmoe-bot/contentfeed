@@ -57,7 +57,7 @@ class SubPostTest(unittest.TestCase):
         server.cache[self.URL] = {"url": self.URL, "media": "audio", "title": "From the page"}
         post = server.sub_post({"source": "feed"}, {"url": self.URL, "title": "From the feed"})
         self.assertEqual(ranking.media_type(post), "audio")
-        self.assertEqual(post["title"], "From the feed")  # only the kind is taken from the page
+        self.assertEqual(post["title"], "From the feed")  # what the feed says wins
 
     def test_what_the_feed_says_wins(self):
         server.cache[self.URL] = {"url": self.URL, "media": "audio"}
