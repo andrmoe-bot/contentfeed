@@ -13,6 +13,8 @@ from unittest.mock import patch
 import ranking
 import server
 
+REAL_SCHEDULE = server.schedule  # ServerCase replaces it; tests that run fetches use it
+
 
 class ServerCase(unittest.TestCase):
     """A server with one subscription, of one post that has its details."""
@@ -607,14 +609,18 @@ class FullRefreshTests(ServerCase):
         self.stack.enter_context(patch.object(server, "fetch_source", return_value=("feed", None)))
 
     def test_fetches_details_it_has_and_says_what_changed(self):
-        server.full_refresh_subscription(self.url)
-        server.schedule.assert_called_once_with(self.post["url"], force=True)
-        server.pending.add(self.post["url"])  # the fetch is under way
-        with server.lock:
-            status = server.full_refresh_status(self.url)
-        self.assertEqual((status["phase"], status["done"], status["total"]), ("details", 0, 1))
-        server.cache[self.post["url"]] = {**server.cache[self.post["url"]], "estimated_minutes": 229, "media": "video"}
-        server.pending.discard(self.post["url"])
+        release = threading.Event()
+
+        def fetch(url):
+            release.wait(5)
+            return {"url": url, "fetched": 2, "length_version": 1, "estimated_minutes": 229, "media": "video"}
+        with patch.object(server, "schedule", REAL_SCHEDULE), patch.object(server, "fetch_metadata", side_effect=fetch):
+            server.full_refresh_subscription(self.url)
+            with server.lock:
+                status = server.full_refresh_status(self.url)
+            self.assertEqual((status["phase"], status["done"], status["total"]), ("details", 0, 1))
+            release.set()
+            self.assertTrue(server.full_refreshes[self.url]["batch"].wait(5))
         with server.lock:
             status = server.full_refresh_status(self.url)
         self.assertEqual((status["phase"], status["done"]), ("done", 1))
