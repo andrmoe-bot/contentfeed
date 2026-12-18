@@ -10,6 +10,7 @@ import feeds
 import pages
 import ranking
 import server
+import test_content_length
 
 
 def ts(*args):
@@ -199,3 +200,79 @@ class VideoPagePostTests(unittest.TestCase):
             self.assertIsNone(pages.read_post(post)["estimated_minutes"])
         with mock.patch.object(pages, "open_url", return_value=FakeResponse(url, html.replace("og:video", "og:audio"))):
             self.assertEqual(pages.read_post(post)["estimated_minutes"], 1)
+
+
+class PageAudioFileTests(unittest.TestCase):
+    PAGE = "https://pod.example/episodes/12"
+    FILE = "https://cdn.example/ep12.mp3"
+
+    def fetch(self, html, file=b"", ctype="audio/mpeg"):
+        """fetch_metadata of PAGE, whose audio file, at any address, is file served as ctype."""
+        self.opened = []
+
+        def open_url(url, accept, headers=None):
+            self.opened.append(url)
+            if url == self.PAGE:
+                return test_content_length.Response(html.encode(), "text/html; charset=utf-8", url)
+            start, end = map(int, headers["Range"].removeprefix("bytes=").split("-"))
+            resp = test_content_length.Response(file[start:end + 1], ctype, url, 206)
+            resp.headers["Content-Range"] = f"bytes {start}-{min(end, len(file) - 1)}/{len(file)}"
+            return resp
+        with mock.patch.object(server.feeds, "open_url", side_effect=open_url):
+            return server.fetch_metadata(self.PAGE)
+
+    def mp3(self, seconds):
+        return mp3_head() + bytes(128000 // 8 * seconds)  # at 128 kbit/s
+
+    def test_each_place_a_page_names_its_audio_file(self):
+        notes = "<p>" + "word " * 1000 + "</p>"  # show notes, whose reading time must not count
+        for head in (f'<meta property="og:audio" content="{self.FILE}">',
+                     f'<meta property="og:audio:secure_url" content="{self.FILE}">',
+                     '<audio controls><source src="/ep12.mp3" type="audio/mpeg"></audio>',
+                     '<script type="application/ld+json">{"@type": "PodcastEpisode", "associatedMedia": '
+                     f'{{"@type": "MediaObject", "contentUrl": "{self.FILE}"}}}}</script>',
+                     '<script type="application/ld+json">[{"@type": "WebPage"}, {"@type": "AudioObject", '
+                     f'"contentUrl": "{self.FILE}"}}]</script>'):
+            with self.subTest(head=head):
+                result = self.fetch(head + notes, self.mp3(600))
+                self.assertAlmostEqual(result["estimated_minutes"], 10, places=1)
+                self.assertEqual(result["media"], "audio")
+                self.assertTrue(result["audio"].endswith("/ep12.mp3"))
+                self.assertEqual(ranking.media_type(result), "audio")
+
+    def test_an_m4a_file_is_read_by_its_header(self):
+        result = self.fetch(f'<audio src="{self.FILE}"></audio>', test_content_length.mp4_file(1500), "audio/mp4")
+        self.assertAlmostEqual(result["estimated_minutes"], 25)
+
+    def test_a_length_the_page_states_is_used_without_reading_the_file(self):
+        html = (f'<meta property="og:audio" content="{self.FILE}">'
+                '<script type="application/ld+json">{"@type": "PodcastEpisode", "duration": "PT45M"}</script>')
+        result = self.fetch(html)
+        self.assertEqual(result["estimated_minutes"], 45)
+        self.assertEqual(self.opened, [self.PAGE])
+
+    def test_a_file_that_cant_be_read_leaves_the_length_empty(self):
+        notes = "<p>" + "word " * 1000 + "</p>"
+        for file, ctype in ((b"<html>not found</html>", "text/html"), (bytes(500), "audio/ogg")):
+            with self.subTest(ctype=ctype):
+                result = self.fetch(f'<audio src="{self.FILE}"></audio>' + notes, file, ctype)
+                self.assertIsNone(result["estimated_minutes"])
+                self.assertEqual(result["media"], "audio")
+
+    def test_a_page_without_an_audio_file_is_unchanged(self):
+        for html in ("<p>" + "word " * 1000 + "</p>",
+                     '<script type="application/ld+json">{"@type": "VideoObject", "contentUrl": "x.mp4"}</script>'
+                     "<p>" + "word " * 1000 + "</p>",
+                     '<audio src="blob:https://pod.example/1"></audio><p>' + "word " * 1000 + "</p>"):
+            with self.subTest(html=html[:40]):
+                result = self.fetch(html)
+                self.assertEqual(result["estimated_minutes"], 5)
+                self.assertIsNone(result["media"])
+                self.assertNotIn("audio", result)
+                self.assertEqual(self.opened, [self.PAGE])
+
+    def test_a_video_file_wins_over_an_audio_file(self):
+        html = f'<video src="https://cdn.example/v.mp4"></video><audio src="{self.FILE}"></audio>'
+        result = self.fetch(html, test_content_length.mp4_file(120), "video/mp4")
+        self.assertEqual((result["estimated_minutes"], result["media"]), (2, "video"))
+        self.assertNotIn("audio", result)

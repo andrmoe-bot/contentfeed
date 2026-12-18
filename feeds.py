@@ -103,7 +103,8 @@ def arxiv_abs(link: str) -> str:
 
 
 class MetaParser(HTMLParser):
-    """A page's title, icon, <meta> tags, first <time datetime>, first <video> file, JSON-LD data and the start of its text."""
+    """A page's title, icon, <meta> tags, first <time datetime>, first <video> and <audio> files, JSON-LD data and
+    the start of its text."""
 
     MAX_TEXT = 20_000
 
@@ -113,7 +114,8 @@ class MetaParser(HTMLParser):
         self.icon: str | None = None
         self.time: str | None = None
         self.video: str | None = None  # the src of the first <video>, or of a <source> in it
-        self._in_video = False
+        self.audio: str | None = None  # the same for <audio>
+        self._in_media = None  # "video" or "audio" while inside one
         self.json_ld: list[str] = []
         self._in = None  # "title", "json_ld", "script" or "style" while inside one
         self.title = ""
@@ -137,17 +139,18 @@ class MetaParser(HTMLParser):
             self._in = tag
         elif tag == "time" and a.get("datetime") and not self.time:
             self.time = a["datetime"]
-        elif tag == "video":
-            self._in_video = True
-            self.video = self.video or a.get("src") or None
-        elif tag == "source" and self._in_video and not self.video:
-            self.video = a.get("src") or None
+        elif tag in ("video", "audio"):
+            self._in_media = tag
+            if not getattr(self, tag):
+                setattr(self, tag, a.get("src") or None)
+        elif tag == "source" and self._in_media and not getattr(self, self._in_media):
+            setattr(self, self._in_media, a.get("src") or None)
 
     def handle_endtag(self, tag):
         if tag in ("title", "script", "style"):
             self._in = None
-        elif tag == "video":
-            self._in_video = False
+        elif tag == self._in_media:
+            self._in_media = None
 
     def handle_data(self, data):
         if self._in == "title":

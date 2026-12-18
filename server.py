@@ -230,6 +230,70 @@ def video_file_minutes(url: str) -> float | None:
         return None
 
 
+def file_size(resp) -> int:
+    """A file's whole size from a response to a range of it, or to all of it: 0 if not given."""
+    total = (resp.headers.get("Content-Range") or "").rpartition("/")[2]
+    return int(total) if total.isdigit() else int(resp.headers.get("Content-Length") or 0)
+
+
+def json_ld_audio(blocks: list[str]) -> str | None:
+    """The audio file in a page's JSON-LD: an AudioObject's contentUrl, or that of a PodcastEpisode's or
+    RadioEpisode's associatedMedia."""
+    def find(obj, of_episode=False):
+        if isinstance(obj, list):
+            return next(filter(None, (find(value, of_episode) for value in obj)), None)
+        if not isinstance(obj, dict):
+            return None
+        kinds = obj.get("@type")
+        kinds = set(kinds) if isinstance(kinds, list) else {kinds}
+        if ("AudioObject" in kinds or of_episode) and isinstance(obj.get("contentUrl"), str):
+            return obj["contentUrl"]
+        episode = bool(kinds & {"PodcastEpisode", "RadioEpisode"})
+        return next(filter(None, (find(value, episode and key == "associatedMedia") for key, value in obj.items())),
+                    None)
+    for block in blocks:
+        try:
+            if url := find(json.loads(block)):
+                return url
+        except (ValueError, TypeError):
+            pass
+    return None
+
+
+def page_audio_file(parser: feeds.MetaParser, page_url: str) -> str | None:
+    """The address of the audio file a page plays: its og:audio, its <audio>'s, or its JSON-LD's (see
+    json_ld_audio)."""
+    m = parser.meta
+    for found in (m.get("og:audio:secure_url") or m.get("og:audio:url") or m.get("og:audio"), parser.audio,
+                  json_ld_audio(parser.json_ld)):
+        url = urljoin(page_url, found) if found and not found.startswith("blob:") else ""
+        if urlparse(url).scheme in ("http", "https"):
+            return url
+    return None
+
+
+def audio_file_minutes(url: str) -> float | None:
+    """An audio file's length from its header, read in a few small ranges rather than downloaded: an MP3's
+    (see mp3_minutes) or an M4A's (see mp4_minutes). None if it's neither, or can't be read."""
+    size = 0
+
+    def read(start: int, length: int) -> bytes:
+        nonlocal size
+        with feeds.open_url(url, "audio/*", {"Range": f"bytes={start}-{start + length - 1}"}) as resp:
+            ctype = resp.headers.get_content_type()
+            if not (ctype.startswith("audio/") or ctype in VIDEO_FILE_TYPES) or (start and resp.status != 206):
+                return b""
+            size = size or file_size(resp)
+            return resp.read(length)
+    try:
+        head = read(0, AUDIO_HEAD_BYTES)
+        if head[4:8] == b"ftyp":
+            return mp4_minutes(read)
+        return mp3_minutes(head, size) or None
+    except (OSError, ValueError):
+        return None
+
+
 def fetch_metadata(url: str) -> dict:
     item = {"url": url, "domain": urlparse(url).netloc.removeprefix("www."), "fetched": time.time(), "length_version": 1}
     yt = feeds.youtube_id(url)
@@ -254,10 +318,8 @@ def fetch_metadata(url: str) -> dict:
                 item["image"] = final_url
             elif ctype.startswith("audio/"):
                 item["audio"] = final_url
-                total = (resp.headers.get("Content-Range") or "").rpartition("/")[2]
-                total = int(total) if total.isdigit() else int(resp.headers.get("Content-Length") or 0)
                 if ctype in ("audio/mpeg", "audio/mp3") or MP3_FILE.search(urlparse(final_url).path):
-                    item["estimated_minutes"] = mp3_minutes(resp.read(AUDIO_HEAD_BYTES), total)
+                    item["estimated_minutes"] = mp3_minutes(resp.read(AUDIO_HEAD_BYTES), file_size(resp))
             elif "html" in ctype:
                 charset = resp.headers.get_content_charset() or "utf-8"
                 parser = feeds.MetaParser()
@@ -268,13 +330,19 @@ def fetch_metadata(url: str) -> dict:
                 # the file's own length, not the time to read the page's text.
                 video_file = page_video_file(parser, final_url) if not yt else None
                 video = bool(yt) or item["domain"] == "tv.nrk.no"
+                # A podcast episode's page, the only place left to find its audio once it has dropped off
+                # its feed, gives the audio's length too, never the time to read its show notes.
+                audio_file = page_audio_file(parser, final_url) if not (video or video_file) else None
                 item["estimated_minutes"] = (youtube_minutes(html) if yt else None) or page_minutes(
-                    parser, video=video or bool(video_file))
+                    parser, video=video or bool(video_file) or bool(audio_file))
                 # If the file's length can't be read either, the length stays empty rather than the time to
                 # read the page's text, which for a page that is mostly a player would rank it first.
                 if video_file and not item["estimated_minutes"]:
                     if minutes := video_file_minutes(video_file):
                         item["estimated_minutes"], item["media"] = minutes, "video"
+                if audio_file:
+                    item["audio"] = audio_file
+                    item["estimated_minutes"] = item["estimated_minutes"] or audio_file_minutes(audio_file)
                 item["title"] = m.get("og:title") or m.get("twitter:title") or parser.title.strip()
                 item["description"] = (
                     m.get("og:description") or m.get("twitter:description") or m.get("description") or ""
