@@ -84,6 +84,13 @@ const TAG_RULE_FIELDS = {
 const POST_TYPES = { video: "video", audio: "audio", image: "image", article: "article" };  // as server.POST_TYPES
 const TAG_NAMES = { green: "show again soon", white: "maybe later", red: "don't show again" };
 
+// A length in minutes as "5 min" or "2 h 5 min", or null when it isn't known.
+function lengthLabel(estimated) {
+  const minutes = estimated > 0 ? Math.max(1, Math.round(estimated)) : null;
+  return minutes == null ? null
+    : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
+}
+
 const postCount = (n) => `${n} post${n === 1 ? "" : "s"}`;  // "1 post", "2 posts"
 
 const NEW_FOLDER = "\u0000new";
@@ -120,9 +127,40 @@ function mediaTypeDetails(s) {
 }
 const openMediaTypes = new Set();
 
+// Whether a subscription's full refresh (see fullRefreshStatus) is under way, so its page looks again soon.
+const refreshing = (s) => !!s.full_refresh && s.full_refresh.phase !== "done";
+
+// A subscription's full refresh, from server.full_refresh_status: its progress while under way, then what
+// it changed, with each post whose length or media type changed. Null if there hasn't been one.
+function fullRefreshStatus(s) {
+  const run = s.full_refresh;
+  if (!run) return null;
+  if (run.phase === "feed") return el("div", { class: "full-refresh", role: "status" }, "Refreshing everything: checking for new posts…");
+  if (run.phase === "details") {
+    return el("div", { class: "full-refresh", role: "status" },
+      `Refreshing everything: fetched the details of ${run.done} of ${postCount(run.total)} `,
+      el("progress", { max: String(run.total || 1), value: String(run.done) }));
+  }
+  if (run.error) return el("div", { class: "full-refresh error", role: "status" }, `The refresh ${when(run.finished)} stopped: ${run.error}`);
+  const sum = run.summary;
+  const described = (d) => [lengthLabel(d.minutes) || "no length", d.media || "type not known"].join(" ");
+  const parts = [
+    sum.new ? `${postCount(sum.new)} new` : "",
+    `${sum.changed.length ? postCount(sum.changed.length) : "no posts"} with a new length or type`,
+    sum.missing ? `${sum.missing} still missing details` : "",
+    sum.failed ? `${sum.failed} couldn't be fetched` : "",
+  ].filter(Boolean);
+  const text = `Refreshed everything ${when(run.finished)}: ${parts.join(", ")}.`;
+  if (!sum.changed.length) return el("div", { class: "full-refresh", role: "status" }, text);
+  return el("details", { class: "full-refresh", role: "status" }, el("summary", {}, text),
+    el("ul", {}, ...sum.changed.map((c) => el("li", {},
+      el("a", { href: c.url, target: "_blank", rel: "noopener noreferrer" }, c.title),
+      `: ${described(c.before)} → ${described(c.after)}`))));
+}
+
 // A subscription's controls, shared by the Subscriptions page and a subscription's own page: move it to
-// another folder (of folders, the names of all of them), check it now, tag the posts that meet a rule
-// and unsubscribe. onUpdate gets the new list of subscriptions and the folders after
+// another folder (of folders, the names of all of them), check it for new posts, refresh everything,
+// tag the posts that meet a rule and unsubscribe. onUpdate gets the new list of subscriptions and the folders after
 // each change; onRemoved is called instead after unsubscribing, if given.
 function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
   // Folder: moved as soon as you choose one. "New folder…" asks for its name.
@@ -150,12 +188,26 @@ function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
   });
   const folderForm = el("div", { class: "folder-edit" }, el("label", {}, "Folder", folderSelect));
 
-  const checkBtn = el("button", { type: "button" }, s.checking ? "Checking…" : "Check now");
+  const checkBtn = el("button", { type: "button", title: "Read its feed for new posts now. Details already fetched are kept." },
+    s.checking ? "Checking…" : "Check for new posts");
   if (s.checking) checkBtn.disabled = true;
   checkBtn.addEventListener("click", async () => {
     checkBtn.disabled = true;
     checkBtn.textContent = "Checking…";
     const { ok, data } = await api("/api/subscriptions/check", { url: s.url });
+    if (!ok) say("That subscription is no longer in feeds.txt.", true);
+    if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
+  });
+
+  // Check for new posts, then fetch every post's details again, replacing those saved (see
+  // server.full_refresh_subscription). Its progress and result show in fullRefreshStatus.
+  const fullBtn = el("button", { type: "button", title: "Check for new posts, then fetch every post's length, date and media type again, replacing what was saved. Posts whose details can't be fetched wait outside the main feed." },
+    refreshing(s) ? "Refreshing…" : "Refresh everything");
+  if (refreshing(s)) fullBtn.disabled = true;
+  fullBtn.addEventListener("click", async () => {
+    fullBtn.disabled = true;
+    fullBtn.textContent = "Refreshing…";
+    const { ok, data } = await api("/api/subscriptions/full-refresh", { url: s.url });
     if (!ok) say("That subscription is no longer in feeds.txt.", true);
     if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
   });
@@ -227,5 +279,6 @@ function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
     if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
   });
 
-  return { folderForm, tagForm, actions: el("div", { class: "actions" }, checkBtn, removeBtn) };
+  return { folderForm, tagForm, actions: el("div", { class: "actions" }, checkBtn, fullBtn, removeBtn),
+           refreshStatus: fullRefreshStatus(s) };
 }

@@ -50,3 +50,8 @@ nav a:hover { text-decoration: underline; }
 .media-types em { overflow-wrap: anywhere; }
 .media-types p { margin: 6px 0 0; }
 #message .message-action { margin-left: 4px; padding: 2px 8px; font-size: 13px; }
+
+/* A subscription's full refresh: its progress, then what changed (see fullRefreshStatus in common.js) */
+.full-refresh { margin: 8px 0; font-size: 14px; }
+.full-refresh progress { vertical-align: middle; width: 160px; }
+.full-refresh ul { margin: 6px 0; padding-left: 20px; }

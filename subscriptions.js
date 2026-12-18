@@ -11,7 +11,7 @@ function show(list, folderList = folders) {
   render();
   // While a check is running, look again shortly so its result appears.
   clearTimeout(pollTimer);
-  if (subs.some((s) => s.checking || s.older === "loading")) pollTimer = setTimeout(load, 2000);
+  if (subs.some((s) => s.checking || s.older === "loading" || refreshing(s))) pollTimer = setTimeout(load, 2000);
 }
 
 async function load() {
@@ -156,7 +156,7 @@ function row(s) {
     addr.append(el("br"), "Feed: ", el("a", { href: s.feed_url, target: "_blank", rel: "noopener noreferrer" }, s.feed_url));
   }
 
-  const { folderForm, tagForm, actions } = subscriptionControls(s, show, undefined, folders);
+  const { folderForm, tagForm, actions, refreshStatus } = subscriptionControls(s, show, undefined, folders);
 
   return el("section", { class: s.error ? "sub failed" : "sub" },
     el("div", { class: "title" }, icon, el("a", { href: `/subscription?url=${encodeURIComponent(s.url)}` }, s.title)),
@@ -168,6 +168,7 @@ function row(s) {
     folderForm,
     tagForm,
     actions,
+    refreshStatus,
   );
 }
 

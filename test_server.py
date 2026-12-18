@@ -591,3 +591,48 @@ class GitVersionTests(unittest.TestCase):
         env = {"PATH": os.environ.get("PATH", ""), "HOME": "/nonexistent", "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}
         with tempfile.TemporaryDirectory() as cwd, patch.dict(os.environ, env, clear=True), contextlib.chdir(cwd):
             self.assertRegex(server.git("rev-parse", "--short", "HEAD"), r"^[0-9a-f]{4,}$")
+
+
+class FullRefreshTests(ServerCase):
+    """Refreshing everything in a subscription: checking it for new posts, then fetching every post's
+    details again, with its progress and what changed."""
+
+    def setUp(self):
+        super().setUp()
+        del self.post["estimated_minutes"]  # its length is its page's, as for most posts
+        server.cache[self.post["url"]] = {"url": self.post["url"], "fetched": 1, "length_version": 1,
+                                          "estimated_minutes": 1, "media": None}
+        self.stack.enter_context(patch.object(server, "full_refreshes", {}))
+        self.stack.enter_context(patch.object(server, "fetch_source", return_value=("feed", None)))
+
+    def test_fetches_details_it_has_and_says_what_changed(self):
+        server.full_refresh_subscription(self.url)
+        server.schedule.assert_called_once_with(self.post["url"], force=True)
+        server.pending.add(self.post["url"])  # the fetch is under way
+        with server.lock:
+            status = server.full_refresh_status(self.url)
+        self.assertEqual((status["phase"], status["done"], status["total"]), ("details", 0, 1))
+        server.cache[self.post["url"]] = {**server.cache[self.post["url"]], "estimated_minutes": 229, "media": "video"}
+        server.pending.discard(self.post["url"])
+        with server.lock:
+            status = server.full_refresh_status(self.url)
+        self.assertEqual((status["phase"], status["done"]), ("done", 1))
+        change, = status["summary"]["changed"]
+        self.assertEqual((change["before"]["minutes"], change["before"]["media"]), (1, "article"))
+        self.assertEqual((change["after"]["minutes"], change["after"]["media"]), (229, "video"))
+        self.assertEqual((status["summary"]["new"], status["summary"]["missing"]), (0, 0))
+
+    def test_shown_with_the_subscription(self):
+        self.assertIsNone(server.subscription_status()[0]["full_refresh"])
+        with patch.object(server, "submit_once") as submit:
+            self.assertTrue(server.start_full_refresh(self.url))
+            self.assertFalse(server.start_full_refresh("https://elsewhere.example/feed"))
+        submit.assert_called_once_with(server.full_refresh_subscription, self.url)
+        server.full_refresh_subscription(self.url)
+        self.assertEqual(server.subscription_status()[0]["full_refresh"]["phase"], "done")  # nothing pending
+
+    def test_only_posts_whose_details_can_be_fetched(self):
+        self.assertEqual(server.details_key({"url": "https://a.example/1"}), "https://a.example/1")
+        self.assertEqual(server.details_key({"url": "https://y.example/1", "youtube": "abc", "kind": "subscription"}), "video:abc")
+        self.assertIsNone(server.details_key({"url": "https://pod.example/2", "audio": "https://cdn.example/a.mp3"}))
+        self.assertIsNone(server.details_key({"url": "https://jf.example/1", "jellyfin": {"id": 1}}))
