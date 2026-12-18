@@ -43,7 +43,7 @@ class ServerCase(unittest.TestCase):
         self.post = {"url": "https://example.com/post", "title": "Example",
                      "published": 1_000_000, "estimated_minutes": 5}
         server.FEEDS_FILE.write_text(self.url)
-        server.subscriptions[self.url] = {"title": "Example", "feed_url": self.url,
+        server.subscriptions[self.url] = {"title": "Example", "feed_url": self.url, "source": "feed",
                                            "items": [self.post], "fetched": 1}
         self.fetched_long_ago(self.post)
 
@@ -413,7 +413,7 @@ class LengthEnrichmentTests(ServerCase):
                 'published': 900000, 'estimated_minutes': 12}) as fetch:
             server.update_video_metadata('abc')
         fetch.assert_called_once_with('abc')
-        for post in [self.post, duplicate]:
+        for post in [server.subscriptions[self.url]['items'][0], server.subscriptions['other']['items'][0]]:
             self.assertEqual(post['published'], 900000)
             self.assertEqual(post['estimated_minutes'], 12)
             self.assertNotIn('date_approx', post)
