@@ -54,3 +54,25 @@ class OlderVideosTests(unittest.TestCase):
         with patch.object(feeds, 'open_url', return_value=io.BytesIO(page.encode())):
             items = feeds.older_videos('https://www.youtube.com/feeds/videos.xml?channel_id=UCabc')
         self.assertEqual([it['youtube'] for it in items], ['video'])
+
+    def test_all_pages_are_read_until_one_leads_back(self):
+        import io
+        import json
+        from unittest.mock import patch
+
+        def page(vid, token):
+            return {'contents': [{'lockupViewModel': {
+                'contentId': vid, 'contentType': 'LOCKUP_CONTENT_TYPE_VIDEO',
+                'contentImage': {'thumbnailViewModel': {'overlays': [{'text': '12:00'}]}},
+                'metadata': {'title': {'content': vid}, 'metadataParts': [{'text': {'content': '10 years ago'}}]},
+            }}], 'next': {'continuationCommand': {'token': token}}}
+        first = f'"INNERTUBE_CLIENT_VERSION":"2.0"var ytInitialData = {json.dumps(page("v0", "t1"))};</script>'
+        # Each page leads to the next, with no count to stop at, until YouTube sends a token again
+        more = {'t1': page('v1', 't2'), 't2': page('v2', 't1')}
+        def browse(req, timeout):
+            return io.BytesIO(json.dumps(more[json.loads(req.data)['continuation']]).encode())
+        with patch.object(feeds, 'open_url', return_value=io.BytesIO(first.encode())), \
+             patch.object(feeds.outbound, 'urlopen', side_effect=browse) as opened:
+            items = feeds.older_videos('https://www.youtube.com/feeds/videos.xml?channel_id=UCabc')
+        self.assertEqual([it['youtube'] for it in items], ['v0', 'v1', 'v2'])
+        self.assertEqual(opened.call_count, 2)

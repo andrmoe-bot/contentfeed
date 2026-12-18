@@ -24,7 +24,6 @@ USER_AGENT = outbound.USER_AGENT
 FETCH_TIMEOUT = 10
 MAX_FEED_BYTES = 20_000_000  # some blogs put every whole post in their feed
 MAX_ITEMS_PER_FEED = 50
-MAX_OLDER_VIDEOS = 3000  # per YouTube channel or playlist, see older_videos()
 MAX_WATCH_PAGE_BYTES = 4_000_000  # see video_metadata()
 FEED_TYPES = ("application/rss+xml", "application/atom+xml", "application/feed+xml", "application/rdf+xml")
 # Where feeds usually are when a page doesn't link to one, tried under the page and then the site
@@ -354,8 +353,8 @@ def item_audio(entry) -> str | None:
     return None
 
 
-def parse(body: bytes, base_url: str, limit: int = MAX_ITEMS_PER_FEED) -> dict:
-    """Parse RSS 2.0, RSS 1.0 (RDF) or Atom into {title, site, items}, with the newest limit items."""
+def parse(body: bytes, base_url: str, limit: int | None = MAX_ITEMS_PER_FEED) -> dict:
+    """Parse RSS 2.0, RSS 1.0 (RDF) or Atom into {title, site, items}, with the newest limit items (None: all)."""
     try:
         root = ET.fromstring(body)
     except ET.ParseError as e:
@@ -553,8 +552,9 @@ def channel_playlists(feed_url):
     return result
 
 
-def older_videos(feed_url: str, limit: int = MAX_OLDER_VIDEOS) -> list[dict]:
-    """All videos of a YouTube channel or playlist feed, newest first, as feed items with approximate dates."""
+def older_videos(feed_url: str) -> list[dict]:
+    """All videos of a YouTube channel or playlist feed, newest first, as feed items with approximate dates.
+    How many is limited by the subscriptions' daily limit (see server.DAILY_CHANGE_LIMIT), not here."""
     playlist = youtube_playlist_id(feed_url)
     if not playlist:
         return []
@@ -565,7 +565,9 @@ def older_videos(feed_url: str, limit: int = MAX_OLDER_VIDEOS) -> list[dict]:
         if not data or not version:
             raise FeedError("couldn't load older videos: YouTube's playlist page has changed")
         videos, token = videos_on_page(json.loads(data.group(1)))
-        while token and len(videos) < limit:
+        seen_tokens = set()
+        while token and token not in seen_tokens:  # a page that leads back to one before would never end
+            seen_tokens.add(token)
             body = {"context": {"client": {"clientName": "WEB", "clientVersion": version.group(1), "hl": "en"}}, "continuation": token}
             req = urllib.request.Request(
                 "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false", data=json.dumps(body).encode(),
@@ -579,7 +581,7 @@ def older_videos(feed_url: str, limit: int = MAX_OLDER_VIDEOS) -> list[dict]:
         raise FeedError(f"couldn't load older videos: {e}") from e
     now = time.time()
     items, date = [], now
-    for v in videos[:limit]:
+    for v in videos:
         if not v["estimated_minutes"]:  # a live stream that hasn't ended, such as a channel's standing "Live Stream"
             continue
         # Keep the playlist's order even where several videos share an "ago", such as "3 years ago".

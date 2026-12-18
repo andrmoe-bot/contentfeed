@@ -65,11 +65,11 @@ class ModeChangeServerTests(unittest.TestCase):
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
         root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
-        for name in ("LINKS_FILE", "FEEDS_FILE", "CACHE_FILE", "FEED_CACHE_FILE",
+        for name in ("LINKS_FILE", "FEEDS_FILE", "CACHE_FILE", "FEED_CACHE_FILE", "LIMIT_FILE",
                      "STATE_FILE", "SETTINGS_FILE", "JELLYFIN_FILE", "AUDIOBOOKSHELF_FILE",
                      "CALDAV_FILE"):
             self.stack.enter_context(patch.object(server, name, root / name, create=True))
-        for name in ("subscriptions", "cache", "added", "viewed", "colors", "ranked_cache"):
+        for name in ("subscriptions", "cache", "added", "viewed", "colors", "ranked_cache", "daily_limit"):
             self.stack.enter_context(patch.object(server, name, {}))
         self.stack.enter_context(patch.object(server, "pending", set()))
         self.stack.enter_context(patch.object(server, "state_version", 0))

@@ -81,8 +81,10 @@ DATA_FILES = {
     "LINKS_FILE": "links.txt", "FEEDS_FILE": "feeds.txt", "CACHE_FILE": "cache.json", "FEED_CACHE_FILE": "feeds.json",
     "STATE_FILE": "state.json", "SETTINGS_FILE": "settings.json", "JELLYFIN_FILE": "jellyfin.json",
     "AUDIOBOOKSHELF_FILE": "audiobookshelf.json", "CALDAV_FILE": "caldav.json", "LISTS_DIR": "lists",
+    "LIMIT_FILE": "daily_limit.json",
 }
 LINKS_FILE = FEEDS_FILE = CACHE_FILE = FEED_CACHE_FILE = STATE_FILE = SETTINGS_FILE = JELLYFIN_FILE = AUDIOBOOKSHELF_FILE = CALDAV_FILE = Path()
+LIMIT_FILE = Path()
 LISTS_DIR = Path()  # uploaded files of links, each a subscription (see linklists.py)
 # Before state.json, each of its fields had a file of its own, {url: value}.
 OLD_STATE_FILES = {"added": "added.json", "viewed": "viewed.json", "skipped": "skipped.json", "color": "colors.json"}
@@ -123,7 +125,10 @@ PAGES = {  # request path -> file
 }
 MAX_BYTES = 1_000_000
 MAX_ITEMS_SHOWN = 300  # per page of the feed; "Show more" asks for the next page
-MAX_POSTS_KEPT = 5000  # per subscription, newest first
+# A guard against a source, or a bug, that adds or removes posts by the thousand: in a day, the
+# subscriptions may gain this many posts and lose this many, all together. A change past it isn't
+# saved, and every subscription stops taking in posts until you allow it (see admit_change).
+DAILY_CHANGE_LIMIT = 1000
 OLDER_RETRY = 6 * 3600  # seconds before trying again to load a channel's older videos after a failure
 
 lock = threading.Lock()
@@ -143,6 +148,12 @@ def starting_modes() -> list[dict]:
 modes: list[dict] = starting_modes()  # [{"name", "when": {situation: bool}, "terms": the mode's own}], highest priority first
 subscriptions: dict[str, dict] = {}  # feeds.txt url -> resolved feed, its posts and fetch status
 pending: set[str] = set()
+# The day's count against DAILY_CHANGE_LIMIT, saved in daily_limit.json (see admit_change): {"day": its
+# date, "added", "removed": posts gained and lost so far that day, "allowance": {url: {"added", "removed"}}:
+# what you allowed a subscription past the limit and it hasn't used yet, "paused": None, or once a change
+# went past the limit, {"since": time, "subscriptions": {url: {"title", "added", "removed"}}}: the changes
+# not saved}.
+daily_limit: dict = {}
 feed_interval = 30 * 60  # seconds between checks of each subscription; set by --feed-interval
 executor = ThreadPoolExecutor(max_workers=8)
 
@@ -476,6 +487,76 @@ def post_date(post: dict) -> float:
     return post["published"] or post["first_seen"]
 
 
+def admit_change(url: str, title: str, added: int, removed: int) -> bool:
+    """Whether a subscription may gain added posts and lose removed ones now (see DAILY_CHANGE_LIMIT),
+    counting them if so. What you allowed the subscription past the limit is used up first. Past the
+    limit, or while paused, the change is noted for the banner and refused. Call with lock held, and
+    save_daily_limit after."""
+    today = time.strftime("%Y-%m-%d")
+    if daily_limit.get("day") != today:
+        daily_limit.update(day=today, added=0, removed=0)
+    allowance = daily_limit.setdefault("allowance", {}).get(url, {"added": 0, "removed": 0})
+    over = {kind: max(0, n - allowance[kind]) for kind, n in (("added", added), ("removed", removed))}
+    if daily_limit.get("paused") or any(daily_limit[kind] + n > DAILY_CHANGE_LIMIT for kind, n in over.items()):
+        if added or removed:
+            paused = daily_limit.get("paused") or {"since": time.time(), "subscriptions": {}}
+            paused["subscriptions"][url] = {"title": title, "added": added, "removed": removed}
+            daily_limit["paused"] = paused
+        return not daily_limit.get("paused")
+    for kind, n in (("added", added), ("removed", removed)):
+        allowance[kind] -= n - over[kind]
+        daily_limit[kind] += over[kind]
+    if url in daily_limit["allowance"] and not any(allowance.values()):
+        del daily_limit["allowance"][url]
+    elif any(allowance.values()):
+        daily_limit["allowance"][url] = allowance
+    return True
+
+
+def save_daily_limit():
+    with lock:
+        snapshot = json.loads(json.dumps(daily_limit))
+    save_json(LIMIT_FILE, snapshot)  # a pause shows in the feed, so it changes it
+
+
+def limit_paused() -> dict | None:
+    """The pause the daily limit is in, for the banner: since when, and the changes not saved, largest
+    first. None if it isn't paused. Call with lock held."""
+    paused = daily_limit.get("paused")
+    if not paused:
+        return None
+    subs = sorted(({"url": u, **c} for u, c in paused["subscriptions"].items()),
+                  key=lambda c: c["added"] + c["removed"], reverse=True)
+    return {"since": paused["since"], "limit": DAILY_CHANGE_LIMIT, "subscriptions": subs}
+
+
+def paused_now() -> dict | None:
+    with lock:
+        return limit_paused()
+
+
+def allow_paused() -> bool:
+    """Allow the changes that went past the daily limit, and take in posts again: those subscriptions
+    are checked again now, and may make those changes once (older videos load again on their own).
+    False if it wasn't paused."""
+    with lock:
+        paused = daily_limit.get("paused")
+        if not paused:
+            return False
+        subscribed = set(read_entries(FEEDS_FILE))
+        urls = [u for u in paused["subscriptions"] if u in subscribed]
+        allowances = daily_limit.setdefault("allowance", {})
+        for url in urls:  # not one you unsubscribed from meanwhile
+            change, allowance = paused["subscriptions"][url], allowances.setdefault(url, {"added": 0, "removed": 0})
+            allowance["added"] += change["added"]
+            allowance["removed"] += change["removed"]
+        daily_limit["paused"] = None
+    save_daily_limit()
+    for url in urls:
+        schedule_subscription(url, force=True)
+    return True
+
+
 def merge_posts(old: list[dict], new: list[dict], now: float) -> list[dict]:
     """Old and new posts together, newest first. New posts replace old copies but keep first_seen."""
     first_seen = {post_key(p): p.get("first_seen", now) for p in old}
@@ -486,8 +567,7 @@ def merge_posts(old: list[dict], new: list[dict], now: float) -> list[dict]:
         if merged.get(post_key(p), {}).get("video_metadata_checked"):
             p = {**p, "video_metadata_checked": merged[post_key(p)]["video_metadata_checked"]}
         merged[post_key(p)] = {**p, "first_seen": first_seen.get(post_key(p), now)}
-    posts = sorted(merged.values(), key=post_date, reverse=True)
-    return posts[:MAX_POSTS_KEPT]
+    return sorted(merged.values(), key=post_date, reverse=True)
 
 
 # Where a subscription's posts come from, saved as its "source" once found. Subscriptions saved before
@@ -621,8 +701,11 @@ def detect_source(url: str) -> tuple[str, dict]:
 
 @job("feed:")
 def refresh_subscription(url: str, force: bool = False):
-    """Check one subscription and merge its posts, keeping posts that have left the feed."""
+    """Check one subscription and merge its posts, keeping posts that have left the feed. Not while the
+    daily limit is paused, and its posts aren't saved if they would go past it (see admit_change)."""
     with lock:
+        if daily_limit.get("paused"):
+            return
         old = dict(subscriptions.get(url, {}))
     try:
         source = known_source(url, old)
@@ -642,9 +725,17 @@ def refresh_subscription(url: str, force: bool = False):
             kept = [p for p in kept if post_key(p) in current]
         entry = {**old, **fresh, "items": merge_posts(kept, fresh["items"], now), "fetched": now, "source": source}
     entry.pop("error", None)
+    before, after = {post_key(p) for p in old.get("items", [])}, {post_key(p) for p in entry.get("items", [])}
     with lock:
-        affects_feed = any(old.get(field) != entry.get(field) for field in ("items", "events", "title", "icon"))
-        subscriptions[url] = entry
+        admitted = admit_change(url, entry.get("title") or url, len(after - before), len(before - after))
+        if admitted:
+            affects_feed = any(old.get(field) != entry.get(field) for field in ("items", "events", "title", "icon"))
+            subscriptions[url] = entry
+    if not admitted:
+        save_daily_limit()
+        return
+    if after != before:
+        save_daily_limit()
     save_json(FEED_CACHE_FILE, subscriptions, affects_feed=affects_feed)
 
 
@@ -667,6 +758,9 @@ def load_older(url: str):
                                 ("playlists", playlists_loaded, feeds.channel_playlists)):
         if loaded:
             continue
+        with lock:
+            if daily_limit.get("paused"):
+                return
         try:
             result = fetch(feed_url)
         except feeds.FeedError as e:
@@ -682,18 +776,27 @@ def load_older(url: str):
             s = subscriptions.get(url)
             if s is None or s.get("feed_url") != feed_url:
                 return
-            if kind == "older":
-                known = {post_key(p) for p in s.get("items", [])}
-                durations = {post_key(p): p.get("estimated_minutes") for p in result}
-                for post in s.get("items", []):
-                    if not post.get("estimated_minutes") and durations.get(post_key(post)):
-                        post["estimated_minutes"] = durations[post_key(post)]
-                s["items"] = merge_posts(s.get("items", []),
-                                         [p for p in result if post_key(p) not in known], now)
+            known = {post_key(p) for p in s.get("items", [])}
+            added = len({post_key(p) for p in result} - known) if kind == "older" else 0
+            if not admit_change(url, s.get("title") or url, added, 0):
+                blocked = True  # loaded again once you allow it (see schedule_older)
             else:
-                s["youtube_playlists"] = result
-            s[kind + "_loaded"] = now
-            s.pop("older_error", None)
+                blocked = False
+                if kind == "older":
+                    durations = {post_key(p): p.get("estimated_minutes") for p in result}
+                    for post in s.get("items", []):
+                        if not post.get("estimated_minutes") and durations.get(post_key(post)):
+                            post["estimated_minutes"] = durations[post_key(post)]
+                    s["items"] = merge_posts(s.get("items", []),
+                                             [p for p in result if post_key(p) not in known], now)
+                else:
+                    s["youtube_playlists"] = result
+                s[kind + "_loaded"] = now
+                s.pop("older_error", None)
+        if added or blocked:
+            save_daily_limit()
+        if blocked:
+            return
         save_json(FEED_CACHE_FILE, subscriptions)
 
 
@@ -702,7 +805,7 @@ def schedule_older(url: str):
     def done_or_failed_lately():
         s = subscriptions.get(url, {})
         return ((s.get("older_loaded") and s.get("playlists_loaded")) or not feeds.youtube_playlist_id(s.get("feed_url") or "")
-                or time.time() - s.get("older_error", {}).get("time", 0) < OLDER_RETRY)
+                or time.time() - s.get("older_error", {}).get("time", 0) < OLDER_RETRY or bool(daily_limit.get("paused")))
     submit_once(load_older, url, unless=done_or_failed_lately)
 
 
@@ -1019,6 +1122,9 @@ def unsubscribe(url: str) -> bool:
         list_file(url).unlink(missing_ok=True)
     elsewhere = known_urls()  # feeds.txt no longer has url
     with lock:
+        daily_limit.get("allowance", {}).pop(url, None)
+        if daily_limit.get("paused"):  # its change no longer waits for you
+            daily_limit["paused"]["subscriptions"].pop(url, None)
         posts = {p["url"] for p in subscriptions.pop(url, {}).get("items", [])} - elsewhere
         for post in posts:
             viewed.pop(post, None)
@@ -1026,6 +1132,7 @@ def unsubscribe(url: str) -> bool:
             not_next_up.pop(post, None)
     save_json(FEED_CACHE_FILE, subscriptions)
     save_state()
+    save_daily_limit()
     return True
 
 
@@ -2041,7 +2148,9 @@ def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict | None = None, *
             # meetings, so the points for running past it follow the preview.
             until, following = next_mode_change(with_leads(events, preview), now, mode["calendar"])
             mode = {**mode, "until": until, "next": following}
-    context = {"mode": mode, "calendars_unreachable": unreachable_calendars(all_subs)}
+    with lock:
+        paused = limit_paused()
+    context = {"mode": mode, "calendars_unreachable": unreachable_calendars(all_subs), "paused": paused}
     main = post_url is None and subscription_url is None
     ranked, waiting = ranking_for(ranker, terms, entries, subs, search, post_url, mode["until"], now, complete_only=main)
     # Posts left out of the main feed are fetched on every request, not only on page load, so they
@@ -2430,7 +2539,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": f"The file is too big: at most {linklists.MAX_BYTES // 1_000_000} MB."}, 413)
         error, url = upload_list(query.get("name", [""])[0], self.rfile.read(length))
         self._json({"ok": not error, "error": error, "url": url, "subscriptions": subscription_status(),
-                    "folders": read_folders()[0]}, 400 if error else 200)
+                    "folders": read_folders()[0], "paused": paused_now()}, 400 if error else 200)
 
     def _page(self, name: str):
         body = (ROOT / name).read_bytes()
@@ -2564,12 +2673,12 @@ def ok(done: bool, failed: int = 404, **extra) -> tuple[dict, int]:
 
 
 def with_status(done: bool) -> tuple[dict, int]:
-    return ok(done, subscriptions=subscription_status(), folders=read_folders()[0])
+    return ok(done, subscriptions=subscription_status(), folders=read_folders()[0], paused=paused_now())
 
 
 def folder_result(error: str | None) -> tuple[dict, int]:
     return {"ok": not error, "error": error, "subscriptions": subscription_status(),
-            "folders": read_folders()[0]}, 400 if error else 200
+            "folders": read_folders()[0], "paused": paused_now()}, 400 if error else 200
 
 
 def folders_api(body):
@@ -2673,7 +2782,7 @@ def jellyfin_play_api(query):
 FEED_APIS = ("/api/feed", "/api/post", "/api/subscription")
 GET_APIS = {
     "/api/subscriptions": lambda query: ({"subscriptions": subscription_status(), "folders": read_folders()[0],
-                                          "interval_minutes": feed_interval / 60}, 200),
+                                          "interval_minutes": feed_interval / 60, "paused": paused_now()}, 200),
     "/api/settings": lambda query: (settings(query_choice(query)), 200),
     "/api/jellyfin/play": jellyfin_play_api,
 }
@@ -2693,6 +2802,7 @@ POST_APIS = {
     "/api/settings": settings_api,
     "/api/modes": modes_api,
     "/api/refresh": refresh_api,
+    "/api/daily-limit/allow": lambda body: ok(allow_paused(), 409),
 }
 
 
@@ -2724,6 +2834,7 @@ def main():
     feed_interval = max(args.feed_interval, 1) * 60
     set_data_dir(args.data_dir.resolve())
     cache.update(load_json(CACHE_FILE))
+    daily_limit.update(load_json(LIMIT_FILE))
     subscriptions.update(load_json(FEED_CACHE_FILE))
     migrated_credentials = migrate_caldav_url_credentials()
     if migrated_credentials:

@@ -127,6 +127,33 @@ function mediaTypeDetails(s) {
 }
 const openMediaTypes = new Set();
 
+// The banner while the daily limit holds back posts (see server.limit_paused): which subscriptions'
+// changes went past it, and a button to allow them, after which onAllowed reloads. Removed when not paused.
+function showPaused(paused, onAllowed) {
+  document.getElementById("paused-banner")?.remove();
+  if (!paused) return;
+  const n = (k) => k.toLocaleString();
+  const changes = paused.subscriptions.map((s) => {
+    const parts = [s.added ? `add ${n(s.added)} post${s.added === 1 ? "" : "s"}` : "",
+                   s.removed ? `remove ${n(s.removed)} post${s.removed === 1 ? "" : "s"}` : ""].filter(Boolean);
+    return el("li", {}, el("a", { href: `/subscription?url=${encodeURIComponent(s.url)}` }, s.title), ` would ${parts.join(" and ")}`);
+  });
+  const allow = el("button", { type: "button" }, "Allow and continue");
+  allow.addEventListener("click", async () => {
+    allow.disabled = true;
+    const { ok } = await api("/api/daily-limit/allow", {});
+    if (!ok) say("It isn't paused any more.");
+    onAllowed();
+  });
+  const banner = el("section", { id: "paused-banner", class: "paused-banner", role: "alert" },
+    el("strong", {}, `Subscriptions paused since ${when(paused.since)}: `),
+    `a change went past the limit of ${n(paused.limit)} posts added or removed a day, so it wasn't saved, and no subscription is checked until you allow it.`,
+    el("ul", {}, ...changes),
+    el("p", {}, "If that's expected, such as a big channel you just subscribed to, allow it. If not, unsubscribe from it first; allowing then just resumes the others."),
+    allow);
+  document.querySelector("main").before(banner);
+}
+
 // Whether a subscription's full refresh (see fullRefreshStatus) is under way, so its page looks again soon.
 const refreshing = (s) => !!s.full_refresh && s.full_refresh.phase !== "done";
 
@@ -161,7 +188,8 @@ function fullRefreshStatus(s) {
 // A subscription's controls, shared by the Subscriptions page and a subscription's own page: move it to
 // another folder (of folders, the names of all of them), check it for new posts, refresh everything,
 // tag the posts that meet a rule and unsubscribe. onUpdate gets the new list of subscriptions and the folders after
-// each change; onRemoved is called instead after unsubscribing, if given.
+// each change, and whether the daily limit is paused (see showPaused); onRemoved is called instead after
+// unsubscribing, if given.
 function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
   // Folder: moved as soon as you choose one. "New folder…" asks for its name.
   const folderSelect = el("select", { "aria-label": `Folder for ${s.title}` },
@@ -184,7 +212,7 @@ function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
     say(ok ? (folder ? `Moved ${s.title} to ${folder}.` : `Moved ${s.title} out of ${s.folder}.`)
       : `Couldn't move ${s.title}: ${data.error || "unknown error"}`, !ok);
     if (!ok) folderSelect.value = s.folder || "";
-    if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
+    if (data.subscriptions) onUpdate(data.subscriptions, data.folders, data.paused);
   });
   const folderForm = el("div", { class: "folder-edit" }, el("label", {}, "Folder", folderSelect));
 
@@ -196,7 +224,7 @@ function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
     checkBtn.textContent = "Checking…";
     const { ok, data } = await api("/api/subscriptions/check", { url: s.url });
     if (!ok) say("That subscription is no longer in feeds.txt.", true);
-    if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
+    if (data.subscriptions) onUpdate(data.subscriptions, data.folders, data.paused);
   });
 
   // Check for new posts, then fetch every post's details again, replacing those saved (see
@@ -209,7 +237,7 @@ function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
     fullBtn.textContent = "Refreshing…";
     const { ok, data } = await api("/api/subscriptions/full-refresh", { url: s.url });
     if (!ok) say("That subscription is no longer in feeds.txt.", true);
-    if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
+    if (data.subscriptions) onUpdate(data.subscriptions, data.folders, data.paused);
   });
 
   // Tag the posts that meet a rule on one of their details (see server.tag_rule) with a tag of your
@@ -260,14 +288,14 @@ function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
     if (!ok) say(`Couldn't tag posts: ${data.error || "is it still in feeds.txt?"}`, true);
     else say(`Tagged ${postCount(data.marked)} in ${s.title} ${rule} as “${tag}”.`, false,
       data.marked ? { label: "Undo", run: () => untag(data.tagged, color, tag) } : null);
-    if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
+    if (data.subscriptions) onUpdate(data.subscriptions, data.folders, data.paused);
   });
   // Undo a tagging: posts you've tagged differently since keep their new tag.
   async function untag(tagged, color, tag) {
     const { ok, data } = await api("/api/subscriptions/untag", { url: s.url, posts: tagged, tag: color });
     say(ok ? `Removed “${tag}” from ${postCount(data.untagged)} in ${s.title}.`
       : `Couldn't undo: ${data.error || "is it still in feeds.txt?"}`, !ok);
-    if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
+    if (data.subscriptions) onUpdate(data.subscriptions, data.folders, data.paused);
   }
 
   const removeBtn = el("button", { type: "button", class: "danger" }, "Unsubscribe");
@@ -276,7 +304,7 @@ function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
     const { ok, data } = await api("/api/subscriptions/remove", { url: s.url });
     say(ok ? `Unsubscribed from ${s.title}.` : "Couldn't unsubscribe; it may already be gone.", !ok);
     if (ok && onRemoved) return onRemoved();
-    if (data.subscriptions) onUpdate(data.subscriptions, data.folders);
+    if (data.subscriptions) onUpdate(data.subscriptions, data.folders, data.paused);
   });
 
   return { folderForm, tagForm, actions: el("div", { class: "actions" }, checkBtn, fullBtn, removeBtn),

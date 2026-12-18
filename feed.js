@@ -737,6 +737,7 @@ function appendNew(list, fresh) {
 // server.awaiting_details). With an event behind the mode, the mode is a button that shows that event
 // below (see triggerCard), open or closed across reloads, in this browser.
 function showStatus(data, text) {
+  showPaused(data.paused, () => load());
   const unreachable = (data.calendars_unreachable || []).map((c) =>
     `Calendar “${c.title}” isn't answering; using its events from ${c.fetched ? clock(c.fetched) : "before"}`);
   const mode = data.mode?.name ? data.mode : null;

@@ -1,6 +1,7 @@
 import contextlib
 from email.message import Message
 import copy
+import json
 import os
 import tempfile
 import threading
@@ -20,10 +21,10 @@ class ServerCase(unittest.TestCase):
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
         root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
-        for name in ("LINKS_FILE", "FEEDS_FILE", "CACHE_FILE", "FEED_CACHE_FILE",
+        for name in ("LINKS_FILE", "FEEDS_FILE", "CACHE_FILE", "FEED_CACHE_FILE", "LIMIT_FILE",
                      "STATE_FILE", "SETTINGS_FILE", "JELLYFIN_FILE", "CALDAV_FILE"):
             self.stack.enter_context(patch.object(server, name, root / name, create=True))
-        for name in ("subscriptions", "cache", "added", "viewed", "colors", "ranked_cache"):
+        for name in ("subscriptions", "cache", "added", "viewed", "colors", "ranked_cache", "daily_limit"):
             self.stack.enter_context(patch.object(server, name, {}))
         self.stack.enter_context(patch.object(server, "pending", set()))
         self.stack.enter_context(patch.object(server, "state_version", 0))
@@ -636,3 +637,76 @@ class FullRefreshTests(ServerCase):
         self.assertEqual(server.details_key({"url": "https://y.example/1", "youtube": "abc", "kind": "subscription"}), "video:abc")
         self.assertIsNone(server.details_key({"url": "https://pod.example/2", "audio": "https://cdn.example/a.mp3"}))
         self.assertIsNone(server.details_key({"url": "https://jf.example/1", "jellyfin": {"id": 1}}))
+
+
+class DailyLimitTests(ServerCase):
+    """The daily limit on how many posts the subscriptions gain and lose (see server.admit_change)."""
+
+    def setUp(self):
+        super().setUp()
+        self.stack.enter_context(patch.object(server, "DAILY_CHANGE_LIMIT", 3))
+
+    def posts(self, *numbers):
+        return [{"url": f"https://example.com/p{n}", "title": f"Post {n}", "published": 2_000_000 + n,
+                 "estimated_minutes": 5} for n in numbers]
+
+    def urls(self):
+        return {p["url"] for p in server.subscriptions[self.url]["items"]}
+
+    def test_a_day_s_posts_up_to_the_limit_are_saved_and_counted(self):
+        self.refresh({"title": "Example", "items": self.posts(1, 2)})
+        self.refresh({"title": "Example", "items": self.posts(3)})
+        self.assertEqual(len(self.urls()), 4)
+        self.assertEqual((server.daily_limit["added"], server.daily_limit["removed"]), (3, 0))
+        self.assertIsNone(server.paused_now())
+        server.daily_limit["day"] = "2000-01-01"  # a new day starts the count again
+        self.refresh({"title": "Example", "items": self.posts(4, 5)})
+        self.assertEqual(server.daily_limit["added"], 2)
+
+    def test_past_the_limit_nothing_is_saved_and_every_subscription_waits(self):
+        self.refresh({"title": "Example", "items": self.posts(1, 2, 3, 4)})
+        self.assertEqual(self.urls(), {self.post["url"]})
+        paused = server.paused_now()
+        self.assertEqual(paused["subscriptions"], [{"url": self.url, "title": "Example", "added": 4, "removed": 0}])
+        self.assertTrue(json.loads(server.LIMIT_FILE.read_text())["paused"])  # until you allow it, after a restart too
+        with patch.object(server.feeds, "fetch") as fetch:  # no subscription is even checked meanwhile
+            server.refresh_subscription(self.url)
+        fetch.assert_not_called()
+        self.assertEqual(server.feed("score")["paused"]["limit"], 3)
+
+    def test_allowing_lets_that_change_through_once(self):
+        self.refresh({"title": "Example", "items": self.posts(1, 2, 3, 4)})
+        self.assertTrue(server.allow_paused())
+        server.schedule_subscription.assert_called_once_with(self.url, force=True)
+        self.refresh({"title": "Example", "items": self.posts(1, 2, 3, 4, 5)})  # one more since
+        self.assertEqual(len(self.urls()), 6)
+        self.assertEqual(server.daily_limit["added"], 1)  # beyond what you allowed, it counts
+        self.assertFalse(server.allow_paused())  # not paused
+
+    def test_what_you_allowed_one_subscription_isnt_anothers(self):
+        self.refresh({"title": "Example", "items": self.posts(1, 2, 3, 4)})
+        server.unsubscribe(self.url)  # instead of letting it through
+        self.assertEqual(server.paused_now()["subscriptions"], [])
+        self.assertTrue(server.allow_paused())
+        self.assertEqual(server.daily_limit["allowance"], {})
+
+    def test_removals_count_too(self):
+        with patch.object(server, "DAILY_CHANGE_LIMIT", 100):
+            self.refresh({"title": "Example", "items": self.posts(1, 2, 3, 4), "complete": True})
+        server.daily_limit["added"] = 0
+        self.refresh({"title": "Example", "items": [], "complete": True})  # a library that answers empty
+        self.assertEqual(len(self.urls()), 4)
+        self.assertEqual(server.paused_now()["subscriptions"][0]["removed"], 4)
+
+    def test_older_videos_past_the_limit_load_again_once_allowed(self):
+        server.subscriptions[self.url]["feed_url"] = "https://www.youtube.com/feeds/videos.xml?channel_id=UCabc"
+        older = [{**p, "youtube": f"v{i}"} for i, p in enumerate(self.posts(1, 2, 3, 4))]
+        with patch.object(server.feeds, "older_videos", return_value=older), \
+             patch.object(server.feeds, "channel_playlists", return_value=[]):
+            server.load_older(self.url)
+            self.assertNotIn("older_loaded", server.subscriptions[self.url])
+            self.assertTrue(server.paused_now())
+            server.allow_paused()
+            server.load_older(self.url)
+        self.assertIn("older_loaded", server.subscriptions[self.url])
+        self.assertEqual(len(self.urls()), 5)

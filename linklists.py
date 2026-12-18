@@ -22,7 +22,6 @@ from feeds import FeedError, parse, youtube_id
 
 PREFIX = "list:"
 MAX_BYTES = 16_000_000
-MAX_POSTS = 5000  # as many as the server keeps per subscription
 # A file's name as kept: letters (also æøå and the like), digits, and - _ . between them, ending in an extension
 NAME = re.compile(r"[^\W_][\w.-]{0,98}\.[A-Za-z0-9]{1,8}")
 
@@ -65,11 +64,11 @@ def read(text: str, name: str) -> dict:
     """The subscription a list file makes, like feeds.fetch(): all its links, as the whole list ("complete"),
     so links taken out of the file leave the feed."""
     if is_feed(text):
-        feed = parse(text.encode("utf-8"), f"/lists/{name}", limit=MAX_POSTS)
+        feed = parse(text.encode("utf-8"), f"/lists/{name}", limit=None)
         items, title = feed["items"], feed["title"]
         icon = feed["icon"] if feed["site"].startswith("http") else None  # the site the list's <link> names
     else:
-        items, title, icon = plain_posts(text)[:MAX_POSTS], "", None
+        items, title, icon = plain_posts(text), "", None
     if not items:
         raise FeedError("no links in the file: put one link per line, starting with http:// or https://, "
                         "or upload an RSS or Atom file")

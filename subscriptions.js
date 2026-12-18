@@ -5,10 +5,12 @@ let subs = [];
 let folders = [];  // every folder's name, in feeds.txt order, including empty ones
 let pollTimer;
 
-function show(list, folderList = folders) {
+// The list of subscriptions, and with paused (see showPaused), whether the daily limit is paused.
+function show(list, folderList = folders, paused = undefined) {
   subs = list;
   folders = folderList || [];
   render();
+  if (paused !== undefined) showPaused(paused, load);
   // While a check is running, look again shortly so its result appears.
   clearTimeout(pollTimer);
   if (subs.some((s) => s.checking || s.older === "loading" || refreshing(s))) pollTimer = setTimeout(load, 2000);
@@ -16,7 +18,7 @@ function show(list, folderList = folders) {
 
 async function load() {
   const { data } = await api("/api/subscriptions");
-  show(data.subscriptions || [], data.folders || []);
+  show(data.subscriptions || [], data.folders || [], data.paused ?? null);
 }
 
 function sorted(list) {
@@ -94,7 +96,7 @@ function folderSection(folder, list, q) {
 async function folderAction(body, done) {
   const { ok, data } = await api("/api/folders", body);
   say(ok ? done : `Couldn't change the folder: ${data.error || "unknown error"}`, !ok);
-  if (data.subscriptions) show(data.subscriptions, data.folders);
+  if (data.subscriptions) show(data.subscriptions, data.folders, data.paused);
   return ok;
 }
 
@@ -203,7 +205,7 @@ uploadInput.addEventListener("change", async () => {
     const res = await fetch(`/api/lists?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file }).catch(() => null);
     const data = res ? await res.json().catch(() => ({})) : { error: "the server didn't answer" };
     if (res?.ok) done.push(file.name); else failed.push(`${file.name}: ${data.error || "unknown error"}`);
-    if (data.subscriptions) show(data.subscriptions, data.folders);
+    if (data.subscriptions) show(data.subscriptions, data.folders, data.paused);
   }
   say([done.length ? `Subscribed to ${done.join(", ")}.` : "", ...failed.map((f) => `Couldn't upload ${f}`)]
     .filter(Boolean).join(" "), failed.length > 0);

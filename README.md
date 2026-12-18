@@ -152,7 +152,12 @@ The server finds the feed, also where a page doesn't link to it: it tries the us
 site turns away the server but not its feed (OpenAI's news page, say). The server checks it every 30 minutes (`--feed-interval MINUTES`), and adds
 its posts to the feed.
 
-Posts stay in the feed after they drop out of the subscription's feed (up to 5000 per subscription).
+Posts stay in the feed after they drop out of the subscription's feed.
+
+To stop a broken source (or a bug) from flooding the feed, the subscriptions together may gain at most
+1000 posts a day, and lose at most 1000. A check that would go past that isn't saved, and every
+subscription pauses until you allow it with the banner on the feed and Subscriptions pages. Subscribing
+to a big YouTube channel or podcast, or uploading a long list, usually needs that click.
 Feeds only list recent posts (a YouTube channel's feed has its latest 15 videos), so for YouTube
 channels and playlists the server also loads every older video once, right after subscribing. It
 reads them from YouTube's playlist page, which needs no API key but gives upload dates only as
@@ -241,7 +246,7 @@ https://www.nb.no/items/URN:NBN:no-nb_dra_1996-06714P  Proklamasjon av Fredrik I
 https://www.youtube.com/watch?v=…
 ```
 
-A list holds up to 5000 links. Uploading a file with the same name again replaces the list: new links
+Uploading a file with the same name again replaces the list: new links
 are added, and links no longer in it leave the feed. Unsubscribing deletes the uploaded file.
 
 Links to the National Library of Norway (`https://www.nb.no/items/…` or `https://urn.nb.no/URN:NBN:…`), in a
