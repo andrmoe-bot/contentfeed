@@ -33,9 +33,21 @@ class ContentLengthTests(unittest.TestCase):
         self.assertEqual(page_minutes(parser, video=True), 5)
 
     def test_feed_uses_full_text_before_truncating(self):
-        body = ('<rss><channel><item><link>https://example.com/a</link><description>'
-                + 'word ' * 600 + '</description></item></channel></rss>')
-        self.assertEqual(parse(body.encode(), 'https://example.com')['items'][0]['estimated_minutes'], 3)
+        body = ('<rss xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item>'
+                '<title>A</title><link>https://example.com/a</link><description>A summary.</description><content:encoded>'
+                + 'word ' * 600 + '</content:encoded></item></channel></rss>')
+        post = parse(body.encode(), 'https://example.com')['items'][0]
+        self.assertEqual((post['estimated_minutes'], post['description']), (3, 'A summary.'))
+        atom = ('<feed xmlns="http://www.w3.org/2005/Atom"><entry><link href="https://example.com/a"/>'
+                '<summary>A summary.</summary><content type="html">' + 'word ' * 400 + '</content></entry></feed>')
+        self.assertEqual(parse(atom.encode(), 'https://example.com')['items'][0]['estimated_minutes'], 2)
+
+    def test_a_feeds_summary_gives_no_length(self):
+        # its reading time, about a minute, would be a guess: the post's page is fetched for its length
+        for summary in ('<description>Article URL: https://a.example/x</description>',
+                        '<description>' + 'word ' * 600 + '</description>'):
+            body = f'<rss><channel><item><link>https://example.com/a</link>{summary}</item></channel></rss>'
+            self.assertIsNone(parse(body.encode(), 'https://example.com')['items'][0]['estimated_minutes'])
 
     def test_signed_length_changes_order_and_explains_score(self):
         short, long, unknown = item('short'), item('long'), item('unknown')
@@ -151,6 +163,20 @@ class VideoPageLengthTests(unittest.TestCase):
         self.assertEqual(result["estimated_minutes"], 5)
         self.assertIsNone(result["media"])
 
-    def test_a_file_that_cant_be_read_leaves_the_reading_time(self):
-        html = f'<meta property="og:video" content="{self.FILE}"><p>' + "word " * 1000 + "</p>"
-        self.assertEqual(self.fetch(html, b"")["estimated_minutes"], 5)
+    def test_a_file_that_cant_be_read_leaves_the_length_empty(self):
+        # not the time to read the page's text: a guess that would rank the post first
+        for html in (f'<meta property="og:video" content="{self.FILE}"><p>' + "word " * 1000 + "</p>",
+                     f'<video src="{self.FILE}"></video><p>Opptak av stortingsmøte</p>'):
+            self.assertIsNone(self.fetch(html, b"")["estimated_minutes"])
+
+class SummaryLengthMigrationTests(unittest.TestCase):
+    def test_a_feeds_summary_length_is_dropped_once(self):
+        posts = [{"url": "a", "estimated_minutes": 1}, {"url": "b", "estimated_minutes": 7},
+                 {"url": "c", "youtube": "y", "estimated_minutes": 1}, {"url": "d", "audio": "d.mp3", "estimated_minutes": 1}]
+        subs = {"https://nasa.example/feed": {"source": "feed", "items": posts},
+                "https://site.example/": {"source": "page", "items": [{"url": "e", "estimated_minutes": 1}]}}
+        with mock.patch.object(server, "subscriptions", subs):
+            self.assertTrue(server.migrate_summary_lengths())
+            self.assertFalse(server.migrate_summary_lengths())
+        self.assertEqual([p.get("estimated_minutes") for p in posts], [None, 7, 1, 1])
+        self.assertEqual(subs["https://site.example/"]["items"][0]["estimated_minutes"], 1)

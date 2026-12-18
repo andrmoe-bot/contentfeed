@@ -386,6 +386,9 @@ def parse(body: bytes, base_url: str, limit: int | None = MAX_ITEMS_PER_FEED) ->
             raw = text_of(media_group, "description")
         raw = raw or text_of(entry, "summary", "description", "encoded", "content")
         description, inline_image = html_to_text(raw)
+        # A length is read only from the post's full text: a summary's reading time, about a minute, would
+        # be a guess that ranks the post first. Without it, the post's own page is fetched for its length.
+        full_text = text_of(entry, "encoded", "content")
         title = html_to_text(text_of(entry, "title"))[0]
         if not title:  # e.g. Mastodon posts have no title; use the start of the text
             title, description = description[:120], (description if len(description) > 120 else "")
@@ -400,7 +403,8 @@ def parse(body: bytes, base_url: str, limit: int | None = MAX_ITEMS_PER_FEED) ->
             "estimated_minutes": (duration_minutes(text_of(entry, "duration"))
                                   or next((d for el in entry.iter()
                                            if (d := duration_minutes(el.get("duration"))) is not None), None)
-                                  or (reading_minutes(description) if not video and not audio else None)),
+                                  or (reading_minutes(html_to_text(full_text)[0])
+                                      if full_text and not video and not audio else None)),
             "published": parse_date(text_of(entry, "published", "pubDate", "date", "updated", "issued")),
         }
         if audio and not video:
