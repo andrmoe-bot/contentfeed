@@ -553,8 +553,14 @@ def post_key(post: dict) -> str:
     return post.get("youtube") or post["url"]  # a YouTube short has two urls: /shorts/ID and /watch?v=ID
 
 
-def post_date(post: dict) -> float:
-    return post["published"] or post["first_seen"]
+def post_date(post: dict) -> float | None:
+    """When a post was published, or None if neither its source nor its page says (see missing_details)."""
+    return post.get("published")
+
+
+def newest_first(posts: list[dict]) -> list[dict]:
+    """Posts by date, newest first, undated ones last."""
+    return sorted(posts, key=lambda p: post_date(p) or 0, reverse=True)
 
 
 def admit_change(url: str, title: str, added: int, removed: int) -> bool:
@@ -628,16 +634,15 @@ def allow_paused() -> bool:
 
 
 def merge_posts(old: list[dict], new: list[dict], now: float) -> list[dict]:
-    """Old and new posts together, newest first. New posts replace old copies but keep first_seen."""
-    first_seen = {post_key(p): p.get("first_seen", now) for p in old}
+    """Old and new posts together, newest first. New posts replace old copies."""
     merged = {post_key(p): p for p in old}
     for p in new:
         if not p.get("estimated_minutes") and merged.get(post_key(p), {}).get("estimated_minutes"):
             p = {**p, "estimated_minutes": merged[post_key(p)]["estimated_minutes"]}
         if merged.get(post_key(p), {}).get("video_metadata_checked"):
             p = {**p, "video_metadata_checked": merged[post_key(p)]["video_metadata_checked"]}
-        merged[post_key(p)] = {**p, "first_seen": first_seen.get(post_key(p), now)}
-    return sorted(merged.values(), key=post_date, reverse=True)
+        merged[post_key(p)] = p
+    return newest_first(list(merged.values()))
 
 
 # Where a subscription's posts come from, saved as its "source" once found. Subscriptions saved before
@@ -961,7 +966,7 @@ def subscription_status() -> list[dict]:
         for url in subs:
             s = subscriptions.get(url, {})
             items = [sub_post(s, p) for p in s.get("items", [])]
-            dates = [post_date(it) for it in items]
+            dates = [date for date in map(post_date, items) if date]
             states = [view_state(u) for u in {p["url"] for p in s.get("items", [])}]
             next_up_count = sum(1 for p in s.get("items", []) if p["url"] in next_up_map)
             missing = sum(missing_details({**p, "estimated_minutes": p.get("estimated_minutes")
@@ -1342,7 +1347,7 @@ def set_viewed(url: str) -> bool:
         viewed[url] = time.time()
         video = next((p["youtube"] for s in subscriptions.values() for p in s.get("items", [])
                       if p["url"] == url and p.get("youtube")
-                      and (p.get("date_approx") or not p.get("estimated_minutes"))), None)
+                      and (p.get("date_approx") or not p.get("published") or not p.get("estimated_minutes"))), None)
     save_state()
     if video:
         schedule_video_metadata(video)
@@ -1363,12 +1368,12 @@ def update_video_metadata(video: str):
                 post["video_metadata_checked"] = now
                 if metadata.get("estimated_minutes"):
                     post["estimated_minutes"] = metadata["estimated_minutes"]
-                if post.get("date_approx") and metadata.get("published"):
+                if (post.get("date_approx") or not post.get("published")) and metadata.get("published"):
                     post["published"] = metadata["published"]
                     post.pop("date_approx", None)
                     changed_date = True
             if changed_date:
-                subscription["items"].sort(key=post_date, reverse=True)
+                subscription["items"] = newest_first(subscription["items"])
     save_json(FEED_CACHE_FILE, subscriptions)
 
 
@@ -1982,12 +1987,14 @@ ranked_cache: dict[tuple, CachedRanking] = {}
 
 
 def missing_details(post: dict) -> bool:
-    """Whether a post lacks its length, exact date or media type (see ranking.media_type), which keeps it
-    out of the main feed. Tasks, Jellyfin, Audiobookshelf and Google Scholar posts never count as missing
+    """Whether a post lacks its length, date (none, or only an approximate one) or media type (see
+    ranking.media_type), which keeps it out of the main feed: a date is never guessed, such as from when the
+    app first saw the post. Tasks, Jellyfin, Audiobookshelf and Google Scholar posts never count as missing
     them: their details can't be fetched."""
     if post.get("calendar_kind") or post.get("jellyfin") or post.get("audiobookshelf") or post.get("scholar"):
         return False
-    return not post.get("estimated_minutes") or bool(post.get("date_approx")) or ranking.media_type(post) is None
+    return (not post.get("estimated_minutes") or not post.get("published") or bool(post.get("date_approx"))
+            or ranking.media_type(post) is None)
 
 
 def details_key(post: dict) -> str | None:
@@ -2135,7 +2142,7 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
                 "kind": "subscription", "folder": folder_of.get(sub_url),
                 "feed": s["title"], "icon": s.get("icon"),
                 "domain": domain(post["url"]),
-                "added": post["first_seen"], "date": post_date(post), "position": -1,
+                "date": post_date(post), "position": -1,
                 "sub_last_viewed": sub_opened.get(sub_url), "sub": sub_url,
                 "series_ids": [entry["id"] for entry in in_series.get(post["url"], [])],
                 "series_list": [{k: entry[k] for k in ("title", "url", "first")} for entry in in_series.get(post["url"], [])],
@@ -2299,7 +2306,7 @@ def post_details(source: list[dict], url: str, ranker: str, limit: int, terms: d
             percent, _ = ranking.similarity(target, p, terms, now)
             if percent:
                 matches.append((percent, p))
-    matches.sort(key=lambda pair: (pair[0], pair[1]["date"], pair[1]["url"]), reverse=True)
+    matches.sort(key=lambda pair: (pair[0], pair[1]["date"] or 0, pair[1]["url"]), reverse=True)
     similar = cards([p for _, p in matches[:limit]])
     for p, (percent, _) in zip(similar, matches):
         p["related_percent"] = percent
@@ -2519,6 +2526,15 @@ def migrate_summary_lengths() -> bool:
                         and not post.get("video")):
                     del post["estimated_minutes"]
                     changed = True
+    return changed
+
+
+def migrate_first_seen() -> bool:
+    """Drop first_seen, the time the app first saw a post, which was once used as an undated post's date."""
+    changed = False
+    for s in subscriptions.values():
+        for post in s.get("items", []):
+            changed |= post.pop("first_seen", None) is not None
     return changed
 
 
@@ -2935,7 +2951,7 @@ def main():
     migrated_credentials = migrate_caldav_url_credentials()
     if migrated_credentials:
         print(f"Moved credentials out of {FEEDS_FILE} for {migrated_credentials} CalDAV subscription(s).")
-    if migrate_calendar_events() | migrate_jellyfin_images() | migrate_playlist_titles() | migrate_summary_lengths():
+    if migrate_calendar_events() | migrate_jellyfin_images() | migrate_playlist_titles() | migrate_summary_lengths() | migrate_first_seen():
         save_json(FEED_CACHE_FILE, subscriptions, affects_feed=False)
     load_state()
     load_settings()

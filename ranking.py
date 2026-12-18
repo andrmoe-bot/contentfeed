@@ -8,9 +8,10 @@ A ranker looks at one item (with the time now and the score settings) and return
 Each item has its page metadata (url, title, description, domain, ...) plus these inputs:
 
     kind         "link" (from links.txt) or "subscription" (a post from a feed in feeds.txt)
-    date         unix time: when a link was added, or when a post was published
+    date         unix time: when a link was added, or when a post was published; None for a post whose
+                 date is unknown, which is never guessed
     date_approx  True for older YouTube videos, whose date is only known as "3 years ago"
-    added        unix time the server first saw the link or post
+    added        unix time the server first saw the link (links only)
     feed         the subscription's title (posts only)
     position     index in links.txt (0 = first line); -1 for posts
     last_viewed  unix time you last opened it, or None. Tags don't count as opening it.
@@ -200,12 +201,12 @@ class SimilarityMetric:
     def base(self, same_series: bool) -> float:
         return self.series_percent if same_series else self.base_percent
 
-    def percent(self, first_age: float, first_minutes: float | None,
-                second_age: float, second_minutes: float | None, same_series: bool = False) -> int:
-        """Ages are seconds since publication (see age); lengths are sanitized. A length unknown for
-        either item is left out of the average."""
+    def percent(self, first_age: float | None, first_minutes: float | None,
+                second_age: float | None, second_minutes: float | None, same_series: bool = False) -> int:
+        """Ages are seconds since publication (see age); lengths are sanitized. An age or length unknown
+        for either item is left out of the average."""
         weighted = total = 0.0
-        if self.age_weight:
+        if self.age_weight and first_age is not None and second_age is not None:
             weighted, total = self.age_weight * 100 * ratio(first_age, second_age), self.age_weight
         if self.length_weight and first_minutes is not None and second_minutes is not None:
             weighted += self.length_weight * 100 * min(first_minutes, second_minutes) / max(first_minutes, second_minutes)
@@ -226,9 +227,14 @@ def ratio(first: float, second: float) -> float:
     return min(first, second) / larger if larger else 1.0
 
 
-def age(item: dict, now: float) -> float:
-    """Seconds since an item was published, never below 0, for age similarity."""
-    return max(0.0, now - item["date"])
+def age(item: dict, now: float) -> float | None:
+    """Seconds since an item was published, never below 0, for age similarity; None if its date is unknown."""
+    return None if item["date"] is None else max(0.0, now - item["date"])
+
+
+def sort_date(item: dict) -> float:
+    """An item's date for breaking ties, an unknown one as the oldest."""
+    return -math.inf if item["date"] is None else item["date"]
 
 
 @functools.lru_cache(maxsize=128)
@@ -311,8 +317,12 @@ def similarity_breakdown(item: dict, other: dict, terms: dict, now: float) -> di
                 "base_percent": percent, "same_series": False, "folder": folder, "self": False, "components": []}
     first_minutes, second_minutes = known_minutes(item), known_minutes(other)
     components = []
-    if terms["similar_age_weight"]:
-        first_days, second_days = age(item, now) / 86400, age(other, now) / 86400
+    first_age, second_age = age(item, now), age(other, now)
+    if terms["similar_age_weight"] and (first_age is None or second_age is None):
+        components.append({"label": "Age", "percent": None, "weight": terms["similar_age_weight"],
+                           "input": "unknown · omitted"})
+    elif terms["similar_age_weight"]:
+        first_days, second_days = first_age / 86400, second_age / 86400
         components.append({"label": "Age", "percent": points(100 * ratio(first_days, second_days)),
                            "weight": terms["similar_age_weight"],
                            "input": f"{points(min(first_days, second_days))} ÷ {points(max(first_days, second_days))} days old"})
@@ -383,21 +393,26 @@ def explain_similarities(visible: list[dict], source: list[dict], terms: dict, n
 
 def similarity_reason(item: dict, other: dict, metric: SimilarityMetric, first, second, now: float) -> str:
     """Build text only for a selected match, not every candidate comparison."""
-    ages = [hours_label(int(seconds / 3600)) for seconds in sorted((age(item, now), age(other, now)))]
-    old = f"both {ages[0]} old" if ages[0] == ages[1] else f"{ages[0]} and {ages[1]} old"
+    first_age, second_age = age(item, now), age(other, now)
+    dated = first_age is not None and second_age is not None
+    ages = [hours_label(int(seconds / 3600)) for seconds in sorted((first_age, second_age))] if dated else []
+    old = ("age unknown" if not dated else f"both {ages[0]} old" if ages[0] == ages[1]
+           else f"{ages[0]} and {ages[1]} old")
     series = same_series(item, other) and metric.series_percent > metric.base_percent
     details = ["same series" if series else "same subscription", old]
     if metric.base(series):
         details.append(f"{points(metric.base(series))}% base")
     if metric.length_weight:
-        if first is not None and second is not None:
-            published = ratio(age(item, now), age(other, now))
+        if first is not None and second is not None and dated:
+            published = ratio(first_age, second_age)
             length = min(first, second) / max(first, second)
             details.append(f"age {points(100 * published)}% × {points(metric.age_weight)}, "
                            f"length {points(100 * length)}% × {points(metric.length_weight)} "
                            f"({points(first)} and {points(second)} minutes), normalized")
+        elif first is not None and second is not None:
+            details.append("age unknown; using length only")
         else:
-            details.append("length unknown; using age only")
+            details.append("length unknown; using age only" if dated else "age and length unknown")
     return ", ".join(details)
 
 
@@ -706,7 +721,7 @@ def score(item: dict, now: float, terms: dict) -> Reasons:
                         points(distance * w["length_per_minute"])))
     if w["middle_author_points"] and (label := middle_author(item, w["middle_author_min_count"])):
         reasons.append((label, w["middle_author_points"]))
-    if w["age_per_year"]:
+    if w["age_per_year"] and item["date"] is not None:
         hours = hours_since(now, item["date"])
         reasons.append((f"age {hours_label(hours)}", points(hours / (24 * 365) * w["age_per_year"])))
     past = item.get("past_mode_change")
@@ -718,7 +733,7 @@ def score(item: dict, now: float, terms: dict) -> Reasons:
 def order(item: dict) -> tuple:
     """Sort key for scored items, highest first with reverse=True: on equal scores, things you haven't
     opened first, then newest first, then earlier lines of links.txt."""
-    return item["score"], item["last_viewed"] is None, item["date"], item["position"]
+    return item["score"], item["last_viewed"] is None, sort_date(item), item["position"]
 
 
 class RankedItems:
@@ -782,7 +797,7 @@ def spread_by_similarity(scored: list[dict], penalty: float, metric: SimilarityM
     (older entries are skipped by version): one push per other subscription in the folder. The
     folder penalty is its own reason, rounded on its own. Without folders this adds nothing.
     """
-    dates = [it["date"] for it in scored]
+    dates = [sort_date(it) for it in scored]
     ages = [age(it, now) for it in scored]
     minutes = [known_minutes(it) for it in scored]
     series = [series_of(it) for it in scored]

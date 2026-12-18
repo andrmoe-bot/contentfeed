@@ -41,19 +41,19 @@ class SubPostDateTests(unittest.TestCase):
     def test_a_post_without_a_date_takes_its_pages(self):
         for source in ("feed", "page", "nrk"):
             with self.subTest(source=source):
-                post = self.sub_post({"url": PAGE, "title": "Post", "published": None, "first_seen": 5})
+                post = self.sub_post({"url": PAGE, "title": "Post", "published": None})
                 self.assertEqual(post["published"], DAY)
                 self.assertEqual(server.post_date(post), DAY)
 
     def test_an_approximate_date_gives_way_to_the_pages(self):
         post = self.sub_post({"url": PAGE, "title": "Post", "published": DAY - 86400 * 30, "date_approx": True,
-                              "estimated_minutes": 5, "first_seen": 5})
+                              "estimated_minutes": 5})
         self.assertEqual(post["published"], DAY)
         self.assertNotIn("date_approx", post)
         self.assertFalse(server.missing_details(post))
 
     def test_a_date_the_source_gives_is_kept(self):
-        post = self.sub_post({"url": PAGE, "title": "Post", "published": DAY - 86400, "first_seen": 5})
+        post = self.sub_post({"url": PAGE, "title": "Post", "published": DAY - 86400})
         self.assertEqual(post["published"], DAY - 86400)
 
     def test_a_page_without_a_date_changes_nothing(self):

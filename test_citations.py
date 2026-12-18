@@ -184,7 +184,7 @@ class ServerTests(unittest.TestCase):
             fetch.assert_called_once_with(self.address, cited, None)
 
     def test_cards_say_which_author_and_which_cited_paper(self):
-        paper = {"url": "https://arxiv.org/abs/2611.00001", "title": "P", "published": NOW, "first_seen": NOW}
+        paper = {"url": "https://arxiv.org/abs/2611.00001", "title": "P", "published": NOW}
         other = {**paper, "url": "https://doi.org/10.2/y"}
         subs = {
             "https://arxiv.org/a/lecun_y_1": {"source": "feed", "feed_url": "https://arxiv.org/a/lecun_y_1.atom2",
