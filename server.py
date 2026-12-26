@@ -41,6 +41,7 @@ import jellyfin
 import linklists
 import nb
 import nrk
+import hbomax
 import pages
 import scholar
 from content_length import mp3_minutes, mp4_minutes, page_minutes, youtube_minutes
@@ -835,6 +836,9 @@ class Source:
 SOURCE_TABLE = (
     Source("list", lambda url, prior, force: linklists.fetch(list_file(url)), claims=lambda url: bool(linklists.name_of(url))),
     Source("nrk", lambda url, prior, force: nrk.fetch(url, saved_urls(prior)), claims=lambda url: bool(nrk.series_id(url))),
+    Source("hbomax", lambda url, prior, force: hbomax.fetch(url),
+           claims=lambda url: bool(hbomax.content_route(url)),
+           saved_as=lambda old: any(p.get("hbomax") for p in old.get("items", []))),
     Source("citations", read_citations, claims=citations.is_paper),
     Source("scholar", read_scholar, claims=lambda url: bool(scholar.user_id(url)), pages=False),
     Source("jellyfin", lambda url, prior, force: jellyfin.fetch(url, jellyfin_login(url)),

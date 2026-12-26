@@ -116,7 +116,7 @@ A subscription can be an RSS or Atom feed, a CalDAV calendar collection or share
 (`youtube.com/@handle`, `/channel/…`) or playlist, a subreddit, a blog, a Mastodon profile and so on.
 A podcast's feed, or a page listing audio files, plays its episodes in the cards (see Podcasts and audio).
 It can also be a file of links you upload (see Lists of links), a blog or news page without a feed (see Pages without a feed), a series on NRK TV
-(see NRK TV), an author on arXiv or Google Scholar (see Authors), the papers citing a paper (see Citations)
+(see NRK TV), an HBO Max show or movie (see HBO Max), an author on arXiv or Google Scholar (see Authors), the papers citing a paper (see Citations)
 a Jellyfin server (see Jellyfin) or an audiobook or book series on an Audiobookshelf server (see Audiobookshelf).
 Incomplete tasks appear as cards; events don't — they take place when scheduled, not whenever the
 feed happens to show them, so they only turn modes on (see Modes), such as a mode with a post limit
@@ -392,6 +392,13 @@ says "I dag" or "Fredag". Episodes are dated by when they came out on NRK TV.
 
 Clicking a card opens the episode on tv.nrk.no; it doesn't play in the card. Many programs can only
 be watched in Norway.
+
+## HBO Max
+
+Subscribe to an HBO Max show's page, such as `https://www.hbomax.com/no/en/show/e6e7bad9-d48d-4434-b334-7c651ffc4bdf`.
+ContentFeed reads its public show and season pages for available episodes and checks them again with the subscription.
+Each season is a series, so opening an episode makes the next episode in that season next up. You can also
+subscribe to a movie page; it appears as one post. Clicking a card opens it on HBO Max; it doesn't play in the card.
 
 ## Authors
 

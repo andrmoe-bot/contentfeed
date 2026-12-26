@@ -589,6 +589,8 @@ def media_type_reason(item: dict) -> tuple[str | None, str]:
         return "video", "a YouTube video"
     if item.get("jellyfin"):
         return "video", "a video on Jellyfin"
+    if item.get("hbomax"):
+        return "video", "an episode on HBO Max"
     if item.get("video"):
         return "video", "its page has a video file"
     if item.get("media") == "video":
