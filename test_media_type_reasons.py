@@ -9,6 +9,7 @@ class MediaTypeReasonTest(unittest.TestCase):
         cases = [
             ({"url": "https://youtube.com/watch?v=a", "youtube": "a"}, "video", "YouTube"),
             ({"url": "https://jf.example/1", "jellyfin": {"id": "1"}}, "video", "Jellyfin"),
+            ({"url": "https://www.hbomax.com/no/en/show/x/s1/e1", "hbomax": True}, "video", "HBO Max"),
             ({"url": "https://a.example/1", "video": "https://a.example/1.mp4"}, "video", "video file"),
             ({"url": "https://nb.no/items/1", "media": "video"}, "video", "video recording"),
             ({"url": "https://pod.example/1", "audio": "https://pod.example/1.mp3"}, "audio", "audio file"),
