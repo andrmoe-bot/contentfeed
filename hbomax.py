@@ -16,7 +16,7 @@ from content_length import duration_minutes
 from feeds import MAX_WATCH_PAGE_BYTES, FeedError, open_url
 
 SITE = "https://www.hbomax.com"
-PAGE_ID = re.compile(r"^/[^/]+/[^/]+/(?:show|series)/([\w-]+)(?:/|$)", re.I)
+PAGE_ID = re.compile(r"^/(?:[^/]+/[^/]+/)?(?:show|series)/([\w-]+)(?:/|$)", re.I)
 
 
 def show_id(url: str) -> str | None:
@@ -60,10 +60,27 @@ def catalog(body: bytes, url: str) -> tuple[dict, list[dict]]:
     show = next((v for v in mapped.values() if isinstance(v, dict) and
                  (v.get("hbomaxId") == sid or v.get("seriesId") == sid) and isinstance(v.get("seasons"), list)), None)
     if show is None:
+        seasons = next((v for v in mapped.values() if isinstance(v, list) and v and isinstance(v[0], dict)
+                        and "seasonId" in v[0] and "episodes" in v[0]), None)
+        schema = None
+        for value in mapped.values():
+            if not isinstance(value, str) or not value.lstrip().startswith("{"):
+                continue
+            try:
+                parsed = json.loads(value)
+            except ValueError:
+                continue
+            if isinstance(parsed, dict) and parsed.get("@type") == "TVSeries":
+                schema = parsed
+                break
+        if seasons is not None and schema is not None:
+            show = {"hbomaxId": sid, "title": {"full": schema.get("name", sid)}, "seasons": seasons}
+    if show is None:
         raise FeedError("HBO Max's show page didn't include its episode list")
     parsed_url = urlparse(url)
     parts = parsed_url.path.strip("/").split("/")
-    locale_path = "/".join(parts[:2])
+    show_index = next((i for i, part in enumerate(parts) if part in ("show", "series")), 0)
+    show_path = "/".join(parts[:show_index + 2])
     now = datetime.now(timezone.utc)
     posts = []
     for season in show["seasons"]:
@@ -92,7 +109,7 @@ def catalog(body: bytes, url: str) -> tuple[dict, list[dict]]:
                 "published": published.timestamp() if published else None,
                 "series": f"{sid}:{sn}",
                 "episode": [sn, en],
-                "series_url": f"{parsed_url.scheme}://{parsed_url.netloc}/{locale_path}/show/{sid}/s{sn}",
+                "series_url": f"{parsed_url.scheme}://{parsed_url.netloc}/{show_path}/s{sn}",
                 "series_title": f"Season {sn}",
                 "hbomax": True,
             }

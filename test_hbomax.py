@@ -13,7 +13,7 @@ def page():
     show = {
         "hbomaxId": "e6e7bad9-d48d-4434-b334-7c651ffc4bdf",
         "title": {"full": "Example Show"},
-        "seasons": [{"seasonNumber": 1, "episodes": [
+        "seasons": [{"seasonId": "season-1", "seasonNumber": 1, "episodes": [
             {"episodeNumber": 2, "episodeUrl": "/no/en/show/e6e7bad9-d48d-4434-b334-7c651ffc4bdf/s1/e2-id",
              "title": {"full": "Second"}, "summary": {"full": "A summary"},
              "images": {"default": "https://image.example/2.jpg"},
@@ -31,6 +31,8 @@ def page():
 class HboMaxTests(unittest.TestCase):
     def test_recognizes_show_and_episode_addresses(self):
         self.assertEqual(hbomax.show_id(URL), "e6e7bad9-d48d-4434-b334-7c651ffc4bdf")
+        self.assertEqual(hbomax.show_id("https://www.hbomax.com/show/abc"), "abc")
+        self.assertEqual(hbomax.show_id("https://www.hbomax.com/show/abc/s1/e1-title/id"), "abc")
         self.assertEqual(hbomax.show_id(URL + "/s1/e1-id"), "e6e7bad9-d48d-4434-b334-7c651ffc4bdf")
         self.assertIsNone(hbomax.show_id("https://example.com/no/en/show/abc"))
 
@@ -41,6 +43,17 @@ class HboMaxTests(unittest.TestCase):
         self.assertEqual(posts[1]["series_url"], URL + "/s1")
         self.assertEqual(posts[1]["description"], "A summary")
         self.assertTrue(all(post["hbomax"] for post in posts))
+
+    def test_catalog_reads_the_current_nonlocalized_page_shape(self):
+        source = json.loads(page().decode().split(">", 1)[1].split("</script>", 1)[0])
+        show = source["props"]["pageProps"]["mappedData"]["idref"]
+        schema = {"@type": "TVSeries", "name": "Example Show"}
+        data = {"props": {"pageProps": {"mappedData": {"idref8": json.dumps(schema), "idref17": show["seasons"]}}}}
+        body = ("<script id='__NEXT_DATA__' type='application/json'>" + json.dumps(data) + "</script>").encode()
+        parsed, posts = hbomax.catalog(body, "https://www.hbomax.com/show/e6e7bad9-d48d-4434-b334-7c651ffc4bdf")
+        self.assertEqual(parsed["title"]["full"], "Example Show")
+        self.assertEqual(parsed["seasons"][0]["seasonNumber"], 1)
+        self.assertEqual(posts[1]["series_url"], "https://www.hbomax.com/show/e6e7bad9-d48d-4434-b334-7c651ffc4bdf/s1")
 
     def test_subscription_source_recognizes_hbomax(self):
         with patch.object(server.hbomax, "fetch", return_value={"items": []}) as fetch:
