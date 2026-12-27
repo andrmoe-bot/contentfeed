@@ -220,6 +220,16 @@ def published(book: dict[str, Any]) -> tuple[float | None, bool]:
     return (book["addedAt"] / 1000 if book.get("addedAt") else None), False
 
 
+def audio(server: str, book_id: str, files: list[dict[str, Any]], start: float, end: float) -> str | None:
+    """Where the browser plays a chapter: the relayed file it starts in, from its start to its end
+    there. A chapter that runs on into the next file stops at the end of the first."""
+    f = next((f for f in files if f["start"] <= start < f["end"]), None)
+    if f is None:
+        return None
+    a, b = start - f["start"], min(end, f["end"]) - f["start"]
+    return f"/audiobookshelf/{relay_key(server)}/{book_id}/{f['ino']}#t={a:.3f},{b:.3f}"
+
+
 def tracks(book: dict[str, Any]) -> list[dict[str, Any]]:
     """The book's audio files in playing order, each with "ino", "start" and "end" in seconds of the book."""
     files = sorted((f for f in book.get("media", {}).get("audioFiles", []) if not f.get("exclude") and not f.get("invalid")),
@@ -240,16 +250,6 @@ def chapters(book: dict[str, Any], files: list[dict[str, Any]]) -> list[dict[str
     if marked:
         return marked
     return [{"title": f["title"] or f"Part {i + 1}", "start": f["start"], "end": f["end"]} for i, f in enumerate(files)]
-
-
-def audio(server: str, book_id: str, files: list[dict[str, Any]], start: float, end: float) -> str | None:
-    """Where the browser plays a chapter: the relayed file it starts in, from its start to its end
-    there. A chapter that runs on into the next file stops at the end of the first."""
-    f = next((f for f in files if f["start"] <= start < f["end"]), None)
-    if f is None:
-        return None
-    a, b = start - f["start"], min(end, f["end"]) - f["start"]
-    return f"/audiobookshelf/{relay_key(server)}/{book_id}/{f['ino']}#t={a:.3f},{b:.3f}"
 
 
 def plain(text: str) -> str:

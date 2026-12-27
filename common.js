@@ -270,6 +270,14 @@ function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
   showField();
   const tagForm = el("form", { class: "tag-edit" }, "Tag posts whose", fieldSelect, opSelect, valueSlot,
     "as", tagSelect, el("button", { type: "submit" }, "Tag"));
+  // Undo a tagging: posts you've tagged differently since keep their new tag.
+  async function untag(tagged, color, tag) {
+    const { ok, data } = await api("/api/subscriptions/untag", { url: s.url, posts: tagged, tag: color });
+    say(ok ? `Removed “${tag}” from ${postCount(data.untagged)} in ${s.title}.`
+      : `Couldn't undo: ${data.error || "is it still in feeds.txt?"}`, !ok);
+    if (data.subscriptions) onUpdate(data.subscriptions, data.folders, data.paused);
+  }
+
   tagForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const field = fieldSelect.value, { kind, unit } = TAG_RULE_FIELDS[field];
@@ -294,14 +302,6 @@ function subscriptionControls(s, onUpdate, onRemoved, folders = []) {
       data.marked ? { label: "Undo", run: () => untag(data.tagged, color, tag) } : null);
     if (data.subscriptions) onUpdate(data.subscriptions, data.folders, data.paused);
   });
-  // Undo a tagging: posts you've tagged differently since keep their new tag.
-  async function untag(tagged, color, tag) {
-    const { ok, data } = await api("/api/subscriptions/untag", { url: s.url, posts: tagged, tag: color });
-    say(ok ? `Removed “${tag}” from ${postCount(data.untagged)} in ${s.title}.`
-      : `Couldn't undo: ${data.error || "is it still in feeds.txt?"}`, !ok);
-    if (data.subscriptions) onUpdate(data.subscriptions, data.folders, data.paused);
-  }
-
   const removeBtn = el("button", { type: "button", class: "danger" }, "Unsubscribe");
   removeBtn.addEventListener("click", async () => {
     if (!confirm(`Unsubscribe from ${s.title}? Its posts will disappear from the feed, along with which ones you opened or tagged.`)) return;

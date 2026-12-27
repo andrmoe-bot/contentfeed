@@ -78,41 +78,6 @@ function relabelDots() {
   for (const dot of document.querySelectorAll(".dot")) labelDot(dot);
 }
 
-async function setColor(item, color) {
-  item = latest(item);
-  item.color = item.color === color ? null : color;
-  for (const c of cards.values()) if (c.url === item.url) showViewState(c.el, item);  // show the new tag right away
-  await post("/api/color", { url: item.url, color: item.color || "none" }).catch(() => {});
-  load();
-}
-
-function colorDots(item) {
-  return el("span", { class: "dots", role: "group", "aria-label": "Tag" }, ...Object.keys(TAGS).map((color) => {
-    const dot = el("button", { type: "button", class: `dot ${color}`, "data-tag": color, "aria-pressed": String(item.color === color) },
-      el("span", { class: "dot-points", "aria-hidden": "true" }));
-    labelDot(dot);
-    dot.addEventListener("click", () => setColor(item, color));
-    return dot;
-  }));
-}
-
-// A next up post's card has a button to stop it being next up. It's next up again only if you open
-// another post that makes it so.
-async function notNextUp(item) {
-  item = latest(item);
-  item.next_after = null;
-  for (const c of cards.values()) if (c.url === item.url) showViewState(c.el, item);
-  await post("/api/not-next-up", { url: item.url }).catch(() => {});
-  load();
-}
-
-function notNextUpButton(item) {
-  if (!item.next_after) return null;
-  const button = el("button", { type: "button", class: "not-next-up", title: `Stop showing this as next up after “${item.next_after}”` }, "Not next up");
-  button.addEventListener("click", () => notNextUp(item));
-  return button;
-}
-
 // Rebuilding the playing card replaces its player with the play button, which stops playback.
 function stopPlayback() {
   if (!playingCard) return;
@@ -294,6 +259,41 @@ function card(item) {
   return art;
 }
 
+async function setColor(item, color) {
+  item = latest(item);
+  item.color = item.color === color ? null : color;
+  for (const c of cards.values()) if (c.url === item.url) showViewState(c.el, item);  // show the new tag right away
+  await post("/api/color", { url: item.url, color: item.color || "none" }).catch(() => {});
+  load();
+}
+
+function colorDots(item) {
+  return el("span", { class: "dots", role: "group", "aria-label": "Tag" }, ...Object.keys(TAGS).map((color) => {
+    const dot = el("button", { type: "button", class: `dot ${color}`, "data-tag": color, "aria-pressed": String(item.color === color) },
+      el("span", { class: "dot-points", "aria-hidden": "true" }));
+    labelDot(dot);
+    dot.addEventListener("click", () => setColor(item, color));
+    return dot;
+  }));
+}
+
+// A next up post's card has a button to stop it being next up. It's next up again only if you open
+// another post that makes it so.
+async function notNextUp(item) {
+  item = latest(item);
+  item.next_after = null;
+  for (const c of cards.values()) if (c.url === item.url) showViewState(c.el, item);
+  await post("/api/not-next-up", { url: item.url }).catch(() => {});
+  load();
+}
+
+function notNextUpButton(item) {
+  if (!item.next_after) return null;
+  const button = el("button", { type: "button", class: "not-next-up", title: `Stop showing this as next up after “${item.next_after}”` }, "Not next up");
+  button.addEventListener("click", () => notNextUp(item));
+  return button;
+}
+
 // The score, color and last-viewed line change without rebuilding the card, so a playing video keeps playing.
 function showViewState(art, item) {
   const text = item.last_viewed ? `Viewed ${ago(item.last_viewed)}` : "";
@@ -307,32 +307,6 @@ function showViewState(art, item) {
     if (more) more.open = true;
   }
   old.replaceWith(details);
-}
-
-function render() {
-  if (postPage) return renderPost();
-  if (subscriptionPage) return renderSubscription();
-  shown = items;
-  renderList(feedEl, items, "feed");
-}
-
-// One row of the subscription's Sequences view: a picture (its first part's), the sequence's name, which opens its first part's page (the sequence
-// in order), a link to its own page elsewhere, if it has one, how much of it you've opened and its next up part.
-function sequenceRow(s) {
-  const counts = [`${s.posts} part${s.posts === 1 ? "" : "s"}`, `${s.opened} opened`, lengthLabel(s.minutes)];
-  const thumb = el("a", { class: "sequence-thumb", href: `/post?url=${encodeURIComponent(s.first)}`, tabindex: "-1", "aria-hidden": "true" });
-  if (s.image) {
-    const img = el("img", { loading: "lazy", alt: "", src: s.image });
-    img.onerror = () => img.remove();
-    thumb.append(img);
-  }
-  return el("li", { class: "sequence-row" }, thumb, el("div", { class: "sequence-text" },
-    el("div", { class: "sequence-name" },
-      el("a", { href: `/post?url=${encodeURIComponent(s.first)}`, title: "This sequence in order" }, s.title),
-      s.url ? el("a", { class: "sequence-out", href: s.url, target: "_blank", rel: "noopener noreferrer",
-        title: "Its page at the source" }, "↗") : null),
-    el("div", { class: "sequence-meta" }, counts.filter(Boolean).join(" · "),
-      ...(s.next_up ? [" · Next up: ", el("a", { href: `/post?url=${encodeURIComponent(s.next_up.url)}` }, s.next_up.title)] : []))));
 }
 
 function renderSequenceView() {
@@ -397,6 +371,64 @@ function renderSubscription() {
   }
 }
 
+function renderPost() {
+  if (!postData) return;
+  document.getElementById("post-loading")?.remove();
+  const groups = [
+    { id: "post", title: "Post", items: [postData.item] },
+    ...postData.sequences.map((g) => ({ ...g, note: "In sequence order" })),
+    ...(!postData.sequences.length ? [{ id: "no-sequence", title: "Sequences", items: [], note: "This post is not part of a known sequence." }] : []),
+    { id: "similar", title: "Similar posts", note: "Most similar first · same subscription", ...postData.similar },
+  ];
+  shown = [...new Map(groups.flatMap((g) => g.items).map((it) => [it.url, it])).values()];
+  const ids = new Set(groups.map((g) => g.id));
+  for (const [id, section] of sections) if (!ids.has(id)) { section.remove(); sections.delete(id); }
+  for (const group of groups) {
+    let section = sections.get(group.id);
+    if (!section) {
+      section = el("section", { class: "post-section", id: group.id, "aria-label": group.title },
+        el("h2", {}, group.title), el("p", { class: "section-note" }), el("div", { class: "post-section" }));
+      sections.set(group.id, section);
+      feedEl.insertBefore(section, group.id === "similar" ? null : sections.get("similar") || null);
+    }
+    const heading = section.querySelector("h2");
+    if (group.url) heading.replaceChildren(el("a", { href: group.url, target: "_blank", rel: "noopener noreferrer" }, `${group.title} ↗`));
+    else heading.textContent = group.title;
+    section.children[1].textContent = group.note || "";
+    section.children[1].hidden = !group.note;
+    const container = section.children[2];
+    renderList(container, group.items, group.id);
+    if (!group.items.length) container.replaceChildren(...(group.id === "similar" ? [el("p", { class: "section-note" }, "No similar posts found with the current similarity settings.")] : []));
+  }
+  for (const [id, c] of cards) if (!ids.has(c.prefix)) cards.delete(id);
+}
+
+function render() {
+  if (postPage) return renderPost();
+  if (subscriptionPage) return renderSubscription();
+  shown = items;
+  renderList(feedEl, items, "feed");
+}
+
+// One row of the subscription's Sequences view: a picture (its first part's), the sequence's name, which opens its first part's page (the sequence
+// in order), a link to its own page elsewhere, if it has one, how much of it you've opened and its next up part.
+function sequenceRow(s) {
+  const counts = [`${s.posts} part${s.posts === 1 ? "" : "s"}`, `${s.opened} opened`, lengthLabel(s.minutes)];
+  const thumb = el("a", { class: "sequence-thumb", href: `/post?url=${encodeURIComponent(s.first)}`, tabindex: "-1", "aria-hidden": "true" });
+  if (s.image) {
+    const img = el("img", { loading: "lazy", alt: "", src: s.image });
+    img.onerror = () => img.remove();
+    thumb.append(img);
+  }
+  return el("li", { class: "sequence-row" }, thumb, el("div", { class: "sequence-text" },
+    el("div", { class: "sequence-name" },
+      el("a", { href: `/post?url=${encodeURIComponent(s.first)}`, title: "This sequence in order" }, s.title),
+      s.url ? el("a", { class: "sequence-out", href: s.url, target: "_blank", rel: "noopener noreferrer",
+        title: "Its page at the source" }, "↗") : null),
+    el("div", { class: "sequence-meta" }, counts.filter(Boolean).join(" · "),
+      ...(s.next_up ? [" · Next up: ", el("a", { href: `/post?url=${encodeURIComponent(s.next_up.url)}` }, s.next_up.title)] : []))));
+}
+
 function renderList(container, list, prefix) {
   const nodes = list.map((item) => {
     const key = contentKey(item), id = `${prefix}:${item.url}`;
@@ -431,38 +463,6 @@ function renderList(container, list, prefix) {
   for (let i = at + 1, prev = nodes[at]; i < nodes.length; prev = nodes[i++]) {
     if (prev.nextSibling !== nodes[i]) container.insertBefore(nodes[i], prev.nextSibling);
   }
-}
-
-function renderPost() {
-  if (!postData) return;
-  document.getElementById("post-loading")?.remove();
-  const groups = [
-    { id: "post", title: "Post", items: [postData.item] },
-    ...postData.sequences.map((g) => ({ ...g, note: "In sequence order" })),
-    ...(!postData.sequences.length ? [{ id: "no-sequence", title: "Sequences", items: [], note: "This post is not part of a known sequence." }] : []),
-    { id: "similar", title: "Similar posts", note: "Most similar first · same subscription", ...postData.similar },
-  ];
-  shown = [...new Map(groups.flatMap((g) => g.items).map((it) => [it.url, it])).values()];
-  const ids = new Set(groups.map((g) => g.id));
-  for (const [id, section] of sections) if (!ids.has(id)) { section.remove(); sections.delete(id); }
-  for (const group of groups) {
-    let section = sections.get(group.id);
-    if (!section) {
-      section = el("section", { class: "post-section", id: group.id, "aria-label": group.title },
-        el("h2", {}, group.title), el("p", { class: "section-note" }), el("div", { class: "post-section" }));
-      sections.set(group.id, section);
-      feedEl.insertBefore(section, group.id === "similar" ? null : sections.get("similar") || null);
-    }
-    const heading = section.querySelector("h2");
-    if (group.url) heading.replaceChildren(el("a", { href: group.url, target: "_blank", rel: "noopener noreferrer" }, `${group.title} ↗`));
-    else heading.textContent = group.title;
-    section.children[1].textContent = group.note || "";
-    section.children[1].hidden = !group.note;
-    const container = section.children[2];
-    renderList(container, group.items, group.id);
-    if (!group.items.length) container.replaceChildren(...(group.id === "similar" ? [el("p", { class: "section-note" }, "No similar posts found with the current similarity settings.")] : []));
-  }
-  for (const [id, c] of cards) if (!ids.has(c.prefix)) cards.delete(id);
 }
 
 const fmtPoints = (n) => (n > 0 ? "+" : n < 0 ? "−" : "±") + Math.round(Math.abs(n) * 100) / 100;
@@ -528,6 +528,19 @@ function matchBreakdown(match) {
     ]));
 }
 
+// Closed cards and folded match lists do not need their detailed DOM yet.
+function lazyDetails(attrs, summary, children) {
+  const details = el("details", attrs, el("summary", {}, summary));
+  let populated = false;
+  details.addEventListener("toggle", () => {
+    if (!details.open || populated) return;
+    populated = true;
+    const content = children();
+    details.append(...(Array.isArray(content) ? content : [content]));
+  });
+  return details;
+}
+
 function similarityMatches(item, reason) {
   if (reason.label.startsWith("similarity to ") && item.above_matches?.length) {
     const matches = item.above_matches;
@@ -560,19 +573,6 @@ function similarityMatches(item, reason) {
   return reason.label.includes("% like") && item.recent_match ? matchBreakdown(item.recent_match) : null;
 }
 
-// Closed cards and folded match lists do not need their detailed DOM yet.
-function lazyDetails(attrs, summary, children) {
-  const details = el("details", attrs, el("summary", {}, summary));
-  let populated = false;
-  details.addEventListener("toggle", () => {
-    if (!details.open || populated) return;
-    populated = true;
-    const content = children();
-    details.append(...(Array.isArray(content) ? content : [content]));
-  });
-  return details;
-}
-
 // Biggest contribution first, bonus or penalty alike; ties keep the ranker's order.
 function scoreRows(item) {
   const reasons = item.reasons.filter((r) => r.points !== 0)
@@ -602,41 +602,35 @@ function why(item) {
 let loading = null;
 let queued = null;
 
-function load(how = {}) {
-  if (loading) {
-    queued = { reorder: queued?.reorder || how.reorder, more: queued?.more || how.more };
-    return loading;
+// A check's answer: the cards shown take the newest score, tag and viewed time of their item, in
+// place. Cards the answer leaves out (such as posts past the mode change) keep what they had.
+function refreshCards(fresh) {
+  const byUrl = new Map(fresh.map((it) => [it.url, it]));
+  // A post can have a card in two groups, such as Next up and All posts, each with its own copy.
+  for (const item of new Set([...shown, ...[...cards.values()].map((c) => c.item)])) {
+    const now = byUrl.get(item.url);
+    if (now) for (const k of VIEW_FIELDS) item[k] = now[k];
   }
-  loading = fetchFeed(how).finally(() => {
-    loading = null;
-    if (queued) {
-      const next = queued;
-      queued = null;
-      load(next);
-    }
-  });
-  return loading;
+  for (const c of cards.values()) showViewState(c.el, latest(c.item));
 }
 
-// How long until the next check of the feed: soon while fetches are under way, else every 30 seconds,
-// but always just after the calendar next changes the mode (including turning one on when none is).
-function pollDelay(data) {
-  if (!data) return 30000;
-  const base = data.pending ? 1500 : 30000;
-  const until = data.mode?.until - Date.now() / 1000;
-  return until > 0 ? Math.min(base, until * 1000 + 500) : base;
+function showFeed(data, more = false) {
+  items = more ? appendNew(items, data.items) : data.items;
+  render();
+  if (!items.length) feedEl.replaceChildren(el("p", {}, searchEl.value.trim() ? "No posts match your search." : data.mode && !data.mode.name && data.post_limit === 0 ? "No mode is on, so the feed is empty. Pick one in Settings to use it until the calendar next changes the mode, or choose there when the calendar turns one on." : data.post_limit === 0 && data.total ? `The post limit is 0${data.mode?.name ? ` in ${data.mode.name} mode` : ""}, so the feed is empty. Change it in Settings.` : data.waiting ? "No posts with their details fetched yet. Reload once they are." : "No posts in your feed yet."));
+  showRanked(data);
 }
 
-let lastData = null;  // the last feed response
-let enrichOnLoad = true;
-let shownTag = null;  // the ETag of the feed as shown: the server answers "not modified" if it's still the same
-let checkTag = null;  // the ETag of the last answer, for checks
-let firstLoad = true;
-let shownMode;  // the mode the feed shown was ranked for (null: none); undefined until the first feed
-
-// A mode change you made in the panel, which the next feed shows without stopping playback or the alert.
-function modeChosen(name) {
-  shownMode = name ?? null;
+function showPost(data) {
+  postData = data;
+  document.title = `${data.item.title || "Post"} · Content Feed`;
+  render();
+  showStatus(data, "");
+  const remaining = Math.max(0, data.similar.total - data.similar.items.length,
+    ...data.sequences.map((g) => g.total - g.items.length));
+  const more = document.getElementById("more");
+  more.hidden = !remaining;
+  more.textContent = "Show more related posts";
 }
 
 async function fetchFeed({ reorder = false, more = false } = {}) {
@@ -703,22 +697,60 @@ async function fetchFeed({ reorder = false, more = false } = {}) {
   }
 }
 
-// A check's answer: the cards shown take the newest score, tag and viewed time of their item, in
-// place. Cards the answer leaves out (such as posts past the mode change) keep what they had.
-function refreshCards(fresh) {
-  const byUrl = new Map(fresh.map((it) => [it.url, it]));
-  // A post can have a card in two groups, such as Next up and All posts, each with its own copy.
-  for (const item of new Set([...shown, ...[...cards.values()].map((c) => c.item)])) {
-    const now = byUrl.get(item.url);
-    if (now) for (const k of VIEW_FIELDS) item[k] = now[k];
+function load(how = {}) {
+  if (loading) {
+    queued = { reorder: queued?.reorder || how.reorder, more: queued?.more || how.more };
+    return loading;
   }
-  for (const c of cards.values()) showViewState(c.el, latest(c.item));
+  loading = fetchFeed(how).finally(() => {
+    loading = null;
+    if (queued) {
+      const next = queued;
+      queued = null;
+      load(next);
+    }
+  });
+  return loading;
+}
+
+// How long until the next check of the feed: soon while fetches are under way, else every 30 seconds,
+// but always just after the calendar next changes the mode (including turning one on when none is).
+function pollDelay(data) {
+  if (!data) return 30000;
+  const base = data.pending ? 1500 : 30000;
+  const until = data.mode?.until - Date.now() / 1000;
+  return until > 0 ? Math.min(base, until * 1000 + 500) : base;
+}
+
+let lastData = null;  // the last feed response
+let enrichOnLoad = true;
+let shownTag = null;  // the ETag of the feed as shown: the server answers "not modified" if it's still the same
+let checkTag = null;  // the ETag of the last answer, for checks
+let firstLoad = true;
+let shownMode;  // the mode the feed shown was ranked for (null: none); undefined until the first feed
+
+// A mode change you made in the panel, which the next feed shows without stopping playback or the alert.
+function modeChosen(name) {
+  shownMode = name ?? null;
 }
 
 // Posts not shown yet, added below the ones that are, for "Show more".
 function appendNew(list, fresh) {
   const urls = new Set(list.map((it) => it.url));
   return [...list, ...fresh.filter((it) => !urls.has(it.url))];
+}
+
+// The event that turned the calendar's mode on, compactly: its title and link, then "Now" (or in free
+// time "Next", the event that ends it), its calendar and times, then its description.
+function triggerCard({ situation, trigger: event }) {
+  const freeTime = situation === "free_time";
+  const link = /^https?:/.test(event.url || "")
+    ? el("a", { href: event.url, target: "_blank", rel: "noopener noreferrer" }, "Open ↗") : null;
+  return el("section", { id: "mode-trigger", "aria-label": freeTime ? "Event ending the free time" : "Event that turned the mode on" },
+    el("div", { class: "head" }, el("span", { class: "title" }, event.title || "Untitled event"), link),
+    el("div", { class: "meta" }, [freeTime ? "Next" : "Now", event.calendar,
+                                  `${when(event.calendar_start)} – ${when(event.deadline)}`].filter(Boolean).join(" · ")),
+    event.description ? el("p", { class: "description" }, event.description) : null);
 }
 
 // The status line: calendars that didn't answer, the mode (or that none is on), with the event that
@@ -758,19 +790,6 @@ function triggerOpen(open) {
   } catch { return !!open; }
 }
 
-// The event that turned the calendar's mode on, compactly: its title and link, then "Now" (or in free
-// time "Next", the event that ends it), its calendar and times, then its description.
-function triggerCard({ situation, trigger: event }) {
-  const freeTime = situation === "free_time";
-  const link = /^https?:/.test(event.url || "")
-    ? el("a", { href: event.url, target: "_blank", rel: "noopener noreferrer" }, "Open ↗") : null;
-  return el("section", { id: "mode-trigger", "aria-label": freeTime ? "Event ending the free time" : "Event that turned the mode on" },
-    el("div", { class: "head" }, el("span", { class: "title" }, event.title || "Untitled event"), link),
-    el("div", { class: "meta" }, [freeTime ? "Next" : "Now", event.calendar,
-                                  `${when(event.calendar_start)} – ${when(event.deadline)}`].filter(Boolean).join(" · ")),
-    event.description ? el("p", { class: "description" }, event.description) : null);
-}
-
 // How many items are shown and how they're ranked, with "Show more" when there are more.
 function showRanked(data) {
   const more = document.getElementById("more");
@@ -779,25 +798,6 @@ function showRanked(data) {
   more.textContent = `Show ${Math.min(PAGE, data.total - items.length)} more (${data.total - items.length} not shown)`;
   showStatus(data, `${data.total > items.length ? `top ${items.length} of ${data.total}` : data.total} items${limited && data.mode?.name !== null ? " (post limit)" : ""} · ranked by ${data.ranker}`);
   rankerNote(data.ranker);
-}
-
-function showFeed(data, more = false) {
-  items = more ? appendNew(items, data.items) : data.items;
-  render();
-  if (!items.length) feedEl.replaceChildren(el("p", {}, searchEl.value.trim() ? "No posts match your search." : data.mode && !data.mode.name && data.post_limit === 0 ? "No mode is on, so the feed is empty. Pick one in Settings to use it until the calendar next changes the mode, or choose there when the calendar turns one on." : data.post_limit === 0 && data.total ? `The post limit is 0${data.mode?.name ? ` in ${data.mode.name} mode` : ""}, so the feed is empty. Change it in Settings.` : data.waiting ? "No posts with their details fetched yet. Reload once they are." : "No posts in your feed yet."));
-  showRanked(data);
-}
-
-function showPost(data) {
-  postData = data;
-  document.title = `${data.item.title || "Post"} · Content Feed`;
-  render();
-  showStatus(data, "");
-  const remaining = Math.max(0, data.similar.total - data.similar.items.length,
-    ...data.sequences.map((g) => g.total - g.items.length));
-  const more = document.getElementById("more");
-  more.hidden = !remaining;
-  more.textContent = "Show more related posts";
 }
 
 // posts is "all" to show the subscription's posts in their new order, "more" to add the ones not
@@ -871,11 +871,6 @@ document.getElementById("more").addEventListener("click", (e) => {
   load({ more: true }).finally(() => { e.target.disabled = false; });
 });
 
-async function loadSubscriptionCount() {
-  const { ok, data } = await api("/api/subscriptions");
-  if (ok) document.getElementById("subs-link").textContent = `Subscriptions (${data.subscriptions.length})`;
-}
-
 function setSubView(view) {
   currentSubView = view;
   const url = new URL(location.href);
@@ -944,5 +939,10 @@ if (postPage) {
   document.querySelector("#panel > .hint").textContent = "Sequences are in episode or playlist order. Similar posts are ordered by similarity using the settings below. Cards show scores before the main feed's adjustments for posts above them.";
   feedEl.append(el("p", { role: "status", id: "post-loading" }, "Loading post…"));
 }
+async function loadSubscriptionCount() {
+  const { ok, data } = await api("/api/subscriptions");
+  if (ok) document.getElementById("subs-link").textContent = `Subscriptions (${data.subscriptions.length})`;
+}
+
 loadSubscriptionCount();
 loadSettings().catch(() => panelSay("Couldn't load the settings.", true)).finally(load);

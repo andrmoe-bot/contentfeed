@@ -81,6 +81,15 @@ class _Response:
                 _release(self._host, "failed" if self._failed else "answered", reason="stopped answering partway")
 
 
+def _backoff(failures: int) -> float:
+    """The wait after this many failures in a row: BACKOFF_BASE, doubling each time, up to BACKOFF_MAX."""
+    return min(BACKOFF_MAX, BACKOFF_BASE * 2 ** min(failures - 1, 30))
+
+
+def _ordinal(n: int) -> str:
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
 def _release(host: str, outcome: Literal["answered", "failed", "neither"], *,
              retry_after: float = 0.0, reason: str = "") -> None:
     """Let the host's next request go, MIN_INTERVAL from now, or after a failure the back-off (see
@@ -102,13 +111,11 @@ def _release(host: str, outcome: Literal["answered", "failed", "neither"], *,
         _condition.notify_all()
 
 
-def _backoff(failures: int) -> float:
-    """The wait after this many failures in a row: BACKOFF_BASE, doubling each time, up to BACKOFF_MAX."""
-    return min(BACKOFF_MAX, BACKOFF_BASE * 2 ** min(failures - 1, 30))
-
-
-def _ordinal(n: int) -> str:
-    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+def _open(request: str | urllib.request.Request, timeout: float,
+          redirect_handler: urllib.request.BaseHandler | None) -> Response:
+    if redirect_handler is None:
+        return cast(Response, urllib.request.urlopen(request, timeout=timeout))
+    return cast(Response, urllib.request.build_opener(redirect_handler).open(request, timeout=timeout))
 
 
 def _retry_after(value: str | None) -> float:
@@ -132,13 +139,6 @@ def _failure(error: Exception) -> bool:
         return error.code in BACKOFF_STATUSES
     reason = error.reason if isinstance(error, urllib.error.URLError) else error
     return isinstance(reason, (TimeoutError, socket.timeout, ConnectionError, socket.gaierror))
-
-
-def _open(request: str | urllib.request.Request, timeout: float,
-          redirect_handler: urllib.request.BaseHandler | None) -> Response:
-    if redirect_handler is None:
-        return cast(Response, urllib.request.urlopen(request, timeout=timeout))
-    return cast(Response, urllib.request.build_opener(redirect_handler).open(request, timeout=timeout))
 
 
 def urlopen(request: str | urllib.request.Request, timeout: float = 10, *,
