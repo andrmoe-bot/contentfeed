@@ -60,14 +60,6 @@ p { margin: 0; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3;
 .post-section > h2 { margin-top: 20px; font-size: 20px; }
 .post-section .section-note { display: block; overflow: visible; }
 #more:not([hidden]) { display: block; margin: 0 auto 48px; }
-.via { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.via span { font-size: 13px; padding: 2px 8px; border-radius: 6px; border: 1px solid; }
-.via-author { color: #1d6b3a; border-color: #8cc9a0; background: #eef8f1; }
-.via-cites { color: #5b3a94; border-color: #b9a3e0; background: #f4effc; }
-@media (prefers-color-scheme: dark) {
-  .via-author { color: #9fdcb3; border-color: #2f6b45; background: #13261a; }
-  .via-cites { color: #cdb8f2; border-color: #574181; background: #1e1630; }
-}
 /* The card's footer: its links on the left, when it was viewed and its color dots on the right */
 .card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 44px;
   padding: 4px 6px 4px 16px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }

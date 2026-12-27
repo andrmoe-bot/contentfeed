@@ -3,7 +3,7 @@
 The posts are the page's links to pages under it: on https://example.com/blog, links to
 https://example.com/blog/some-post, at the depth most of them are (so not /blog/team/someone). If it has fewer than MIN_POSTS of those, they are the links to the
 folder on the site it links to most, such as /post/some-post on a /research page, or else to the folder
-on another site it links to most, such as arxiv.org/abs/… on a page listing papers. Links in the page's
+on another site it links to most. Links in the page's
 <nav>, <header> and <footer>, to tags, categories and authors, and to social media, don't count.
 A page whose links are all added by JavaScript has none of these; then the posts are the pages under it
 in the site's sitemap.

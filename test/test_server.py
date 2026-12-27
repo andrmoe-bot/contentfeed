@@ -507,7 +507,7 @@ class MissingDetailsTests(ServerCase):
         self.assertEqual(server.feed('score')['waiting'], 0)
 
     def test_complete_posts_and_ones_that_cant_be_fetched_enter_at_once(self):
-        for post in (dict(self.post, estimated_minutes=5, media=None), dict(self.post, scholar=True), dict(self.post, jellyfin=True)):
+        for post in (dict(self.post, estimated_minutes=5, media=None), dict(self.post, jellyfin=True)):
             server.subscriptions[self.url]['items'] = [post]
             server.state_version += 1
             self.assertEqual(len(server.feed('score')['items']), 1, post)

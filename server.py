@@ -34,7 +34,6 @@ from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
 import feeds
 import caldav
-import citations
 import icalendar_parser
 import audiobookshelf
 import jellyfin
@@ -43,7 +42,6 @@ import nb
 import nrk
 import hbomax
 import pages
-import scholar
 from content_length import mp3_minutes, mp4_minutes, page_minutes, youtube_minutes
 
 import ranking
@@ -107,10 +105,6 @@ TEMPLATES = {
 # A private CalDAV calendar needs its login in caldav.json; credentials don't go in this list.
 # A series on NRK TV is its address, such as https://tv.nrk.no/serie/skam.
 # A file of links uploaded on the Subscriptions page is list:<its name>, kept in the lists folder here.
-# An author on arXiv is their author page (https://arxiv.org/a/lecun_y_1) or an author search on arXiv,
-# and an author on Google Scholar is their profile (https://scholar.google.com/citations?user=…).
-# The papers citing a paper are its address on arXiv (https://arxiv.org/abs/1706.03762) or on Google
-# Scholar: a paper on a profile, its "Cited by" list (…/scholar?cites=…) or its versions (…/scholar?cluster=…).
 #
 # https://www.youtube.com/@veritasium science video
 # https://www.reddit.com/r/python programming
@@ -767,21 +761,9 @@ def audiobookshelf_login(url: str) -> dict:
     return login
 
 
-def known_paper_titles() -> dict[str, str]:
-    """url -> title of the posts from Google Scholar profiles, so a paper on one needn't be read again."""
-    with lock:
-        return {p["url"]: p["title"] for s in subscriptions.values() if s.get("source") == "scholar"
-                for p in s.get("items", [])}
-
-
 def saved_urls(prior: dict | None) -> set[str]:
     """The addresses of the posts saved about a subscription."""
     return {p["url"] for p in (prior or {}).get("items", [])}
-
-
-def checked_lately(prior: dict | None, field: str, interval: float, force: bool) -> bool:
-    """Whether a source that turns away clients that ask often was read lately enough to skip."""
-    return prior is not None and not force and time.time() - prior.get(field, 0) < interval
 
 
 def has_login(read_logins, login_for, path) -> Callable[[str], bool]:
@@ -794,22 +776,6 @@ def read_feed(url: str, prior: dict | None, force: bool) -> dict | None:
     if prior is None:
         return feeds.fetch(feeds.discover(url))
     return feeds.fetch(prior["feed_url"], *(() if force else (prior.get("etag"), prior.get("modified"))))
-
-
-def read_citations(url: str, prior: dict | None, force: bool) -> dict | None:
-    if checked_lately(prior, "citations_checked", citations.CHECK_INTERVAL, force):
-        return None  # citing papers come slowly, and OpenAlex has a small free daily budget
-    cited = (prior or {}).get("cited")
-    # Other subscriptions' titles save asking Google Scholar for the cited paper's (see citations.resolve).
-    return citations.fetch(url, cited, None if cited else known_paper_titles())
-
-
-def read_scholar(url: str, prior: dict | None, force: bool) -> dict | None:
-    if checked_lately(prior, "scholar_checked", scholar.CHECK_INTERVAL, force):
-        return None  # Google Scholar turns away clients that ask often
-    if prior is None:
-        return scholar.fetch(url)
-    return scholar.fetch(url, {p["url"]: p.get("published") for p in prior.get("items", [])})
 
 
 @dataclass(frozen=True)
@@ -839,8 +805,6 @@ SOURCE_TABLE = (
     Source("hbomax", lambda url, prior, force: hbomax.fetch(url),
            claims=lambda url: bool(hbomax.content_route(url)),
            saved_as=lambda old: any(p.get("hbomax") for p in old.get("items", []))),
-    Source("citations", read_citations, claims=citations.is_paper),
-    Source("scholar", read_scholar, claims=lambda url: bool(scholar.user_id(url)), pages=False),
     Source("jellyfin", lambda url, prior, force: jellyfin.fetch(url, jellyfin_login(url)),
            claims=lambda url: has_login(jellyfin.read_logins, jellyfin.login_for, JELLYFIN_FILE)(url),
            saved_as=lambda old: any(p.get("jellyfin") for p in old.get("items", [])), pages=False),
@@ -908,9 +872,9 @@ def read_source(url: str, prior: dict | None, force: bool) -> tuple[str, dict | 
     return fetch_source(source, url, prior, force) if source else detect_source(url)
 
 
-# A subscription's saved fields that the feed shows or ranks by (see build_items, resolve, paper_reason
+# A subscription's saved fields that the feed shows or ranks by (see build_items, resolve
 # and sequences.listing); the others say when and how it was last read
-FEED_FIELDS = ("items", "events", "title", "icon", "youtube_playlists", "source", "page", "feed_url", "cited")
+FEED_FIELDS = ("items", "events", "title", "icon", "youtube_playlists", "source", "page", "feed_url")
 
 
 def apply_change(url: str, change) -> bool:
@@ -1627,7 +1591,7 @@ def set_color(url: str, color: str) -> bool:
 # Numbers are compared by size (age in seconds since it was published, length in minutes), text by
 # whether it contains the value, ignoring case, and a post's media type (see ranking.media_type) by equality.
 TAG_RULE_FIELDS = {"age": "number", "length": "number", "title": "text", "description": "text",
-                   "author": "text", "address": "text", "type": "type"}
+                   "address": "text", "type": "type"}
 TAG_RULE_OPS = {"number": ("over", "under"), "text": ("contains", "lacks"), "type": ("is", "isnt")}
 POST_TYPES = ("video", "audio", "image", "article")  # as ranking.media_type gives them
 
@@ -1659,14 +1623,11 @@ def tag_rule(body: dict) -> dict | str:
 
 def post_field(post: dict, field: str, now: float):
     """A post's value for a rule's field, or None when the post doesn't have it: posts without a date
-    have no age, ones whose length or media type isn't known yet no length or type, and ones without an
-    author list (only arXiv's feeds have them) no author. Call with lock held."""
+    have no age and ones whose length or media type isn't known yet have no length or type. Call with lock held."""
     if field == "age":
         return now - post["published"] if post.get("published") else None
     if field == "length":
         return post.get("estimated_minutes") or cache.get(post["url"], {}).get("estimated_minutes")
-    if field == "author":
-        return "\n".join(post["authors"]) if post.get("authors") else None
     if field == "address":
         return post["url"]
     if field == "type":
@@ -2206,9 +2167,9 @@ ranked_cache: dict[tuple, CachedRanking] = {}
 def missing_details(post: dict) -> bool:
     """Whether a post lacks its title, length, date (none, or only an approximate one) or media type (see
     ranking.media_type), which keeps it out of the main feed: a date is never guessed, such as from when the
-    app first saw the post. Tasks, Jellyfin, Audiobookshelf and Google Scholar posts never count as missing
+    app first saw the post. Tasks, Jellyfin and Audiobookshelf posts never count as missing
     them: their details can't be fetched."""
-    if post.get("calendar_kind") or post.get("jellyfin") or post.get("audiobookshelf") or post.get("scholar"):
+    if post.get("calendar_kind") or post.get("jellyfin") or post.get("audiobookshelf"):
         return False
     return (not post.get("title") or not post.get("estimated_minutes") or not post.get("published")
             or bool(post.get("date_approx")) or ranking.media_type(post) is None)
@@ -2216,10 +2177,10 @@ def missing_details(post: dict) -> bool:
 
 def details_key(post: dict) -> str | None:
     """The job key that fetches a post's details: its video's for a subscription's YouTube video, else its
-    page's. None if its details can't be fetched: Tasks, Jellyfin, Audiobookshelf and Google Scholar posts
+    page's. None if its details can't be fetched: Tasks, Jellyfin and Audiobookshelf posts
     (see missing_details), and a podcast episode, whose page's text would give a reading time; an audio file
     that is the post's own address is fetched, though, for the length in its header."""
-    if post.get("calendar_kind") or post.get("jellyfin") or post.get("audiobookshelf") or post.get("scholar"):
+    if post.get("calendar_kind") or post.get("jellyfin") or post.get("audiobookshelf"):
         return None
     if post.get("audio") and post["audio"] != post["url"]:
         return None
@@ -2277,23 +2238,6 @@ def enrich_posts(ranked: list[dict]):
         schedule_details(key, force=True)
 
 
-ARXIV_AUTHOR_TITLE = re.compile(r"^(.+?)(?:'s articles)? on arXiv$")
-
-
-def paper_reason(s: dict, sub_url: str) -> dict | None:
-    """Why a subscription's papers are in the feed: {"kind": "author", "name": <author>} for an author on
-    arXiv or Google Scholar, {"kind": "cites", "name": <cited paper's title>} for the papers citing one."""
-    source, title, feed_url = s.get("source"), s.get("title") or sub_url, s.get("feed_url") or ""
-    if source == "citations" and s.get("cited"):
-        return {"kind": "cites", "name": s["cited"]["title"], "sub": sub_url}
-    if source == "scholar":
-        return {"kind": "author", "name": title, "sub": sub_url}
-    if source == "feed" and (feed_url.startswith("https://arxiv.org/a/") or feed_url.startswith(feeds.ARXIV_API)):
-        m = ARXIV_AUTHOR_TITLE.match(title)  # "Yann LeCun's articles on arXiv", "LeCun, Yann on arXiv"
-        return {"kind": "author", "name": m.group(1) if m else title, "sub": sub_url}
-    return None
-
-
 def resolve(s: dict, post: dict, page: dict) -> dict:
     """A subscription's post as the feed shows it: what its source said (post) and what its own page said
     (page, as fetch_metadata saves it), combined by one rule for each field. The source's word wins
@@ -2345,15 +2289,6 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
     next_after, sequence_first = sequence_state(subs)
     sub_opened = last_opened(subs)
     folder_of = read_folders()[1]
-    # A paper can be in several subscriptions, such as by an author you follow and citing a paper you follow;
-    # its card says each reason, though it is one post, in the first subscription that has it.
-    reasons = {}
-    for sub_url in subs:
-        s = subscriptions.get(sub_url, {})
-        if reason := paper_reason(s, sub_url):
-            for post in s.get("items", []):
-                if reason not in reasons.setdefault(post["url"], []):
-                    reasons[post["url"]].append(reason)
     for sub_url in subs:
         s = subscriptions.get(sub_url, {})
         in_sequence = sequences.listing(s)
@@ -2371,7 +2306,6 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
                 "sub_last_viewed": sub_opened.get(sub_url), "sub": sub_url,
                 "sequence_ids": [entry["id"] for entry in in_sequence.get(post["url"], [])],
                 "sequence_list": [{k: entry[k] for k in ("title", "url", "first")} for entry in in_sequence.get(post["url"], [])],
-                "via": reasons.get(post["url"], []),
             })
     for item in items:
         item.update(view_state(item["url"]), next_after=next_after.get(item["url"]),
@@ -2496,8 +2430,7 @@ def pending_count() -> int:
 
 
 def matches_search(post: dict, search: str) -> bool:
-    text = " ".join([*(str(post.get(k) or "") for k in ("title", "description", "url", "feed", "site")),
-                     *(reason["name"] for reason in post.get("via") or [])]).casefold()
+    text = " ".join(str(post.get(k) or "") for k in ("title", "description", "url", "feed", "site")).casefold()
     return all(word in text for word in search.casefold().split())
 
 
