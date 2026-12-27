@@ -26,7 +26,6 @@ import urllib.error
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
@@ -42,6 +41,7 @@ import nrk
 import hbomax
 import pages
 from content_length import page_minutes
+from source import Source
 
 import ranking
 import sequences
@@ -620,91 +620,22 @@ def merge_posts(old: list[dict], new: list[dict], now: float) -> list[dict]:
     return newest_first(list(merged.values()))
 
 
-def fetch_calendar(url: str) -> dict:
-    """A CalDAV calendar or .ics file, with its login from caldav.json. A missing login is a FeedError."""
-    logins, problem = caldav.read_logins(CALDAV_FILE)
-    try:
-        return caldav.fetch(url, caldav.login_for(url, logins))
-    except caldav.CredentialsInURL as e:
-        raise feeds.FeedError(str(e)) from e
-    except caldav.CalDAVError as e:
-        if "HTTP 401" in str(e):
-            detail = problem or f"add a username and password for this calendar to {CALDAV_FILE}"
-            raise feeds.FeedError(f"CalDAV requires a login: {detail}") from e
-        raise
-
-
-def jellyfin_login(url: str) -> dict:
-    logins, problem = jellyfin.read_logins(JELLYFIN_FILE)
-    login = jellyfin.login_for(url, logins)
-    if login is None:
-        raise feeds.FeedError(jellyfin.missing_login(url, logins, problem, JELLYFIN_FILE))
-    return login
-
-
-def audiobookshelf_login(url: str) -> dict:
-    logins, problem = audiobookshelf.read_logins(AUDIOBOOKSHELF_FILE)
-    login = audiobookshelf.login_for(url, logins)
-    if login is None:
-        raise feeds.FeedError(audiobookshelf.missing_login(url, logins, problem, AUDIOBOOKSHELF_FILE))
-    return login
-
-
-def saved_urls(prior: dict | None) -> set[str]:
-    """The addresses of the posts saved about a subscription."""
-    return {p["url"] for p in (prior or {}).get("items", [])}
-
-
-def has_login(read_logins, login_for, path) -> Callable[[str], bool]:
-    return lambda url: login_for(url, read_logins(path)[0]) is not None
-
-
-def read_feed(url: str, prior: dict | None, force: bool) -> dict | None:
-    """A feed: the one found before, asked whether it changed since unless forced, or else the one the
-    page links to. A feed found before that is gone raises feeds.NoFeed (see read_source)."""
-    if prior is None:
-        return feeds.fetch(feeds.discover(url))
-    return feeds.fetch(prior["feed_url"], *(() if force else (prior.get("etag"), prior.get("modified"))))
-
-
-@dataclass(frozen=True)
-class Source:
-    """A kind of subscription: how to read its posts, and how to tell a subscription is one.
-
-    read(url, prior, force): its posts like feeds.fetch(), or None if unchanged since last time. prior is
-    what was saved about the subscription, or None to read it from scratch: every shortcut a source
-    takes, such as not reading again the posts it has, is driven by prior. force reads it even if it
-    was read lately.
-    claims(url): whether a new subscription is this kind by its address, or a login for its server.
-    saved_as(old): whether a subscription saved before sources were recorded is this kind.
-    pages: whether its posts have pages of their own to read their details from (see fetch_metadata);
-    if not, the source is the only place they come from (see missing_details)."""
-    name: str
-    read: Callable[[str, dict | None, bool], dict | None]
-    claims: Callable[[str], bool] = lambda url: False
-    saved_as: Callable[[dict], bool] = lambda old: False
-    pages: bool = True
+def data_path(name: str) -> Path:
+    """Resolve a configured data file against the current server data directory."""
+    return globals()[name]
 
 
 # The kinds of subscription, in the order a new one's address is tried (see detect_source). A
 # subscription's kind is saved as its "source" once found.
-SOURCE_TABLE = (
-    Source("list", lambda url, prior, force: linklists.fetch(list_file(url)), claims=lambda url: bool(linklists.name_of(url))),
-    Source("nrk", lambda url, prior, force: nrk.fetch(url, saved_urls(prior)), claims=lambda url: bool(nrk.series_id(url))),
-    Source("hbomax", lambda url, prior, force: hbomax.fetch(url),
-           claims=lambda url: bool(hbomax.content_route(url)),
-           saved_as=lambda old: any(p.get("hbomax") for p in old.get("items", []))),
-    Source("jellyfin", lambda url, prior, force: jellyfin.fetch(url, jellyfin_login(url)),
-           claims=lambda url: has_login(jellyfin.read_logins, jellyfin.login_for, JELLYFIN_FILE)(url),
-           saved_as=lambda old: any(p.get("jellyfin") for p in old.get("items", [])), pages=False),
-    Source("audiobookshelf", lambda url, prior, force: audiobookshelf.fetch(url, audiobookshelf_login(url)),
-           claims=lambda url: has_login(audiobookshelf.read_logins, audiobookshelf.login_for, AUDIOBOOKSHELF_FILE)(url),
-           saved_as=lambda old: any(p.get("audiobookshelf") for p in old.get("items", [])), pages=False),
-    Source("page", lambda url, prior, force: pages.fetch(url, saved_urls(prior)), saved_as=lambda old: bool(old.get("page"))),
-    Source("feed", read_feed, saved_as=lambda old: bool(old.get("feed_url"))),
-    Source("caldav", lambda url, prior, force: fetch_calendar(url),
-           saved_as=lambda old: bool(old.get("events")) or any(p.get("calendar_kind") for p in old.get("items", [])),
-           pages=False),
+SOURCE_TABLE: tuple[Source, ...] = (
+    linklists.LinkListSource(DATA_FILES, resolve_path=data_path),
+    nrk.NRKSource(DATA_FILES, resolve_path=data_path),
+    hbomax.HBOMaxSource(DATA_FILES, resolve_path=data_path),
+    jellyfin.JellyfinSource(DATA_FILES, resolve_path=data_path),
+    audiobookshelf.AudiobookshelfSource(DATA_FILES, resolve_path=data_path),
+    pages.PageSource(DATA_FILES, resolve_path=data_path),
+    feeds.FeedSource(DATA_FILES, resolve_path=data_path),
+    caldav.CalDAVSource(DATA_FILES, resolve_path=data_path),
 )
 SOURCE_BY_NAME = {source.name: source for source in SOURCE_TABLE}
 

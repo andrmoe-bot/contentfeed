@@ -20,6 +20,7 @@ from urllib.parse import quote, urlparse
 from content_length import duration_minutes
 
 from feeds import MAX_FEED_BYTES, FeedError, open_url
+from source import Source, saved_urls
 
 API = "https://psapi.nrk.no"
 SITE = "https://tv.nrk.no"
@@ -143,3 +144,13 @@ def fetch(url: str, known: set[str] = frozenset()) -> dict:
         "feed_url": url,
         "complete": complete,  # for a series with seasons: episodes missing from it are no longer available
     }
+
+
+class NRKSource(Source):
+    name = "nrk"
+
+    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+        return fetch(url, saved_urls(prior))
+
+    def claims(self, url: str) -> bool:
+        return bool(series_id(url))

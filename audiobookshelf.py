@@ -25,6 +25,7 @@ from urllib.parse import quote, urlencode, urlparse
 
 import outbound
 from feeds import FETCH_TIMEOUT, FeedError
+from source import Source
 
 MAX_BYTES = 50_000_000
 MAX_BOOKS = 500  # in a series
@@ -317,3 +318,23 @@ def fetch(url: str, login: dict) -> dict:
         "feed_url": url,
         "complete": True,  # every chapter there is: ones missing from it were removed from the server
     }
+
+
+class AudiobookshelfSource(Source):
+    name = "audiobookshelf"
+    pages = False
+
+    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+        path = self.data_path("AUDIOBOOKSHELF_FILE")
+        logins, problem = read_logins(path)
+        login = login_for(url, logins)
+        if login is None:
+            raise FeedError(missing_login(url, logins, problem, path))
+        return fetch(url, login)
+
+    def claims(self, url: str) -> bool:
+        logins, _ = read_logins(self.data_path("AUDIOBOOKSHELF_FILE"))
+        return login_for(url, logins) is not None
+
+    def saved_as(self, old: dict) -> bool:
+        return any(p.get("audiobookshelf") for p in old.get("items", []))
