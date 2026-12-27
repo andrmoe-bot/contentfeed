@@ -20,9 +20,9 @@ class PostPageTests(unittest.TestCase):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        for name in ('LINKS_FILE', 'FEEDS_FILE', 'STATE_FILE'):
+        for name in ('FEEDS_FILE', 'STATE_FILE'):
             stack.enter_context(patch.object(server, name, root / name))
-        for name in ('subscriptions', 'cache', 'added', 'viewed', 'colors', 'not_next_up', 'ranked_cache'):
+        for name in ('subscriptions', 'cache', 'viewed', 'colors', 'not_next_up', 'ranked_cache'):
             stack.enter_context(patch.object(server, name, {}))
         stack.enter_context(patch.object(server, 'pending', set()))
         stack.enter_context(patch.object(server, 'state_version', 0))
@@ -49,8 +49,6 @@ class PostPageTests(unittest.TestCase):
         other = 'https://other.example/feed'
         server.FEEDS_FILE.write_text(self.sub + '\n' + other)
         server.subscriptions[other] = {'title': 'Other', 'items': [dict(self.posts[0], url='https://other.example/post')]}
-        # A link also present in the subscription must still appear on its page.
-        server.LINKS_FILE.write_text(self.posts[0]['url'])
         page = server.feed('score', 2, subscription_url=self.sub)
         self.assertEqual(page['total'], 3)
         self.assertEqual(len(page['items']), 2)
@@ -236,14 +234,17 @@ class PostPageTests(unittest.TestCase):
             self.assertEqual(own['last_viewed'], page['item']['last_viewed'])
             self.assertEqual(own['score'], page['item']['score'])
 
-    def test_saved_link_has_card_and_empty_related_feeds(self):
-        link = 'https://example.com/saved?x=1&y=2#fragment'
-        server.LINKS_FILE.write_text(link)
-        server.cache[link] = dict(url=link, title='Saved')
-        page = self.page(url=link)
-        self.assertEqual(page['item']['title'], 'Saved')
-        self.assertEqual(page['sequences'], [])
-        self.assertEqual(page['similar']['items'], [])
+    def test_legacy_standalone_links_are_ignored(self):
+        url = 'https://example.com/saved'
+        legacy = server.FEEDS_FILE.parent / 'links.txt'
+        legacy.write_text(url + '\n')
+        server.cache[url] = dict(self.posts[0], url=url)
+        page = server.feed('score')
+        self.assertEqual(set(self.urls(page['items'])), set(self.urls(self.posts)))
+        self.assertTrue(all(post['sub'] == self.sub for post in page['items']))
+        self.assertEqual(self.page(url=url)['error'], 'Post not found')
+        self.assertFalse(server.set_viewed(url))
+        self.assertEqual(legacy.read_text(), url + '\n')
 
     def test_enrichment_happens_only_when_requested(self):
         with patch.object(server, 'enrich_posts') as enrich:

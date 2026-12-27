@@ -2,11 +2,11 @@
 #
 # Code: /opt/contentfeed (a git checkout, owned by root; the service only reads it), with its
 #       requirements installed in /opt/contentfeed/.venv.
-# Data: /var/lib/contentfeed (links.txt, feeds.txt and caches), created by systemd and
+# Data: /var/lib/contentfeed (feeds.txt and caches), created by systemd and
 #       readable only by the "contentfeed" user.
 
 [Unit]
-Description=Content feed (links and subscriptions served on the LAN)
+Description=Content feed (subscriptions served on the LAN)
 Wants=network-online.target
 After=network-online.target
 

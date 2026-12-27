@@ -188,19 +188,17 @@ document.getElementById("add").addEventListener("submit", async (e) => {
   e.preventDefault();
   const input = document.getElementById("url");
   const button = e.submitter;
-  const subscribing = button?.value !== "link";
   if (button) button.disabled = true;
-  say(subscribing ? "Checking subscription…" : "Adding link…");
-  const { ok, data } = await api(subscribing ? "/api/subscriptions" : "/api/links", { url: input.value });
+  say("Checking subscription…");
+  const { ok, data } = await api("/api/subscriptions", { url: input.value });
   if (button) button.disabled = false;
   if (ok) {
     input.value = "";
-    say(subscribing ? "Subscribed." : "Added to links.txt.");
+    say("Subscribed.");
   } else {
-    say(subscribing ? `Couldn't subscribe: ${data.error || "unknown error"}`
-      : "Couldn't add that link (invalid or already in the feed).", true);
+    say(`Couldn't subscribe: ${data.error || "unknown error"}`, true);
   }
-  if (subscribing) load();
+  load();
 });
 
 // Subscribe to files of links, one at a time, each kept under its own name (see linklists.py).
@@ -225,7 +223,7 @@ document.getElementById("refresh").addEventListener("click", async (e) => {
   e.target.disabled = true;
   const { ok, data } = await api("/api/refresh", {});
   e.target.disabled = false;
-  say(ok ? "Checking every link and subscription in the background; new posts show up as they arrive."
+  say(ok ? "Checking every subscription in the background. New posts show up as they arrive."
     : `Couldn't refresh: ${data.error || "unknown error"}`, !ok);
   load();
 });

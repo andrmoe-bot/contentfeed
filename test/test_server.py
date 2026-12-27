@@ -23,10 +23,10 @@ class ServerCase(unittest.TestCase):
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
         root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
-        for name in ("LINKS_FILE", "FEEDS_FILE", "CACHE_FILE", "FEED_CACHE_FILE", "LIMIT_FILE",
+        for name in ("FEEDS_FILE", "CACHE_FILE", "FEED_CACHE_FILE", "LIMIT_FILE",
                      "STATE_FILE", "SETTINGS_FILE", "JELLYFIN_FILE", "CALDAV_FILE"):
             self.stack.enter_context(patch.object(server, name, root / name, create=True))
-        for name in ("subscriptions", "cache", "added", "viewed", "colors", "ranked_cache", "daily_limit"):
+        for name in ("subscriptions", "cache", "viewed", "colors", "ranked_cache", "daily_limit"):
             self.stack.enter_context(patch.object(server, name, {}))
         self.stack.enter_context(patch.object(server, "pending", set()))
         self.stack.enter_context(patch.object(server, "state_version", 0))
@@ -218,20 +218,19 @@ class FeedCacheTests(ServerCase):
 
     def test_per_item_files_move_into_state_json(self):
         data = server.STATE_FILE.parent
-        (data / "added.json").write_text('{"a": 1}')
         (data / "viewed.json").write_text('{"a": 2, "b": 3}')
         (data / "skipped.json").write_text('{"b": 4}')
         (data / "colors.json").write_text('{"a": "green"}')
         server.load_state()
         self.assertEqual(server.load_json(server.STATE_FILE), {"version": 1, "items": {
-            "a": {"added": 1, "viewed": 2, "color": "green"}, "b": {"viewed": 3, "color": "white"}}})
+            "a": {"viewed": 2, "color": "green"}, "b": {"viewed": 3, "color": "white"}}})
         self.assertFalse((data / "viewed.json").exists())
         self.assertTrue((data / "viewed.json.bak").exists())
-        for values in (server.added, server.viewed, server.colors):
+        for values in (server.viewed, server.colors):
             values.clear()
         server.load_state()  # now from state.json
-        self.assertEqual((server.added, server.viewed, server.colors),
-                         ({"a": 1}, {"a": 2, "b": 3}, {"a": "green", "b": "white"}))
+        self.assertEqual((server.viewed, server.colors),
+                         ({"a": 2, "b": 3}, {"a": "green", "b": "white"}))
 
     def test_skips_in_state_json_become_maybe_later(self):
         """Only a skip still in effect, on an untagged item, becomes the white tag; the skip field goes."""
@@ -307,15 +306,6 @@ class FeedCacheTests(ServerCase):
         with patch.object(ranking, "rank", side_effect=rank_and_change):
             server.feed("score")
         self.assertFalse(server.ranked_cache)
-
-    def test_new_link_can_use_cache_after_added_time_is_saved(self):
-        url = "https://example.com/link"
-        server.LINKS_FILE.write_text(url)
-        server.cache[url] = {"url": url, "title": "Link"}
-        with patch.object(ranking, "rank", wraps=ranking.rank) as rank:
-            server.feed("score")
-            server.feed("score")
-        self.assertEqual(rank.call_count, 1)
 
     def test_pagination_resumes_cached_ranking_and_preserves_total(self):
         server.subscriptions[self.url]['items'] = self.fetched_long_ago(*(dict(self.post, url=f'https://example.com/{i}') for i in range(20)))
@@ -646,7 +636,7 @@ class FullRefreshTests(ServerCase):
 
     def test_only_posts_whose_details_can_be_fetched(self):
         self.assertEqual(server.details_key({"url": "https://a.example/1"}), "https://a.example/1")
-        self.assertEqual(server.details_key({"url": "https://y.example/1", "youtube": "abc", "kind": "subscription"}), "video:abc")
+        self.assertEqual(server.details_key({"url": "https://y.example/1", "youtube": "abc"}), "video:abc")
         self.assertIsNone(server.details_key({"url": "https://pod.example/2", "audio": "https://cdn.example/a.mp3"}))
         self.assertIsNone(server.details_key({"url": "https://jf.example/1", "jellyfin": {"id": 1}}))
 

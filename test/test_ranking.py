@@ -15,10 +15,10 @@ TERMS_ON = dict(ranking.DEFAULT_TERMS, similar_penalty=-40, above_similarity_pen
 
 
 def item(url, sub=None, age=None, date=NOW):
+    sub = sub or f"feed:{url}"
     return {"url": url, "title": url, "sub": sub, "date": date,
             "last_viewed": None if age is None else NOW - age * 3600,
-            "kind": "subscription" if sub else "link",
-            "feed": sub, "position": -1, "color": None}
+            "feed": sub, "color": None}
 
 
 def brute_force(items, terms):
@@ -260,11 +260,10 @@ class NormalizedSimilarityTests(unittest.TestCase):
             self.assertEqual(ranking.similarity(*self.pair(first=first, second=second),
                                                self.terms(0, 1), NOW)[0], expected)
 
-    def test_same_length_does_not_match_unrelated_subscriptions_or_links(self):
+    def test_same_length_does_not_match_unrelated_subscriptions(self):
         first, second = self.pair(days=30, first=10, second=10)
-        for sub_a, sub_b in [('a', 'b'), (None, None), ('a', None)]:
-            first['sub'], second['sub'] = sub_a, sub_b
-            self.assertEqual(ranking.similarity(first, second, self.terms(), NOW)[0], 0)
+        first['sub'], second['sub'] = 'a', 'b'
+        self.assertEqual(ranking.similarity(first, second, self.terms(), NOW)[0], 0)
 
     def test_both_zero_disables_penalty_including_self(self):
         it = dict(item('opened', 'feed', age=0), estimated_minutes=10, similar={'stale': True})

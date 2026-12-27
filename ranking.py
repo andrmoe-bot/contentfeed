@@ -7,13 +7,10 @@ A ranker looks at one item (with the time now and the score settings) and return
 
 Each item has its page metadata (url, title, description, domain, ...) plus these inputs:
 
-    kind         "link" (from links.txt) or "subscription" (a post from a feed in feeds.txt)
-    date         unix time: when a link was added, or when a post was published; None for a post whose
+    date         publication time, or None for a post whose
                  date is unknown, which is never guessed
     date_approx  True for older YouTube videos, whose date is only known as "3 years ago"
-    added        unix time the server first saw the link (links only)
-    feed         the subscription's title (posts only)
-    position     index in links.txt (0 = first line); -1 for posts
+    feed         the subscription's title
     last_viewed  unix time you last opened it, or None. Tags don't count as opening it.
     color        the tag you gave it on the page, or None: "green" (show again soon), "white" (maybe
                  later) or "red" (don't show again). Each only adds its configured points (see TAGS).
@@ -22,7 +19,7 @@ Each item has its page metadata (url, title, description, domain, ...) plus thes
                  (see sequences.py) or else the next published; otherwise None
     sequence_first for a later part of a sequence of which you haven't opened anything before it: the
                  first part's title; otherwise None.
-    sub          for a post: its subscription's address; None for links
+    sub          the subscription's address
     folder       for a post: the folder its subscription is in, or None (see server.read_folders)
     sub_last_viewed  for a post: unix time you last opened any post in its subscription, or None
     sequence_ids   for a post: the ids of the sequences it's part of within its subscription (see sequences.py),
@@ -99,7 +96,7 @@ DEFAULT_TERMS = {
     "article_bonus": 0,
     "length_per_minute": 0,  # signed points per minute away from the target length
     "length_target_minutes": 0,  # target runtime or reading time; 0 preserves the original linear score
-    "age_per_year": 0,  # signed points per fractional 365-day year since publication (or addition for links)
+    "age_per_year": 0,  # signed points per fractional 365-day year since publication
     "past_mode_change_per_minute": -2,  # signed points per minute a post would run past the next mode change
     "post_limit": 10_000_000,  # most posts the feed shows; the maximum (LIMIT) means no limit, 0 an empty feed
 }
@@ -295,8 +292,8 @@ def similarity_percent(item: dict, other: dict, terms: dict, metric: SimilarityM
     in its folder, and 0 to other items of another subscription."""
     if item["url"] == other["url"]:
         return 100
-    if not item.get("sub") or item.get("sub") != other.get("sub"):
-        return folder_percent(terms) if item.get("sub") and same_folder(item, other) else 0
+    if item["sub"] != other["sub"]:
+        return folder_percent(terms) if same_folder(item, other) else 0
     return metric.percent(age(item, now), known_minutes(item), age(other, now), known_minutes(other),
                           same_sequence(item, other))
 
@@ -308,8 +305,8 @@ def similarity(item: dict, other: dict, terms: dict, now: float) -> tuple[int, s
     """Whole-percent similarity, plus the components that explain it."""
     if item["url"] == other["url"]:
         return 100, "itself"
-    if not item.get("sub") or item.get("sub") != other.get("sub"):
-        folder = item.get("sub") and same_folder(item, other)
+    if item["sub"] != other["sub"]:
+        folder = same_folder(item, other)
         if folder and folder_percent(terms):
             return folder_percent(terms), f"same folder “{folder}”"
         return 0, "different subscriptions"
@@ -321,7 +318,7 @@ def similarity(item: dict, other: dict, terms: dict, now: float) -> tuple[int, s
 def similarity_breakdown(item: dict, other: dict, terms: dict, now: float) -> dict:
     """Numeric inputs for a displayed match; uses the ranking metric unchanged."""
     percent = similarity_percent(item, other, terms, metric_for(terms), now)
-    folder = item.get("sub") and same_folder(item, other)
+    folder = same_folder(item, other)
     if folder:
         return {"title": other.get("title") or "Untitled", "url": other["url"], "percent": percent,
                 "base_percent": percent, "same_sequence": False, "folder": folder, "self": False, "components": []}
@@ -351,18 +348,17 @@ def similarity_breakdown(item: dict, other: dict, terms: dict, now: float) -> di
 
 
 def similarity_group(item: dict) -> tuple:
-    """Items only match others in their group: a calendar's tasks, a subscription's other posts, or
-    a link only itself."""
+    """Items only match others in their group: a calendar's tasks, or a subscription's other posts."""
     if item.get("calendar_kind"):
-        return ("calendar", item.get("sub") or item["url"])
-    return ("sub", item["sub"]) if item.get("sub") else ("url", item["url"])
+        return ("calendar", item["sub"])
+    return ("sub", item["sub"])
 
 
 def explain_similarities(visible: list[dict], source: list[dict], terms: dict, now: float) -> list[dict]:
     """Enrich only displayed cards, keeping pair details out of the ranking cache."""
     by_url = {item["url"]: item for item in source}
     window = terms["similar_hours"]
-    recent_by_sub, recent_by_url = recent_view_index(source, now, window) if window else ({}, {})
+    recent_by_sub = recent_view_index(source, now, window) if window else {}
     recent_by_folder = recent_folder_index(recent_by_sub) if folder_percent(terms) else {}
     groups = {}
     folders = {}
@@ -375,7 +371,7 @@ def explain_similarities(visible: list[dict], source: list[dict], terms: dict, n
             if other:
                 out["recent_match"] = similarity_breakdown(item, other, terms, now)
             matches = []
-            candidates = recent_candidates(item, recent_by_sub, recent_by_url)
+            candidates = recent_candidates(item, recent_by_sub)
             candidates += recent_folder_candidates(item, recent_by_folder)
             for other, hours, remaining, _minutes, _sequence in candidates:
                 match = similarity_breakdown(item, other, terms, now)
@@ -393,10 +389,9 @@ def explain_similarities(visible: list[dict], source: list[dict], terms: dict, n
         if item.get("folder") and any(r["label"].startswith("same folder ") for r in item["reasons"]):
             out["above_folder_matches"] = [similarity_breakdown(item, other, terms, now)
                                            for other in folders.get(item["folder"], []) if same_folder(item, other)]
-        if item.get("sub"):
-            groups.setdefault(similarity_group(item), []).append(item)
-            if item.get("folder"):
-                folders.setdefault(item["folder"], []).append(item)
+        groups.setdefault(similarity_group(item), []).append(item)
+        if item.get("folder"):
+            folders.setdefault(item["folder"], []).append(item)
         explained.append(out)
     return explained
 
@@ -426,12 +421,11 @@ def similarity_reason(item: dict, other: dict, metric: SimilarityMetric, first, 
     return ", ".join(details)
 
 
-def recent_view_index(items: list[dict], now: float, window: float) -> tuple[dict, dict]:
-    """Recently viewed items inside the window, indexed by subscription and by url, each as
+def recent_view_index(items: list[dict], now: float, window: float) -> dict[str, list[tuple]]:
+    """Recently viewed items inside the window, indexed by subscription, each as
     (other, hours since opened, fraction of the window remaining, minutes, sequence ids).
     Recency is computed once per viewed item, rather than once per comparison."""
     recent_by_sub: dict[str, list[tuple]] = {}
-    recent_by_url = {}
     for other in items:
         if other["last_viewed"] is None:
             continue
@@ -439,18 +433,12 @@ def recent_view_index(items: list[dict], now: float, window: float) -> tuple[dic
         if hours >= window:
             continue
         entry = (other, hours, 1 - hours / window, known_minutes(other), sequence_of(other))
-        recent_by_url[other["url"]] = entry
-        if other.get("sub"):
-            recent_by_sub.setdefault(other["sub"], []).append(entry)
-    return recent_by_sub, recent_by_url
+        recent_by_sub.setdefault(other["sub"], []).append(entry)
+    return recent_by_sub
 
 
-def recent_candidates(it: dict, recent_by_sub: dict, recent_by_url: dict) -> list[tuple]:
-    """The indexed items an item can match: those in its similarity group (see similarity_group),
-    which for a link is only itself."""
-    if not it.get("sub"):
-        own = recent_by_url.get(it["url"])
-        return [own] if own else []
+def recent_candidates(it: dict, recent_by_sub: dict) -> list[tuple]:
+    """The indexed items in this post's similarity group."""
     group = similarity_group(it)
     return [entry for entry in recent_by_sub.get(it["sub"], []) if similarity_group(entry[0]) == group]
 
@@ -504,7 +492,7 @@ def similar_to_recent(items: list[dict], now: float, terms: dict):
     if not terms["similar_penalty"] or not window or not (similarity_enabled(terms) or folder_alike):
         return
     metric = metric_for(terms)
-    recent_by_sub, recent_by_url = recent_view_index(items, now, window)
+    recent_by_sub = recent_view_index(items, now, window)
     recent_by_folder = recent_folder_index(recent_by_sub) if folder_alike else {}
     # Folders alone (every other measure off) match only across subscriptions.
     own = similarity_enabled(terms)
@@ -526,7 +514,7 @@ def similar_to_recent(items: list[dict], now: float, terms: dict):
             total, matches, strongest = by_subscription[key]
             if strongest:
                 best = dict(strongest)
-        for other, hours, remaining, second, second_sequence in (recent_candidates(it, recent_by_sub, recent_by_url)
+        for other, hours, remaining, second, second_sequence in (recent_candidates(it, recent_by_sub)
                                                                 if own else ()):
             itself = it["url"] == other["url"]
             percent = 100 if itself else metric.percent(first_age, first, age(other, now), second,
@@ -703,7 +691,7 @@ def score(item: dict, now: float, terms: dict) -> Reasons:
     if item["last_viewed"] is not None and w["seen_bonus"]:
         away = hours_since(now, item["last_viewed"])
         reasons.append((f"opened {hours_label(away)} ago" if away else "opened in the last hour", w["seen_bonus"]))
-    if item["kind"] == "subscription" and item.get("sub_last_viewed") is None and w["new_sub_bonus"]:
+    if item.get("sub_last_viewed") is None and w["new_sub_bonus"]:
         reasons.append((f"nothing opened from “{short(item['feed'])}” yet", w["new_sub_bonus"]))
     if item.get("sequence_first") and w["sequence_penalty"]:
         reasons.append((f"in a sequence starting “{short(item['sequence_first'])}”, nothing before it opened", w["sequence_penalty"]))
@@ -731,8 +719,8 @@ def score(item: dict, now: float, terms: dict) -> Reasons:
 
 def order(item: dict) -> tuple:
     """Sort key for scored items, highest first with reverse=True: on equal scores, things you haven't
-    opened first, then newest first, then earlier lines of links.txt."""
-    return item["score"], item["last_viewed"] is None, sort_date(item), item["position"]
+    opened first, then newest first."""
+    return item["score"], item["last_viewed"] is None, sort_date(item)
 
 
 class RankedItems:
@@ -809,7 +797,7 @@ def spread_by_similarity(scored: list[dict], penalty: float, metric: SimilarityM
     queues = []
     for indices in groups.values():
         queue = [(-base_cents[i], scored[i]["last_viewed"] is not None,
-                  -dates[i], -scored[i]["position"], i) for i in indices]
+                  -dates[i], i) for i in indices]
         heapq.heapify(queue)
         queues.append(queue)
     # Folders: group indices by folder, for folders shared by at least two subscriptions.

@@ -44,7 +44,7 @@ def folder_reference(items, terms):
             within_cents = round(amount * sum(within))
             folder_cents = round(amount * alike * len(folder))
             cents = round(it["score"] * 100) + within_cents + folder_cents
-            key = (cents, it["last_viewed"] is None, it["date"], it["position"], -positions[it["url"]])
+            key = (cents, it["last_viewed"] is None, it["date"], -positions[it["url"]])
             candidates.append((key, it, within, folder, within_cents, folder_cents))
         key, chosen, within, folder, within_cents, folder_cents = max(candidates, key=lambda entry: entry[0])
         remaining.remove(chosen)
@@ -231,7 +231,7 @@ class FolderFileTests(ServerCase):
         self.assertEqual(folders, ["Space news", "Comics"])
         self.assertEqual(of, {NASA: "Space news", ESA: "Space news", XKCD: "Space news"})
         # Folder lines aren't subscriptions, and words after a URL are ignored.
-        self.assertEqual(server.read_entries(server.FEEDS_FILE), [HN, NASA, ESA, XKCD])
+        self.assertEqual(server.read_entries(), [HN, NASA, ESA, XKCD])
 
     def test_add_folder(self):
         self.write(HN, "", "")
@@ -260,11 +260,6 @@ class FolderFileTests(ServerCase):
         self.write("# list", HN, "", "[Space]", NASA)
         server.insert_subscription(ESA, None)
         self.assertEqual(self.lines(), ["# list", HN, ESA, "", "[Space]", NASA])
-
-    def test_words_after_a_url_are_not_saved(self):
-        self.assertTrue(server.add_link("https://link.example/page music longread"))
-        self.assertEqual(server.LINKS_FILE.read_text().splitlines(), ["https://link.example/page"])
-        self.assertEqual(server.read_entries(), ["https://link.example/page"])
 
     def test_rename_folder(self):
         self.write("[Space]", NASA, "[Comics]", XKCD, "[Space]", ESA)

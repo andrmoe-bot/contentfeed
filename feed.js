@@ -237,8 +237,7 @@ function audioPlayer(item) {
 }
 
 function card(item) {
-  const title = item.loading ? "Loading…" : item.title || item.url;
-  const domain = item.domain || new URL(item.url).hostname;
+  const title = item.title || item.url;
   let media = null;
   if (item.youtube) media = youtube(item);
   else if (item.jellyfin && item.image) media = jellyfinVideo(item);
@@ -250,7 +249,7 @@ function card(item) {
   }
   const icon = item.icon ? el("img", { src: item.icon, alt: "" }) : null;
   if (icon) icon.onerror = () => icon.remove();
-  const source = item.kind === "subscription" ? item.feed : item.site || domain;
+  const source = item.feed;
   // Older YouTube videos only have dates like "3 years ago", so theirs are approximate.
   const relative = (unix) => {
     const seconds = Math.abs(Date.now() / 1000 - unix);
@@ -264,8 +263,7 @@ function card(item) {
   const when = overdue ? `overdue by ${relative(calendarDate).replace(/ ago$/, "")}`
     : item.calendar_kind
     ? calendarDate ? `${item.calendar_kind === "event" ? "starts" : "due"} ${relative(calendarDate)}` : "no deadline"
-    : item.kind === "link" ? `added ${ago(item.date)}`
-      : item.date == null ? null : item.date_approx ? `about ${ago(item.date)}` : ago(item.date);
+    : item.date == null ? null : item.date_approx ? `about ${ago(item.date)}` : ago(item.date);
   // The video's runtime or the article's reading time, when it is known.
   const length = lengthLabel(item.estimated_minutes);
 
@@ -277,7 +275,7 @@ function card(item) {
   const link = el("a", { class: "link", href: item.url, target: "_blank", rel: "noopener noreferrer" }, body);
   link.addEventListener("click", () => opened(item));
   link.addEventListener("auxclick", (e) => { if (e.button === 1) opened(item); });  // middle-click
-  const art = el("article", item.loading ? { class: "loading" } : {});
+  const art = el("article");
   if (media && !item.youtube && !item.jellyfin && !item.video && !item.audio) link.prepend(media);
   else if (media) art.append(media);
   art.append(link);
@@ -287,7 +285,7 @@ function card(item) {
   // which lists them in order.
   const links = el("div", { class: "card-links" },
     el("a", { href: `/post?url=${encodeURIComponent(item.url)}` }, "Post & related"),
-    item.sub ? el("a", { href: `/subscription?url=${encodeURIComponent(item.sub)}` }, `${source} · Subscription`) : null,
+    el("a", { href: `/subscription?url=${encodeURIComponent(item.sub)}` }, `${source} · Subscription`),
     ...(item.sequence_list || []).map((s) => s.url
       ? el("a", { href: s.url, target: "_blank", rel: "noopener noreferrer" }, `${s.title} ↗`)
       : el("a", { href: `/post?url=${encodeURIComponent(s.first)}` }, s.title)),
@@ -415,7 +413,7 @@ function renderList(container, list, prefix) {
   for (const [id, c] of cards) if (c.prefix === prefix && !urls.has(c.url)) cards.delete(id);
 
   if (!nodes.length) {
-    container.replaceChildren(el("div", { class: "empty" }, "Nothing here yet. Add a link or subscribe to a feed above."));
+    container.replaceChildren(el("div", { class: "empty" }, "Nothing here yet. Add a subscription from the Subscriptions page."));
     return;
   }
   // Moving a card takes it out of the page and puts it back, which restarts a video playing in it.

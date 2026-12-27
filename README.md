@@ -1,6 +1,6 @@
 # Content Feed
 
-Turns a plain list of links and feeds (RSS, Atom, YouTube channels, subreddits, blogs…) into a browsable card feed (title, description, preview image,
+Turns a plain list of subscriptions (RSS, Atom, YouTube channels, subreddits, blogs…) into a browsable card feed (title, description, preview image,
 inline YouTube embeds), served to your local network. Python 3, with the packages in
 `requirements.txt` (`icalendar` and `recurring-ical-events`, for calendars) installed with pip.
 
@@ -58,9 +58,9 @@ how you run the feed:
 
 It holds:
 
-- `links.txt` and `feeds.txt`: your links and subscriptions (created with instructions on first run)
-- `state.json`: for each link or post, when it was first seen, when you last opened it, and the tag
-  you gave it (see Tags). Older versions kept these in `added.json`, `viewed.json`, `skipped.json`
+- `feeds.txt`: your subscriptions (created with instructions on first run)
+- `state.json`: for each post, when you last opened it, and the tag
+  you gave it (see Tags). Older versions kept these in `viewed.json`, `skipped.json`
   and `colors.json`; they're moved into `state.json` at startup and the old files kept as `.bak`.
   Older versions also recorded skips (the old white dot); at startup, an untagged item whose last
   skip came after you last opened it is tagged "maybe later" instead.
@@ -104,15 +104,15 @@ To update:
 If the service file changed, copy it to `/etc/systemd/system/` again and run
 `systemctl daemon-reload` before restarting.
 
-To edit your lists by hand, edit `/var/lib/contentfeed/links.txt` or `feeds.txt` as root; the
+To edit your subscriptions by hand, edit `/var/lib/contentfeed/feeds.txt` as root; the
 running server picks up changes within about 30 seconds.
 
 If the service fails to start with `status=226/NAMESPACE`, the container doesn't allow systemd's
 sandboxing; comment out the sandboxing block in the unit file.
 
-## Links and subscriptions
+## Subscriptions
 
-In the data directory, `links.txt` holds single links and `feeds.txt` holds subscriptions. In both, each line is a URL, and lines
+In the data directory, `feeds.txt` holds one subscription per line. Lines
 starting with `#` are comments. Anything after a URL on its line is ignored, such as the tags older
 versions had.
 
@@ -182,7 +182,7 @@ a picture (its first part's: a book's cover, an episode's or a video's thumbnail
 on its first part's page, and ↗ opens its own page at the source. From there you can subscribe, move a
 subscription to another folder, check a feed now and unsubscribe. Every change is written straight to `feeds.txt`, keeping
 your comments in it. Unsubscribing also forgets which of its posts you opened or tagged (unless a post is
-also in `links.txt` or another subscription), so subscribing again starts afresh. Removing a
+also in another subscription), so subscribing again starts afresh. Removing a
 subscription by editing `feeds.txt` keeps that history.
 
 "Tag posts" tags every post in a subscription that meets a rule with the tag you choose, such as
@@ -198,12 +198,8 @@ Posts you've already tagged keep their tag, and posts without the detail are lef
 without a date by age rules, those whose length isn't known yet by length rules. It can't be undone in one step: click
 the dot on a post in the feed to remove its tag.
 
-You can also add links and subscriptions from the box at the top of the Subscriptions
-page; links are appended to `links.txt`, and subscriptions go above the first folder in `feeds.txt`. To remove a link, edit `links.txt`. Changes to either file
-show up within about 30 seconds.
-
-Page details for links are fetched once; subscription posts are kept between checks. "Refresh all"
-re-fetches links and checks every subscription now.
+Use the box at the top of the Subscriptions page to add subscriptions above the first folder in
+`feeds.txt`. Edits to the file show up within about 30 seconds. "Refresh all" checks every subscription now.
 
 ### Folders
 
@@ -237,7 +233,7 @@ is kept in the data directory's `lists/` folder, under its own name (spaces beco
 
 - **a plain list**: one link per line, optionally followed by its title, with lines starting with `#` as
   comments. Each post's other details, such as its description, picture, date and length, are read from
-  its page, the way a link in `links.txt` is, so the posts enter the main feed as those are fetched (see
+  its page, so the posts enter the main feed as those are fetched (see
   Ranking), one page a second per site.
 - **an RSS or Atom file**, for a list that carries each link's details itself: its title, date
   (`pubDate`), description and length (`itunes:duration`), as in a podcast's feed. Its posts enter the
@@ -253,7 +249,7 @@ Uploading a file with the same name again replaces the list: new links
 are added, and links no longer in it leave the feed. Unsubscribing deletes the uploaded file.
 
 Links to the National Library of Norway (`https://www.nb.no/items/…` or `https://urn.nb.no/URN:NBN:…`), in a
-list or in `links.txt`, get their title, date, description and length from NB's open catalogue API,
+list, get their title, date, description and length from NB's open catalogue API,
 since nb.no's pages have none of these until JavaScript adds them. The card opens the item on nb.no.
 
 ## Pages without a feed
@@ -269,9 +265,8 @@ such as `https://www.anthropic.com/news`, and the feed reads the posts from the 
 - A page that adds its links with JavaScript has none of these. Then the posts are the pages under it in
   the site's sitemap, if it has one.
 
-Each new post's own page is read once, for its title, description and picture, the way a link in
-links.txt is, and the site's name is taken off the end of its title. Where several posts' pages have the
-same title, such as each episode's page being titled with the series' name, they keep the title from the
+Each new post's own page is read once for its title, description and picture. The site's name is taken
+off the end of the title. Where several posts' pages have the same title, such as each episode's page being titled with the series' name, they keep the title from the
 list instead, and a description several share, such as the site's, is left out. A post whose page has a
 video file (an HTML `<video>`) plays in its card like a YouTube video, and counts as a video for its media
 type. Its date is the first of: the one
@@ -305,8 +300,7 @@ bitrate (or its frame count, in a variable-bitrate file), and the file's size gi
 without an `itunes:duration`, or a file whose length can't be read, has no length, so it stays out of the
 main feed (see Ranking).
 
-A link in `links.txt` straight to an audio file gets a player too. The Audio setting gives all of these
-points of their own (see Ranking).
+The Audio setting gives audio posts points of their own (see Ranking).
 
 ## Jellyfin
 
@@ -490,8 +484,8 @@ become its Past the mode change points.
 ## Ranking
 
 Feed order comes from a ranker in `ranking.py`. Rankers never learn from how you use the
-feed; they only use what you wrote (which file, subscription or folder an item came from, the site,
-the tags you gave items), the numbers in titles, dates (when a post was published, or when a link was added) and when you
+feed; they only use the subscription and folder each post came from, its site and tag, the numbers in titles,
+publication dates and when you
 last opened an item. A ranker returns reasons with points, such as
 `("tagged “show again soon”", 10)`; the score is their sum. Click "Score" on any card to see its reasons.
 
@@ -618,7 +612,7 @@ length and age; Mode changes; Tasks; Similarity), and each group's heading says 
 you've changed from the defaults. The browser remembers which groups you left open. Each setting has
 a box for an exact number and a slider; the sliders go in steps of 1, 1.5, 2, 3, 5 and 7 times a power
 of ten, so they cover both small and large numbers. Leave the post limit's box empty for no limit.
-Age counts fractional 365-day years since publication (or addition for links), updated in whole
+Age counts fractional 365-day years since publication, updated in whole
 hours, and future dates count as age 0. The feed reorders, showing its top, as you move a slider,
 and the setting is saved when you let go (or when you press Enter in the box). Settings that add no points when the page loads (those at 0, and the post limit when there is
 none) are hidden to keep the panel short, along with the similarity measures while both similarity
