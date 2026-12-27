@@ -232,6 +232,13 @@ def fetch(url: str, login: object = None) -> dict[str, Any]:
     return {**calendar_result(items, title, clean_url), "version": version}
 
 
+def _parse_calendar_data(body: bytes, resource_url: str) -> dict[str, Any]:
+    try:
+        return parse_calendar_data(body, resource_url)
+    except ICalendarError as e:
+        raise CalDAVError(str(e)) from e
+
+
 def _propfind(url: str, props: str, auth: str | None, *, timeout: float = TIMEOUT,
               paced: bool = True) -> ET.Element:
     body, _, _ = _request(url, "PROPFIND", f'''<?xml version="1.0" encoding="utf-8"?>
@@ -256,13 +263,6 @@ def version(url: str, login: object = None) -> str | None:
     the server doesn't report one. A quick request that answers within CHECK_TIMEOUT or fails."""
     clean_url, auth = _url_and_auth(url, login)
     return _version_of(_propfind(clean_url, VERSION_PROPS, auth, timeout=CHECK_TIMEOUT, paced=False))
-
-
-def _parse_calendar_data(body: bytes, resource_url: str) -> dict[str, Any]:
-    try:
-        return parse_calendar_data(body, resource_url)
-    except ICalendarError as e:
-        raise CalDAVError(str(e)) from e
 
 
 class CalDAVSource(Source):

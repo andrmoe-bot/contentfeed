@@ -145,14 +145,6 @@ def parse_date(value: str | None) -> datetime | None:
         return None
 
 
-def season_url(url: str, number: int) -> str:
-    parsed_url = urlparse(url)
-    parts = parsed_url.path.strip("/").split("/")
-    show_index = next((i for i, part in enumerate(parts) if part in ("show", "series")), 0)
-    show_path = "/".join(parts[:show_index + 2])
-    return f"{parsed_url.scheme}://{parsed_url.netloc}/{show_path}/s{number}"
-
-
 def read_page(url: str) -> tuple[str, bytes]:
     with open_url(url, "text/html") as response:
         return response.geturl(), response.read(MAX_WATCH_PAGE_BYTES + 1)
@@ -166,6 +158,14 @@ def read_show_page(url: str) -> tuple[str, bytes]:
         if error.code != 404 or not path.lower().startswith(("/show/", "/series/")):
             raise
         return read_page(f"{SITE}/no/en{path}")
+
+
+def season_url(url: str, number: int) -> str:
+    parsed_url = urlparse(url)
+    parts = parsed_url.path.strip("/").split("/")
+    show_index = next((i for i, part in enumerate(parts) if part in ("show", "series")), 0)
+    show_path = "/".join(parts[:show_index + 2])
+    return f"{parsed_url.scheme}://{parsed_url.netloc}/{show_path}/s{number}"
 
 
 def fetch(url: str) -> dict[str, Any]:

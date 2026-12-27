@@ -69,10 +69,6 @@ def parse_date(value: str | None) -> datetime | None:
         return None
 
 
-def last_part(href: str) -> str:
-    return href.rstrip("/").rsplit("/", 1)[-1]
-
-
 MONTHS = ["januar", "februar", "mars", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "desember"]
 # Episodes of the last week are titled by day, such as "I dag · …" or "Fredag · …"; older ones by date.
 RELATIVE_DAY = re.compile(r"^(I dag|I går|Mandag|Tirsdag|Onsdag|Torsdag|Fredag|Lørdag|Søndag)\b")
@@ -108,6 +104,10 @@ def post(series: str, season: str, episode: dict[str, Any], number: list[int] | 
 def available(episode: dict[str, Any]) -> bool:
     """Whether it can be watched now: not one that's coming later, or no longer available."""
     return episode.get("availability", {}).get("status", "available") == "available" and bool(episode.get("prfId"))
+
+
+def last_part(href: str) -> str:
+    return href.rstrip("/").rsplit("/", 1)[-1]
 
 
 def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:

@@ -175,44 +175,6 @@ def fetch(url: str, etag: str | None = None, modified: str | None = None) -> dic
     return feed
 
 
-def discover(url: str) -> str:
-    """Return the feed URL for a subscription: the URL itself if it is a feed, or the feed a page links to."""
-    known = known_feed_url(url)
-    if known:
-        return known
-    try:
-        with open_url(url, "text/html, application/rss+xml, application/atom+xml, */*;q=0.5") as r:
-            body = r.read(MAX_FEED_BYTES)
-            final_url = r.geturl()
-    except urllib.error.HTTPError as e:
-        usual = usual_feed(url) if e.code in (401, 403, 429) else None  # sites that turn away robots may allow their feed
-        if usual:
-            return usual
-        raise FeedError(f"HTTP {e.code} from {url}") from e
-    except OSError as e:
-        raise FeedError(f"couldn't fetch {url}: {e}") from e
-    try:
-        parse(body, final_url)
-        return final_url
-    except FeedError:
-        pass  # not a feed itself; look for one on the page
-    text = body.decode("utf-8", errors="replace")
-    finder = LinkFinder()
-    finder.feed(text)
-    if finder.feeds:
-        return urljoin(final_url, finder.feeds[0])
-    # YouTube pages without the <link> tag still mention the channel id in their inline data
-    m = re.search(r"feeds/videos\.xml\?channel_id=(UC[\w-]+)", text) or re.search(
-        r'"(?:externalId|channelId)":"(UC[\w-]+)"', text
-    )
-    if m and (channel_feed := known_feed_url(f"https://www.youtube.com/channel/{m.group(1)}")):
-        return channel_feed
-    usual = usual_feed(final_url)
-    if usual:
-        return usual
-    raise NoFeed(f"no RSS or Atom feed found at {url}")
-
-
 def usual_feed(page_url: str) -> str | None:
     """A feed at one of the usual addresses under the page, or else under the site, that has posts."""
     base = page_url.split("?")[0].split("#")[0].rstrip("/") + "/"
@@ -301,20 +263,6 @@ def item_link(entry: ET.Element) -> str:
     return ""
 
 
-def item_image(entry: ET.Element) -> str | None:
-    for el in entry.iter():
-        name = local(el.tag)
-        if name == "thumbnail" and el.get("url"):  # media:thumbnail
-            return el.get("url")
-        if name == "content" and el.get("url") and (el.get("medium") == "image" or el.get("type", "").startswith("image/")):
-            return el.get("url")  # media:content
-        if name == "enclosure" and el.get("type", "").startswith("image/"):
-            return el.get("url")
-        if name == "image" and el.get("href"):  # itunes:image
-            return el.get("href")
-    return None
-
-
 # Audio files, by their extension: also where the file's name is followed by an id, as in /talk.mp3/f5f4914e-…
 AUDIO_FILE = re.compile(r"\.(mp3|m4a|aac|oga|ogg|opus|wav|flac)(/[^/]*)?$", re.I)
 
@@ -330,6 +278,20 @@ def item_audio(entry: ET.Element) -> str | None:
         if name in ("enclosure", "content") and url and (
                 kind.startswith("audio/") or el.get("medium") == "audio" or (not kind and is_audio_url(url))):
             return url
+    return None
+
+
+def item_image(entry: ET.Element) -> str | None:
+    for el in entry.iter():
+        name = local(el.tag)
+        if name == "thumbnail" and el.get("url"):  # media:thumbnail
+            return el.get("url")
+        if name == "content" and el.get("url") and (el.get("medium") == "image" or el.get("type", "").startswith("image/")):
+            return el.get("url")  # media:content
+        if name == "enclosure" and el.get("type", "").startswith("image/"):
+            return el.get("url")
+        if name == "image" and el.get("href"):  # itunes:image
+            return el.get("href")
     return None
 
 
@@ -472,13 +434,13 @@ def videos_on_page(data: object) -> tuple[list[dict[str, Any]], str | None]:
     return videos, token
 
 
+_Entry = TypeVar("_Entry")
+
+
 def youtube_channel_id(feed_url: str) -> str | None:
     if not youtube_playlist_id(feed_url):
         return None
     return parse_qs(urlparse(feed_url).query).get("channel_id", [None])[0]
-
-
-_Entry = TypeVar("_Entry")
 
 
 def channel_playlists(feed_url: str) -> list[dict[str, Any]]:
@@ -625,6 +587,44 @@ def video_metadata(video_id: str) -> dict[str, Any]:
     except OSError:
         pass
     return result
+
+
+def discover(url: str) -> str:
+    """Return the feed URL for a subscription: the URL itself if it is a feed, or the feed a page links to."""
+    known = known_feed_url(url)
+    if known:
+        return known
+    try:
+        with open_url(url, "text/html, application/rss+xml, application/atom+xml, */*;q=0.5") as r:
+            body = r.read(MAX_FEED_BYTES)
+            final_url = r.geturl()
+    except urllib.error.HTTPError as e:
+        usual = usual_feed(url) if e.code in (401, 403, 429) else None  # sites that turn away robots may allow their feed
+        if usual:
+            return usual
+        raise FeedError(f"HTTP {e.code} from {url}") from e
+    except OSError as e:
+        raise FeedError(f"couldn't fetch {url}: {e}") from e
+    try:
+        parse(body, final_url)
+        return final_url
+    except FeedError:
+        pass  # not a feed itself; look for one on the page
+    text = body.decode("utf-8", errors="replace")
+    finder = LinkFinder()
+    finder.feed(text)
+    if finder.feeds:
+        return urljoin(final_url, finder.feeds[0])
+    # YouTube pages without the <link> tag still mention the channel id in their inline data
+    m = re.search(r"feeds/videos\.xml\?channel_id=(UC[\w-]+)", text) or re.search(
+        r'"(?:externalId|channelId)":"(UC[\w-]+)"', text
+    )
+    if m and (channel_feed := known_feed_url(f"https://www.youtube.com/channel/{m.group(1)}")):
+        return channel_feed
+    usual = usual_feed(final_url)
+    if usual:
+        return usual
+    raise NoFeed(f"no RSS or Atom feed found at {url}")
 
 
 class FeedSource(Source):

@@ -64,22 +64,6 @@ function render() {
   }
 }
 
-// Which folders you've opened, kept in this browser; "" is No folder. Folders start closed.
-const OPENED_KEY = "subscriptions.opened";
-function opened() {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(OPENED_KEY)) || []);
-  } catch {
-    return new Set();
-  }
-}
-
-function setOpened(key, isOpen) {
-  const keys = opened();
-  if (isOpen) keys.add(key); else keys.delete(key);
-  try { localStorage.setItem(OPENED_KEY, JSON.stringify([...keys])); } catch { /* private browsing */ }
-}
-
 function folderSection(folder, list, q) {
   const key = folder ?? "";
   const count = `${list.length}${q ? " matching" : ""}`;
@@ -103,6 +87,29 @@ function folderSection(folder, list, q) {
   return details;
 }
 
+function removeFolder(folder) {
+  const n = subs.filter((s) => s.folder === folder).length;
+  const what = n ? `Its ${n} subscription${n === 1 ? "" : "s"} will stay, in no folder.` : "It's empty.";
+  if (!confirm(`Delete the folder ${folder}? ${what}`)) return;
+  folderAction({ remove: folder }, `Deleted the folder ${folder}.`);
+}
+
+// Which folders you've opened, kept in this browser; "" is No folder. Folders start closed.
+const OPENED_KEY = "subscriptions.opened";
+function opened() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(OPENED_KEY)) || []);
+  } catch {
+    return new Set();
+  }
+}
+
+function setOpened(key, isOpen) {
+  const keys = opened();
+  if (isOpen) keys.add(key); else keys.delete(key);
+  try { localStorage.setItem(OPENED_KEY, JSON.stringify([...keys])); } catch { /* private browsing */ }
+}
+
 async function folderAction(body, done) {
   const { ok, data } = await api("/api/folders", body);
   say(ok ? done : `Couldn't change the folder: ${data.error || "unknown error"}`, !ok);
@@ -118,13 +125,6 @@ async function renameFolder(folder) {
     setOpened(to, true);
     render();
   }
-}
-
-function removeFolder(folder) {
-  const n = subs.filter((s) => s.folder === folder).length;
-  const what = n ? `Its ${n} subscription${n === 1 ? "" : "s"} will stay, in no folder.` : "It's empty.";
-  if (!confirm(`Delete the folder ${folder}? ${what}`)) return;
-  folderAction({ remove: folder }, `Deleted the folder ${folder}.`);
 }
 
 document.getElementById("new-folder").addEventListener("submit", async (e) => {

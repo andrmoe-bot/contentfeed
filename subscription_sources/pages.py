@@ -177,65 +177,6 @@ def under(url: str, page_url: str) -> bool:
     return site(url) == site(page_url) and path != "/" and urlparse(url).path.startswith(path)
 
 
-def post_links(links: list[dict[str, Any]], page_url: str) -> dict[str, list[dict[str, Any]]]:
-    """The links to posts, as {post url: every link to it}, in the order they're on the page."""
-    found: dict[str, list[dict[str, Any]]] = {}
-    audio: dict[str, list[dict[str, Any]]] = {}
-    for link in links:
-        url = urljoin(page_url, link["href"]).split("#")[0]
-        if urlparse(url).scheme in ("http", "https") and is_audio_url(url):
-            audio.setdefault(url, []).append(link)
-        elif is_post(url, page_url):
-            found.setdefault(url, []).append(link)
-    posts = {u: ls for u, ls in found.items() if under(u, page_url)}
-    if len(posts) >= MIN_POSTS:
-        # Posts are all as deep as each other, such as /research/some-post, unlike /research/team/alignment
-        depths = [depth(u) for u in posts]
-        usual = max(set(depths), key=depths.count)
-        return {u: ls for u, ls in posts.items() if depth(u) == usual}
-    folder_counts = Counter(folder(u) for u in found if folder(u) != site(u))  # not at the top, like /about
-    if len(audio) >= MIN_POSTS and len(audio) >= max(folder_counts.values(), default=0):
-        return audio
-    for same_site in (True, False):
-        folders: dict[str, int] = {}
-        for u in found:
-            if (site(u) == site(page_url)) == same_site and folder(u) != site(u):  # not at the top, like /about
-                folders[folder(u)] = folders.get(folder(u), 0) + 1
-        if folders and max(folders.values()) >= MIN_POSTS:
-            top = max(folders, key=folders.__getitem__)
-            return {u: ls for u, ls in found.items() if folder(u) == top}
-    return {}
-
-
-def sitemap_posts(page_url: str) -> dict[str, dict[str, Any]]:
-    """The pages under page_url in the site's sitemap, as {url: {"lastmod": date or None}}."""
-    root = urljoin(page_url, "/")
-    try:
-        with open_url(urljoin(root, "/robots.txt"), "text/plain") as r:
-            robots = r.read(MAX_FEED_BYTES).decode("utf-8", errors="replace")
-        todo = re.findall(r"(?im)^\s*sitemap:\s*(\S+)", robots)
-    except OSError:
-        todo = []
-    todo, done, posts = todo or [urljoin(root, "/sitemap.xml")], 0, {}
-    while todo and done < MAX_SITEMAPS:
-        done += 1
-        try:
-            with open_url(todo.pop(0), "application/xml, text/xml") as r:
-                tree = ET.fromstring(r.read(MAX_FEED_BYTES))
-        except (OSError, ET.ParseError):
-            continue
-        for entry in tree:
-            loc = next((c.text.strip() for c in entry if local(c.tag) == "loc" and c.text), None)
-            lastmod = next((c.text.strip() for c in entry if local(c.tag) == "lastmod" and c.text), None)
-            if not loc:
-                continue
-            if local(entry.tag) == "sitemap":  # a sitemap index lists more sitemaps
-                todo.append(loc)
-            elif under(loc, page_url) and is_post(loc, page_url):
-                posts[loc] = {"lastmod": lastmod}
-    return posts
-
-
 def text_date(text: str) -> float | None:
     """The first date written in the text, such as "March 5, 2026", "5 Mar 2026" or "2026-03-05"."""
     found = []
@@ -250,14 +191,6 @@ def text_date(text: str) -> float | None:
             found.append((m.start(), day.timestamp()))
             break  # later matches of this pattern come after this one
     return min(found)[1] if found else None
-
-
-def json_ld_date(blocks: list[str]) -> str | None:
-    for block in blocks:
-        m = re.search(r'"datePublished"\s*:\s*"([^"]+)"', block)
-        if m:
-            return m.group(1)
-    return None
 
 
 def page_date(value: str | None) -> float | None:
@@ -370,6 +303,14 @@ def read_audio_metadata(response: Response, url: str, item: dict[str, Any]) -> N
         item["estimated_minutes"] = mp3_minutes(response.read(AUDIO_HEAD_BYTES), file_size(response))
 
 
+def json_ld_date(blocks: list[str]) -> str | None:
+    for block in blocks:
+        m = re.search(r'"datePublished"\s*:\s*"([^"]+)"', block)
+        if m:
+            return m.group(1)
+    return None
+
+
 def meta_date(parser: MetaParser) -> float | None:
     """The date a page states it was published, in its metadata (see DATE_META), its JSON-LD's
     datePublished or its first <time datetime>; None if it states none. Never a date found in its text."""
@@ -416,23 +357,6 @@ def audio_card(url: str, links: list[dict[str, Any]], page_url: str) -> dict[str
     }
 
 
-def card(url: str, links: list[dict[str, Any]], page_url: str) -> dict[str, Any]:
-    """What the list says about a post, from its links: their title, picture and date."""
-    if is_audio_url(url):
-        return audio_card(url, links, page_url)
-    texts = [" ".join("".join(l["text"]).split()) for l in links]
-    headings = [" ".join(h.split()) for l in links for h in l["headings"]]
-    headings = [h for h in headings if h.lower().strip(" .…→›»") not in GENERIC]
-    image = next((l["image"] for l in links if l["image"]), None)
-    when = next((l["time"] for l in links if l["time"]), None)
-    return {
-        "url": url,
-        "title": next((h for h in headings if h), None) or max(texts, key=len, default="") or url,
-        "image": urljoin(page_url, image) if image else None,
-        "published": page_date(when) or next((d for d in map(text_date, texts) if d), None),
-    }
-
-
 def read_post(post: dict[str, Any]) -> dict[str, Any]:
     """The post with its own page's title, description, picture and date, where it has them. An audio
     file has no page, so it keeps what the list said."""
@@ -469,6 +393,94 @@ def read_post(post: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
+def without_site_name(items: list[dict[str, Any]]) -> None:
+    """Remove the site's name from the end of titles, as in "Some post | Example": the og:site_name, or
+    an ending that all the posts' titles share."""
+    endings = [TITLE_SUFFIX.search(it["title"]) for it in items]
+    suffixes = {e.group() for e in endings if e}
+    shared = suffixes.pop() if len(items) >= MIN_POSTS and len(suffixes) == 1 and all(endings) else None
+    for it, ending in zip(items, endings):
+        name = it.pop("site_name", None)
+        if ending and (ending.group() == shared or (name and ending.group().split(None, 1)[-1].strip() == name.strip())):
+            it["title"] = it["title"][:ending.start()]
+
+
+def post_links(links: list[dict[str, Any]], page_url: str) -> dict[str, list[dict[str, Any]]]:
+    """The links to posts, as {post url: every link to it}, in the order they're on the page."""
+    found: dict[str, list[dict[str, Any]]] = {}
+    audio: dict[str, list[dict[str, Any]]] = {}
+    for link in links:
+        url = urljoin(page_url, link["href"]).split("#")[0]
+        if urlparse(url).scheme in ("http", "https") and is_audio_url(url):
+            audio.setdefault(url, []).append(link)
+        elif is_post(url, page_url):
+            found.setdefault(url, []).append(link)
+    posts = {u: ls for u, ls in found.items() if under(u, page_url)}
+    if len(posts) >= MIN_POSTS:
+        # Posts are all as deep as each other, such as /research/some-post, unlike /research/team/alignment
+        depths = [depth(u) for u in posts]
+        usual = max(set(depths), key=depths.count)
+        return {u: ls for u, ls in posts.items() if depth(u) == usual}
+    folder_counts = Counter(folder(u) for u in found if folder(u) != site(u))  # not at the top, like /about
+    if len(audio) >= MIN_POSTS and len(audio) >= max(folder_counts.values(), default=0):
+        return audio
+    for same_site in (True, False):
+        folders: dict[str, int] = {}
+        for u in found:
+            if (site(u) == site(page_url)) == same_site and folder(u) != site(u):  # not at the top, like /about
+                folders[folder(u)] = folders.get(folder(u), 0) + 1
+        if folders and max(folders.values()) >= MIN_POSTS:
+            top = max(folders, key=folders.__getitem__)
+            return {u: ls for u, ls in found.items() if folder(u) == top}
+    return {}
+
+
+def sitemap_posts(page_url: str) -> dict[str, dict[str, Any]]:
+    """The pages under page_url in the site's sitemap, as {url: {"lastmod": date or None}}."""
+    root = urljoin(page_url, "/")
+    try:
+        with open_url(urljoin(root, "/robots.txt"), "text/plain") as r:
+            robots = r.read(MAX_FEED_BYTES).decode("utf-8", errors="replace")
+        todo = re.findall(r"(?im)^\s*sitemap:\s*(\S+)", robots)
+    except OSError:
+        todo = []
+    todo, done, posts = todo or [urljoin(root, "/sitemap.xml")], 0, {}
+    while todo and done < MAX_SITEMAPS:
+        done += 1
+        try:
+            with open_url(todo.pop(0), "application/xml, text/xml") as r:
+                tree = ET.fromstring(r.read(MAX_FEED_BYTES))
+        except (OSError, ET.ParseError):
+            continue
+        for entry in tree:
+            loc = next((c.text.strip() for c in entry if local(c.tag) == "loc" and c.text), None)
+            lastmod = next((c.text.strip() for c in entry if local(c.tag) == "lastmod" and c.text), None)
+            if not loc:
+                continue
+            if local(entry.tag) == "sitemap":  # a sitemap index lists more sitemaps
+                todo.append(loc)
+            elif under(loc, page_url) and is_post(loc, page_url):
+                posts[loc] = {"lastmod": lastmod}
+    return posts
+
+
+def card(url: str, links: list[dict[str, Any]], page_url: str) -> dict[str, Any]:
+    """What the list says about a post, from its links: their title, picture and date."""
+    if is_audio_url(url):
+        return audio_card(url, links, page_url)
+    texts = [" ".join("".join(l["text"]).split()) for l in links]
+    headings = [" ".join(h.split()) for l in links for h in l["headings"]]
+    headings = [h for h in headings if h.lower().strip(" .…→›»") not in GENERIC]
+    image = next((l["image"] for l in links if l["image"]), None)
+    when = next((l["time"] for l in links if l["time"]), None)
+    return {
+        "url": url,
+        "title": next((h for h in headings if h), None) or max(texts, key=len, default="") or url,
+        "image": urljoin(page_url, image) if image else None,
+        "published": page_date(when) or next((d for d in map(text_date, texts) if d), None),
+    }
+
+
 def without_shared(items: list[dict[str, Any]]) -> None:
     """Posts whose pages share a title, such as each episode's page being titled with the series' name,
     get the title the list gives them instead. A description they share, such as the site's, is dropped."""
@@ -480,18 +492,6 @@ def without_shared(items: list[dict[str, Any]]) -> None:
             it["title"] = list_title
         if descriptions[it["description"]] > 1:
             it["description"] = ""
-
-
-def without_site_name(items: list[dict[str, Any]]) -> None:
-    """Remove the site's name from the end of titles, as in "Some post | Example": the og:site_name, or
-    an ending that all the posts' titles share."""
-    endings = [TITLE_SUFFIX.search(it["title"]) for it in items]
-    suffixes = {e.group() for e in endings if e}
-    shared = suffixes.pop() if len(items) >= MIN_POSTS and len(suffixes) == 1 and all(endings) else None
-    for it, ending in zip(items, endings):
-        name = it.pop("site_name", None)
-        if ending and (ending.group() == shared or (name and ending.group().split(None, 1)[-1].strip() == name.strip())):
-            it["title"] = it["title"][:ending.start()]
 
 
 def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:

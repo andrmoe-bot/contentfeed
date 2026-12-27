@@ -73,11 +73,6 @@ def _calendar(text: str) -> icalendar.Calendar:
         raise ICalendarError(f"The calendar couldn't be read: {e}") from e
 
 
-def _repeats(component: Component) -> bool:
-    return bool(component.get("RRULE") or component.get("RDATE")) and (
-        component.get("DTSTART") is not None or component.get("DUE") is not None)
-
-
 def _window() -> tuple[datetime, datetime]:
     now = clock_time.time()
     return (datetime.fromtimestamp(now - WINDOW_BEFORE, timezone.utc),
@@ -93,28 +88,6 @@ def _series(components: list[Component], extras: list[tuple[str, Any]]) -> icale
     for component in components:
         sub.add_component(component)
     return sub
-
-
-def _instances(master: Component, overrides: list[Component],
-               extras: list[tuple[str, Any]]) -> list[Component]:
-    """A repeating series' instances in the window, with its edited instances in place of the ones they
-    replace. Edited instances the series no longer has (it was shortened or the date excluded since)
-    are left out. When none fall in the window, the first is kept if it's still ahead."""
-    lower, upper = _window()
-    valid = [o for o in overrides if _is_instance(master, _value(o, "RECURRENCE-ID"), extras)]
-    for edit in valid:
-        if edit.get("DTSTART") is None and edit.get("DUE") is None:
-            # Such as a cancelled instance written as just its RECURRENCE-ID: it's at the time it replaces.
-            edit.add("DTSTART" if master.get("DTSTART") is not None else "DUE", _value(edit, "RECURRENCE-ID"))
-    query = recurring_ical_events.of(_series([master, *valid], extras), components=[master.name])
-    instances: list[Component] = list(query.between(lower, upper))
-    if not instances:
-        start = _value(master, "DTSTART") or _value(master, "DUE")
-        stamp = _timestamp(start)
-        if stamp is not None and stamp >= lower.timestamp():
-            instances = [i for i in query.between(start, start + ONE_SECOND)
-                         if _value(i, "RECURRENCE-ID") == start]
-    return instances
 
 
 def _is_instance(master: Component, recurrence: date | datetime | None, extras: list[tuple[str, Any]]) -> bool:
@@ -172,6 +145,33 @@ def _post(component: Component, source: Component, resource_url: str) -> Calenda
         "free": kind == "event" and _text(component, "TRANSP").upper() == "TRANSPARENT",
         "all_day": kind == "event" and start_value is not None and not isinstance(start_value, datetime),
     }
+
+
+def _repeats(component: Component) -> bool:
+    return bool(component.get("RRULE") or component.get("RDATE")) and (
+        component.get("DTSTART") is not None or component.get("DUE") is not None)
+
+
+def _instances(master: Component, overrides: list[Component],
+               extras: list[tuple[str, Any]]) -> list[Component]:
+    """A repeating series' instances in the window, with its edited instances in place of the ones they
+    replace. Edited instances the series no longer has (it was shortened or the date excluded since)
+    are left out. When none fall in the window, the first is kept if it's still ahead."""
+    lower, upper = _window()
+    valid = [o for o in overrides if _is_instance(master, _value(o, "RECURRENCE-ID"), extras)]
+    for edit in valid:
+        if edit.get("DTSTART") is None and edit.get("DUE") is None:
+            # Such as a cancelled instance written as just its RECURRENCE-ID: it's at the time it replaces.
+            edit.add("DTSTART" if master.get("DTSTART") is not None else "DUE", _value(edit, "RECURRENCE-ID"))
+    query = recurring_ical_events.of(_series([master, *valid], extras), components=[master.name])
+    instances: list[Component] = list(query.between(lower, upper))
+    if not instances:
+        start = _value(master, "DTSTART") or _value(master, "DUE")
+        stamp = _timestamp(start)
+        if stamp is not None and stamp >= lower.timestamp():
+            instances = [i for i in query.between(start, start + ONE_SECOND)
+                         if _value(i, "RECURRENCE-ID") == start]
+    return instances
 
 
 def _items(calendar: icalendar.Calendar, resource_url: str) -> list[CalendarPost]:

@@ -174,13 +174,6 @@ YEAR = re.compile(r"(?P<circa>(?:c|ca|circa)\.?\s*)?(?P<first>-?\d{1,4})" + ERA.
 GREGORIAN_CYCLE = 146097 * 86400  # seconds in 400 years of the Gregorian calendar, which then repeats
 
 
-def start_of_year(year: int) -> float:
-    """Unix time of 1 January of a year of the proleptic Gregorian calendar, counted astronomically:
-    0 is 1 BC and -398 is 399 BC."""
-    cycles = 0 if year >= 1 else (1 - year) // 400 + 1
-    return calendar.timegm((year + 400 * cycles, 1, 1, 0, 0, 0)) - cycles * GREGORIAN_CYCLE
-
-
 def year_of(text: str) -> tuple[int, bool] | None:
     """The year text gives, counted astronomically (see start_of_year), and whether it's approximate:
     marked "c.", or a range, which counts as its last year, when the book was finished. A year
@@ -206,6 +199,13 @@ def year_of(text: str) -> tuple[int, bool] | None:
     return (last if last is not None else first), bool(m["circa"] or m["last"])
 
 
+def start_of_year(year: int) -> float:
+    """Unix time of 1 January of a year of the proleptic Gregorian calendar, counted astronomically:
+    0 is 1 BC and -398 is 399 BC."""
+    cycles = 0 if year >= 1 else (1 - year) // 400 + 1
+    return calendar.timegm((year + 400 * cycles, 1, 1, 0, 0, 0)) - cycles * GREGORIAN_CYCLE
+
+
 def published(book: dict[str, Any]) -> tuple[float | None, bool]:
     """When the book came out: its date, or its year, or only if neither is known, when it was added; and
     whether that is approximate, as a year such as "c. 375 BC" or "475–221 BC" is (see year_of)."""
@@ -218,6 +218,21 @@ def published(book: dict[str, Any]) -> tuple[float | None, bool]:
         if found:
             return start_of_year(found[0]), found[1]
     return (book["addedAt"] / 1000 if book.get("addedAt") else None), False
+
+
+def audio(server: str, book_id: str, files: list[dict[str, Any]], start: float, end: float) -> str | None:
+    """Where the browser plays a chapter: the relayed file it starts in, from its start to its end
+    there. A chapter that runs on into the next file stops at the end of the first."""
+    f = next((f for f in files if f["start"] <= start < f["end"]), None)
+    if f is None:
+        return None
+    a, b = start - f["start"], min(end, f["end"]) - f["start"]
+    return f"/audiobookshelf/{relay_key(server)}/{book_id}/{f['ino']}#t={a:.3f},{b:.3f}"
+
+
+def plain(text: str) -> str:
+    """A description without its HTML."""
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text or ""))).strip()
 
 
 def tracks(book: dict[str, Any]) -> list[dict[str, Any]]:
@@ -240,21 +255,6 @@ def chapters(book: dict[str, Any], files: list[dict[str, Any]]) -> list[dict[str
     if marked:
         return marked
     return [{"title": f["title"] or f"Part {i + 1}", "start": f["start"], "end": f["end"]} for i, f in enumerate(files)]
-
-
-def audio(server: str, book_id: str, files: list[dict[str, Any]], start: float, end: float) -> str | None:
-    """Where the browser plays a chapter: the relayed file it starts in, from its start to its end
-    there. A chapter that runs on into the next file stops at the end of the first."""
-    f = next((f for f in files if f["start"] <= start < f["end"]), None)
-    if f is None:
-        return None
-    a, b = start - f["start"], min(end, f["end"]) - f["start"]
-    return f"/audiobookshelf/{relay_key(server)}/{book_id}/{f['ino']}#t={a:.3f},{b:.3f}"
-
-
-def plain(text: str) -> str:
-    """A description without its HTML."""
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text or ""))).strip()
 
 
 def posts(server: str, book: dict[str, Any], series_id: str | None = None) -> list[dict[str, Any]]:
