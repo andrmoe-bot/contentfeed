@@ -24,9 +24,9 @@ import threading
 import tempfile
 import urllib.error
 import time
+from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
@@ -655,56 +655,139 @@ def saved_urls(prior: dict | None) -> set[str]:
     return {p["url"] for p in (prior or {}).get("items", [])}
 
 
-def has_login(read_logins, login_for, path) -> Callable[[str], bool]:
-    return lambda url: login_for(url, read_logins(path)[0]) is not None
+class Source(ABC):
+    """A kind of subscription: how to read its posts, and how to tell a subscription is one."""
 
-
-def read_feed(url: str, prior: dict | None, force: bool) -> dict | None:
-    """A feed: the one found before, asked whether it changed since unless forced, or else the one the
-    page links to. A feed found before that is gone raises feeds.NoFeed (see read_source)."""
-    if prior is None:
-        return feeds.fetch(feeds.discover(url))
-    return feeds.fetch(prior["feed_url"], *(() if force else (prior.get("etag"), prior.get("modified"))))
-
-
-@dataclass(frozen=True)
-class Source:
-    """A kind of subscription: how to read its posts, and how to tell a subscription is one.
-
-    read(url, prior, force): its posts like feeds.fetch(), or None if unchanged since last time. prior is
-    what was saved about the subscription, or None to read it from scratch: every shortcut a source
-    takes, such as not reading again the posts it has, is driven by prior. force reads it even if it
-    was read lately.
-    claims(url): whether a new subscription is this kind by its address, or a login for its server.
-    saved_as(old): whether a subscription saved before sources were recorded is this kind.
-    pages: whether its posts have pages of their own to read their details from (see fetch_metadata);
-    if not, the source is the only place they come from (see missing_details)."""
     name: str
-    read: Callable[[str, dict | None, bool], dict | None]
-    claims: Callable[[str], bool] = lambda url: False
-    saved_as: Callable[[dict], bool] = lambda old: False
+    # Whether posts have their own pages to read details from (see fetch_metadata).
     pages: bool = True
+
+    @abstractmethod
+    def read(self, url: str, prior: dict | None, force: bool) -> dict | None:
+        """Read posts like feeds.fetch(), or return None if unchanged.
+
+        Prior is the saved subscription, or None to read from scratch. Force requests a read
+        even when the subscription was read recently.
+        """
+
+    def claims(self, url: str) -> bool:
+        """Whether a new subscription is this kind by its address or its server's login."""
+        return False
+
+    def saved_as(self, old: dict) -> bool:
+        """Whether a subscription saved before sources were recorded is this kind."""
+        return False
+
+
+class LinkListSource(Source):
+    name = "list"
+
+    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+        return linklists.fetch(list_file(url))
+
+    def claims(self, url: str) -> bool:
+        return bool(linklists.name_of(url))
+
+
+class NRKSource(Source):
+    name = "nrk"
+
+    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+        return nrk.fetch(url, saved_urls(prior))
+
+    def claims(self, url: str) -> bool:
+        return bool(nrk.series_id(url))
+
+
+class HBOMaxSource(Source):
+    name = "hbomax"
+
+    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+        return hbomax.fetch(url)
+
+    def claims(self, url: str) -> bool:
+        return bool(hbomax.content_route(url))
+
+    def saved_as(self, old: dict) -> bool:
+        return any(p.get("hbomax") for p in old.get("items", []))
+
+
+class JellyfinSource(Source):
+    name = "jellyfin"
+    pages = False
+
+    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+        return jellyfin.fetch(url, jellyfin_login(url))
+
+    def claims(self, url: str) -> bool:
+        logins, _ = jellyfin.read_logins(JELLYFIN_FILE)
+        return jellyfin.login_for(url, logins) is not None
+
+    def saved_as(self, old: dict) -> bool:
+        return any(p.get("jellyfin") for p in old.get("items", []))
+
+
+class AudiobookshelfSource(Source):
+    name = "audiobookshelf"
+    pages = False
+
+    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+        return audiobookshelf.fetch(url, audiobookshelf_login(url))
+
+    def claims(self, url: str) -> bool:
+        logins, _ = audiobookshelf.read_logins(AUDIOBOOKSHELF_FILE)
+        return audiobookshelf.login_for(url, logins) is not None
+
+    def saved_as(self, old: dict) -> bool:
+        return any(p.get("audiobookshelf") for p in old.get("items", []))
+
+
+class PageSource(Source):
+    name = "page"
+
+    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+        return pages.fetch(url, saved_urls(prior))
+
+    def saved_as(self, old: dict) -> bool:
+        return bool(old.get("page"))
+
+
+class FeedSource(Source):
+    name = "feed"
+
+    def read(self, url: str, prior: dict | None, force: bool) -> dict | None:
+        if prior is None:
+            return feeds.fetch(feeds.discover(url))
+        if force:
+            return feeds.fetch(prior["feed_url"])
+        return feeds.fetch(prior["feed_url"], prior.get("etag"), prior.get("modified"))
+
+    def saved_as(self, old: dict) -> bool:
+        return bool(old.get("feed_url"))
+
+
+class CalDAVSource(Source):
+    name = "caldav"
+    pages = False
+
+    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+        return fetch_calendar(url)
+
+    def saved_as(self, old: dict) -> bool:
+        return bool(old.get("events")) or any(p.get("calendar_kind") for p in old.get("items", []))
 
 
 # The kinds of subscription, in the order a new one's address is tried (see detect_source). A
 # subscription's kind is saved as its "source" once found.
 SOURCE_TABLE = (
-    Source("list", lambda url, prior, force: linklists.fetch(list_file(url)), claims=lambda url: bool(linklists.name_of(url))),
-    Source("nrk", lambda url, prior, force: nrk.fetch(url, saved_urls(prior)), claims=lambda url: bool(nrk.series_id(url))),
-    Source("hbomax", lambda url, prior, force: hbomax.fetch(url),
-           claims=lambda url: bool(hbomax.content_route(url)),
-           saved_as=lambda old: any(p.get("hbomax") for p in old.get("items", []))),
-    Source("jellyfin", lambda url, prior, force: jellyfin.fetch(url, jellyfin_login(url)),
-           claims=lambda url: has_login(jellyfin.read_logins, jellyfin.login_for, JELLYFIN_FILE)(url),
-           saved_as=lambda old: any(p.get("jellyfin") for p in old.get("items", [])), pages=False),
-    Source("audiobookshelf", lambda url, prior, force: audiobookshelf.fetch(url, audiobookshelf_login(url)),
-           claims=lambda url: has_login(audiobookshelf.read_logins, audiobookshelf.login_for, AUDIOBOOKSHELF_FILE)(url),
-           saved_as=lambda old: any(p.get("audiobookshelf") for p in old.get("items", [])), pages=False),
-    Source("page", lambda url, prior, force: pages.fetch(url, saved_urls(prior)), saved_as=lambda old: bool(old.get("page"))),
-    Source("feed", read_feed, saved_as=lambda old: bool(old.get("feed_url"))),
-    Source("caldav", lambda url, prior, force: fetch_calendar(url),
-           saved_as=lambda old: bool(old.get("events")) or any(p.get("calendar_kind") for p in old.get("items", [])),
-           pages=False),
+    LinkListSource(),
+    NRKSource(),
+    HBOMaxSource(),
+    JellyfinSource(),
+    AudiobookshelfSource(),
+    PageSource(),
+    FeedSource(),
+    CalDAVSource(),
 )
 SOURCE_BY_NAME = {source.name: source for source in SOURCE_TABLE}
 
