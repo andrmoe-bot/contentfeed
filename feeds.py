@@ -505,7 +505,7 @@ def youtube_channel_id(feed_url):
 
 
 def channel_playlists(feed_url):
-    """Import public playlists as {"id", "title", "videos": ordered video IDs}; uploads aren't a series."""
+    """Import public playlists as {"id", "title", "videos": ordered video IDs}; uploads aren't a sequence."""
     channel = youtube_channel_id(feed_url)
     playlist = youtube_playlist_id(feed_url)
     if not playlist:

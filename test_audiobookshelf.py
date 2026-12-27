@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import audiobookshelf as abs_
 import ranking
-import series
+import sequences
 import server
 
 SERVER = "https://abs.example/audiobookshelf"
@@ -46,8 +46,8 @@ class ChapterPostTests(unittest.TestCase):
         self.assertEqual(posts[1]["audio"], f"/audiobookshelf/{KEY}/b1/7#t=20.000,45.000")
         self.assertEqual(posts[1]["url"], SERVER + "/item/b1#chapter=2")
         self.assertEqual(posts[1]["estimated_minutes"], 25 / 60)
-        self.assertEqual((posts[1]["series"], posts[1]["series_title"], posts[1]["episode"]), ("b1", "#1 · First", [1, 2]))
-        self.assertEqual(posts[1]["series_url"], SERVER + "/item/b1")
+        self.assertEqual((posts[1]["sequence"], posts[1]["sequence_title"], posts[1]["episode"]), ("b1", "#1 · First", [1, 2]))
+        self.assertEqual(posts[1]["sequence_url"], SERVER + "/item/b1")
         self.assertEqual(posts[0]["published"], 1293840000)
         self.assertEqual(posts[0]["description"], "A good book.")
         self.assertEqual(posts[0]["image"], f"/audiobookshelf/{KEY}/b1/cover")
@@ -69,11 +69,11 @@ class ChapterPostTests(unittest.TestCase):
         b["media"]["coverPath"] = None
         self.assertIsNone(abs_.posts(SERVER, b)[0]["image"])
 
-    def test_each_book_is_a_series_and_books_go_in_series_order(self):
+    def test_each_book_is_a_sequence_and_books_go_in_sequence_order(self):
         first = book("b1", "First", [(0, 10, "A"), (10, 20, "B")], sequence="1")
         second = book("b2", "Second", [(0, 10, "A"), (10, 20, "B")], sequence="1.5")
         items = abs_.posts(SERVER, second, "saga") + abs_.posts(SERVER, first, "saga")
-        groups = series.groups({"title": "Saga", "items": items})
+        groups = sequences.groups({"title": "Saga", "items": items})
         self.assertEqual(sorted(g["title"] for g in groups), ["#1 · First", "#1.5 · Second"])
         b1 = next(g for g in groups if g["id"] == "b1")
         self.assertEqual(b1["prev"], {SERVER + "/item/b1#chapter=2": items[2]})
@@ -139,7 +139,7 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(calls[0][0], "/api/libraries/lib/items?filter=series.c2FnYQ%3D%3D&sort=sequence&limit=500")
         self.assertEqual(calls[1], ("/api/items/batch/get", {"libraryItemIds": ["b1", "b2"]}))
         self.assertEqual(result["title"], "Saga")
-        self.assertEqual([p["series"] for p in result["items"]], ["b1", "b2"])
+        self.assertEqual([p["sequence"] for p in result["items"]], ["b1", "b2"])
         self.assertTrue(result["complete"])
 
     def test_login_with_password_uses_the_access_token(self):

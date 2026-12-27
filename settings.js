@@ -26,7 +26,7 @@ const SETTINGS = [
     hint: "For the post after the one you last opened in a subscription." },
   { group: "opened", key: "new_sub_bonus", label: "New subscription", after: "points",
     hint: "For posts from a subscription you've never opened anything from." },
-  { group: "opened", key: "series_penalty", label: "Unstarted sequence", after: "points",
+  { group: "opened", key: "sequence_penalty", label: "Unstarted sequence", after: "points",
     hint: "For a later part of a sequence when you haven't opened an earlier one." },
 
   { group: "tags", key: "green_points", label: "Show again soon (green)", after: "points" },
@@ -71,7 +71,7 @@ const SETTINGS = [
     hint: "Per 100% similarity to each post above it, to mix up the feed." },
   { group: "similarity", measure: true, key: "similar_base_percent", label: "Same subscription", after: "% alike",
     hint: "Where similarity starts for posts from one subscription; the weights below fill the rest. Other subscriptions match only through a folder." },
-  { group: "similarity", measure: true, key: "similar_series_percent", label: "Same sequence", after: "% alike",
+  { group: "similarity", measure: true, key: "similar_sequence_percent", label: "Same sequence", after: "% alike",
     hint: "Used instead for posts in one sequence, when higher." },
   { group: "similarity", measure: true, key: "similar_folder_percent", label: "Same folder", after: "% alike",
     hint: "For posts from two subscriptions in the same folder, whenever they were published. Make folders on the Subscriptions page." },

@@ -81,7 +81,7 @@ class PostPageTests(unittest.TestCase):
     def test_post_search_keeps_target_and_filters_related_posts(self):
         page = self.page(search='Part 1', limit=1)
         self.assertEqual(page['item']['url'], self.url)
-        self.assertEqual(self.urls(page['series'][0]['items']), [self.posts[2]['url']])
+        self.assertEqual(self.urls(page['sequences'][0]['items']), [self.posts[2]['url']])
         self.assertEqual(page['similar']['total'], 1)
         self.assertEqual(self.urls(page['similar']['items']), [self.posts[2]['url']])
 
@@ -104,10 +104,10 @@ class PostPageTests(unittest.TestCase):
         self.assertEqual(stats['unseen'], 0)
         self.assertIsNone(stats['last_viewed'])
 
-    def test_subscription_next_up_view_across_series(self):
-        s1 = [dict(url=f'https://example.com/s1/{i}', series='S1', episode=[1, i],
+    def test_subscription_next_up_view_across_sequence(self):
+        s1 = [dict(url=f'https://example.com/s1/{i}', sequence='S1', episode=[1, i],
                    title=f'Show 1 Ep {i}', published=i * 100) for i in (3, 2, 1)]
-        s2 = [dict(url=f'https://example.com/s2/{i}', series='S2', episode=[1, i],
+        s2 = [dict(url=f'https://example.com/s2/{i}', sequence='S2', episode=[1, i],
                    title=f'Show 2 Ep {i}', published=i * 100) for i in (2, 1)]
         server.subscriptions[self.sub]['items'] = s1 + s2
 
@@ -142,7 +142,7 @@ class PostPageTests(unittest.TestCase):
         self.assertEqual(set(self.urls(page['next_up'])), {s1[1]['url'], s2[0]['url']})
 
     def test_not_next_up_lasts_until_you_open_another_post(self):
-        s1 = [dict(url=f'https://example.com/s1/{i}', series='S1', episode=[1, i],
+        s1 = [dict(url=f'https://example.com/s1/{i}', sequence='S1', episode=[1, i],
                    title=f'Show 1 Ep {i}', published=i * 100) for i in (3, 2, 1)]
         server.subscriptions[self.sub]['items'] = s1
         next_up = lambda: self.urls(server.feed('score', 300, subscription_url=self.sub)['next_up'])
@@ -160,15 +160,15 @@ class PostPageTests(unittest.TestCase):
         server.ranked_cache.clear()
         self.assertEqual(next_up(), [s1[1]['url']])
 
-    def test_numbered_series_order_and_similarity(self):
+    def test_numbered_sequence_order_and_similarity(self):
         with patch.object(server.time, 'time', return_value=server.time.time()):
-            self.check_numbered_series_order_and_similarity()
+            self.check_numbered_sequence_order_and_similarity()
 
-    def check_numbered_series_order_and_similarity(self):
+    def check_numbered_sequence_order_and_similarity(self):
         page = self.page()
         self.assertEqual(page['item']['url'], self.url)
-        self.assertEqual(self.urls(page['series'][0]['items']), self.urls(self.posts[::-1]))
-        self.assertEqual(page['series'][0]['total'], 3)
+        self.assertEqual(self.urls(page['sequences'][0]['items']), self.urls(self.posts[::-1]))
+        self.assertEqual(page['sequences'][0]['total'], 3)
         self.assertNotIn(self.url, self.urls(page['similar']['items']))
         self.assertEqual(page['similar']['total'], 2)
         for p in page['similar']['items']:
@@ -183,31 +183,31 @@ class PostPageTests(unittest.TestCase):
             dict(id='PLtwo', videos=['3', '2']),
         ]
         page = self.page()
-        self.assertEqual(len(page['series']), 2)
-        self.assertEqual(self.urls(page['series'][0]['items']), [self.url, self.posts[2]['url'], self.posts[0]['url']])
-        self.assertEqual(self.urls(page['series'][1]['items']), [self.posts[0]['url'], self.url])
-        self.assertIn('PLone', page['series'][0]['url'])
+        self.assertEqual(len(page['sequences']), 2)
+        self.assertEqual(self.urls(page['sequences'][0]['items']), [self.url, self.posts[2]['url'], self.posts[0]['url']])
+        self.assertEqual(self.urls(page['sequences'][1]['items']), [self.posts[0]['url'], self.url])
+        self.assertIn('PLone', page['sequences'][0]['url'])
 
-    def test_explicit_episode_series_and_no_series(self):
+    def test_explicit_episode_sequence_and_no_sequence(self):
         for i, p in enumerate(self.posts):
-            p.update(series='show', episode=[1, 3 - i])
+            p.update(sequence='show', episode=[1, 3 - i])
         page = self.page()
-        self.assertEqual(self.urls(page['series'][0]['items']), self.urls(self.posts[::-1]))
-        self.posts[1]['no_series'] = True
+        self.assertEqual(self.urls(page['sequences'][0]['items']), self.urls(self.posts[::-1]))
+        self.posts[1]['no_sequence'] = True
         server.ranked_cache.clear()
-        self.assertEqual(self.page()['series'], [])
+        self.assertEqual(self.page()['sequences'], [])
 
-    def test_nonseries_youtube_posts_do_not_use_numbered_titles(self):
+    def test_nonsequence_youtube_posts_do_not_use_numbered_titles(self):
         for p in self.posts:
             p['youtube'] = p['url']
-        self.assertEqual(self.page()['series'], [])
+        self.assertEqual(self.page()['sequences'], [])
 
     def test_similar_posts_use_current_weights_and_exclude_other_subscriptions(self):
         other_sub = 'https://other.example/feed'
         server.FEEDS_FILE.write_text(self.sub + '\n' + other_sub)
         server.subscriptions[other_sub] = {'title': 'Other', 'items': [dict(self.posts[0], url='https://other.example/post')]}
         self.posts[0]['estimated_minutes'] = 20
-        terms = dict(ranking.TERMS, similar_base_percent=0, similar_series_percent=0, similar_age_weight=0, similar_length_weight=1)
+        terms = dict(ranking.TERMS, similar_base_percent=0, similar_sequence_percent=0, similar_age_weight=0, similar_length_weight=1)
         page = self.page(terms=terms)
         self.assertEqual(self.urls(page['similar']['items']), [self.posts[2]['url'], self.posts[0]['url']])
         self.assertEqual([p['related_percent'] for p in page['similar']['items']], [100, 50])
@@ -217,21 +217,21 @@ class PostPageTests(unittest.TestCase):
     def test_limits_do_not_hide_target_or_memberships(self):
         page = self.page(url=self.posts[2]['url'], limit=1)
         self.assertEqual(page['item']['url'], self.posts[2]['url'])
-        self.assertEqual(len(page['series'][0]['items']), 1)
-        self.assertEqual(page['series'][0]['total'], 3)
+        self.assertEqual(len(page['sequences'][0]['items']), 1)
+        self.assertEqual(page['sequences'][0]['total'], 3)
         self.assertEqual(len(page['similar']['items']), 1)
         self.assertEqual(page['similar']['total'], 2)
-        self.assertEqual(len(self.page(limit=3)['series'][0]['items']), 3)
+        self.assertEqual(len(self.page(limit=3)['sequences'][0]['items']), 3)
 
     def test_scores_and_view_state_do_not_change_cached_main_feed(self):
         before = copy.deepcopy(server.feed('score'))
         page = self.page()
-        self.assertEqual(page['item']['score'], ranking.TERMS['series_penalty'])
+        self.assertEqual(page['item']['score'], ranking.TERMS['sequence_penalty'])
         self.assertEqual(server.feed('score'), before)
         server.set_viewed(self.url)
         page = self.page()
         self.assertIsNotNone(page['item']['last_viewed'])
-        for group in page['series']:
+        for group in page['sequences']:
             own = next(p for p in group['items'] if p['url'] == self.url)
             self.assertEqual(own['last_viewed'], page['item']['last_viewed'])
             self.assertEqual(own['score'], page['item']['score'])
@@ -242,7 +242,7 @@ class PostPageTests(unittest.TestCase):
         server.cache[link] = dict(url=link, title='Saved')
         page = self.page(url=link)
         self.assertEqual(page['item']['title'], 'Saved')
-        self.assertEqual(page['series'], [])
+        self.assertEqual(page['sequences'], [])
         self.assertEqual(page['similar']['items'], [])
 
     def test_enrichment_happens_only_when_requested(self):
@@ -265,7 +265,7 @@ class PostPageTests(unittest.TestCase):
             tag = response.headers['ETag']
             page = json.load(response)
         self.assertEqual(page['item']['url'], self.url)
-        self.assertEqual(len(page['series'][0]['items']), 1)
+        self.assertEqual(len(page['sequences'][0]['items']), 1)
         request = urllib.request.Request(base + query, headers={'If-None-Match': tag})
         with self.assertRaises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(request)
@@ -284,6 +284,7 @@ class PostPageTests(unittest.TestCase):
         with urllib.request.urlopen(base + sub_query) as response:
             page = json.load(response)
         self.assertIn('next_up', page)
+        self.assertEqual(page['sequences'][0]['posts'], len(self.posts))
         self.assertEqual(page['items'], page['next_up'])
         with urllib.request.urlopen(base + '/subscription/next-up?' + urllib.parse.urlencode({'url': self.sub})) as response:
             self.assertEqual(response.status, 200)

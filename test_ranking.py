@@ -9,8 +9,8 @@ import ranking
 
 NOW = 2_000_000
 # These tests were written with both similarity penalties and page-load fetching on; they're off by default.
-# They also keep the opened, next-up, series and deadline points from before those defaults were lowered.
-OLD_POINTS = dict(seen_bonus=-30, next_up_bonus=30, series_penalty=-30, task_deadline_bonus=200)
+# They also keep the opened, next-up, sequence and deadline points from before those defaults were lowered.
+OLD_POINTS = dict(seen_bonus=-30, next_up_bonus=30, sequence_penalty=-30, task_deadline_bonus=200)
 TERMS_ON = dict(ranking.DEFAULT_TERMS, similar_penalty=-40, above_similarity_penalty=-15, **OLD_POINTS)
 
 
@@ -30,7 +30,7 @@ def brute_force(items, terms):
         best = None
         total = 0
         matches = 0
-        if terms["similar_penalty"] and (terms["similar_base_percent"] or terms["similar_series_percent"] or terms["similar_age_weight"] or terms["similar_length_weight"]):
+        if terms["similar_penalty"] and (terms["similar_base_percent"] or terms["similar_sequence_percent"] or terms["similar_age_weight"] or terms["similar_length_weight"]):
             for other in recent:
                 percent, why = ranking.similarity(it, other, terms, NOW)
                 hours = ranking.hours_since(NOW, other["last_viewed"])
@@ -95,7 +95,7 @@ class AgeTests(unittest.TestCase):
         for sub in [None, 'feed']:
             for weight, first in [(2, 'old'), (-2, 'new')]:
                 with self.subTest(sub=sub, weight=weight):
-                    terms = dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, age_per_year=weight,
+                    terms = dict(TERMS_ON, similar_base_percent=0, similar_sequence_percent=0, age_per_year=weight,
                                    above_similarity_penalty=0)
                     ranking.check_terms(terms)
                     ranked = ranking.rank('score', [item('old', sub, date=NOW - 36 * 3600),
@@ -117,10 +117,10 @@ class AgeTests(unittest.TestCase):
                 with self.subTest(key=key, value=value):
                     self.assertEqual(ranking.check_terms(dict(TERMS_ON, **{key: value}))[key], value)
 
-    def test_series_and_recent_similarity_add_signed_points(self):
+    def test_sequence_and_recent_similarity_add_signed_points(self):
         for value in [-12, 12]:
-            post = dict(item('post', 'feed'), series_first='First')
-            terms = dict(TERMS_ON, series_penalty=value)
+            post = dict(item('post', 'feed'), sequence_first='First')
+            terms = dict(TERMS_ON, sequence_penalty=value)
             self.assertEqual(sum(p for _, p in ranking.score(post, NOW, terms)), value)
             post = item('seen', 'feed', age=0)
             terms = dict(TERMS_ON, seen_bonus=0, similar_penalty=value)
@@ -128,7 +128,7 @@ class AgeTests(unittest.TestCase):
             self.assertEqual(ranked[0]['score'], value)
 
     def test_whole_hours_and_future_dates(self):
-        terms = dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, age_per_year=-365 / 7)
+        terms = dict(TERMS_ON, similar_base_percent=0, similar_sequence_percent=0, age_per_year=-365 / 7)
         for seconds, expected in [(-86400, 0), (3599, 0), (3600, -0.01),
                                   (7199, -0.01), (86400, -0.14),
                                   (302400, -0.5), (604800, -1), (907200, -1.5)]:
@@ -149,7 +149,7 @@ class SimilarityTests(unittest.TestCase):
                  (24, 40, 0, 0), (1.5, 40, 2, 3), (0, 40, 1, 1), (24, 0, 1, 1)]
         for hours, penalty, publish, length in cases:
             with self.subTest(hours=hours, penalty=penalty, publish=publish, length=length):
-                w = dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, similar_hours=hours,
+                w = dict(TERMS_ON, similar_base_percent=0, similar_sequence_percent=0, similar_hours=hours,
                          similar_penalty=penalty,
                          similar_age_weight=publish, similar_length_weight=length)
                 expected, actual = copy.deepcopy(items), copy.deepcopy(items)
@@ -158,7 +158,7 @@ class SimilarityTests(unittest.TestCase):
                 self.assertEqual(actual, expected)
 
     def test_linear_decay_and_cutoff(self):
-        w = dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, seen_bonus=0)
+        w = dict(TERMS_ON, similar_base_percent=0, similar_sequence_percent=0, seen_bonus=0)
         for age, expected in [(0, -40), (6, -30), (12, -20), (23, -1.67), (24, 0), (25, 0)]:
             with self.subTest(age=age):
                 it = item("self", age=age)
@@ -196,7 +196,7 @@ class SimilarityTests(unittest.TestCase):
 
 class NormalizedSimilarityTests(unittest.TestCase):
     def terms(self, publish=1, length=1, **kwargs):
-        return dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, similar_age_weight=publish,
+        return dict(TERMS_ON, similar_base_percent=0, similar_sequence_percent=0, similar_age_weight=publish,
                     similar_length_weight=length, **kwargs)
 
     def pair(self, days=15, first=10, second=20):
@@ -299,9 +299,9 @@ class NormalizedSimilarityTests(unittest.TestCase):
         for key in ['similar_age_weight', 'similar_length_weight']:
             for invalid in [-1, True, '1', float('nan'), float('inf'), ranking.LIMIT + 1]:
                 with self.subTest(key=key, value=invalid), self.assertRaises(ValueError):
-                    ranking.check_terms(dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, **{key: invalid}))
+                    ranking.check_terms(dict(TERMS_ON, similar_base_percent=0, similar_sequence_percent=0, **{key: invalid}))
             for valid in [0, 0.5, ranking.LIMIT]:
-                self.assertEqual(ranking.check_terms(dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, **{key: valid}))[key], valid)
+                self.assertEqual(ranking.check_terms(dict(TERMS_ON, similar_base_percent=0, similar_sequence_percent=0, **{key: valid}))[key], valid)
 
     def test_recency_decay_is_applied_after_combining_components(self):
         first, second = self.pair(days=15)
@@ -328,7 +328,7 @@ class NormalizedSimilarityTests(unittest.TestCase):
         self.assertEqual(candidate['similar']['strength'], 56.25)
 
     def test_penalty_sums_all_matches_not_just_the_strongest(self):
-        terms = dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0, seen_bonus=0, above_similarity_penalty=0)
+        terms = dict(TERMS_ON, similar_base_percent=0, similar_sequence_percent=0, seen_bonus=0, above_similarity_penalty=0)
         candidate = item('candidate', 'a', date=NOW - 15 * 86400)
         fresh = item('fresh', 'a', age=0, date=NOW - 30 * 86400)
         older = item('older', 'a', age=6, date=NOW - 30 * 86400)

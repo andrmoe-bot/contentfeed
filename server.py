@@ -47,7 +47,7 @@ import scholar
 from content_length import mp3_minutes, mp4_minutes, page_minutes, youtube_minutes
 
 import ranking
-import series
+import sequences
 
 ROOT = Path(__file__).resolve().parent  # code and pages; the server never writes here
 
@@ -139,7 +139,7 @@ cache: dict[str, dict] = {}
 added: dict[str, float] = {}  # url -> unix time the server first saw the link
 viewed: dict[str, float] = {}  # url -> unix time you last opened it
 colors: dict[str, str] = {}  # url -> the tag you gave it (see ranking.TAGS); most items have none
-not_next_up: dict[str, float] = {}  # url -> unix time you said it isn't next up (see series_state)
+not_next_up: dict[str, float] = {}  # url -> unix time you said it isn't next up (see sequence_state)
 # Modes, each with its own settings, saved in settings.json. With no mode on, the feed is empty.
 def starting_modes() -> list[dict]:
     """The modes before you change any: Normal, with the default settings, on in free time."""
@@ -910,7 +910,7 @@ def read_source(url: str, prior: dict | None, force: bool) -> tuple[str, dict | 
 
 
 # A subscription's saved fields that the feed shows or ranks by (see build_items, resolve, paper_reason
-# and series.listing); the others say when and how it was last read
+# and sequences.listing); the others say when and how it was last read
 FEED_FIELDS = ("items", "events", "title", "icon", "youtube_playlists", "source", "page", "feed_url", "cited")
 
 
@@ -1104,7 +1104,7 @@ def subscription_status() -> list[dict]:
     with lock:
         subs = read_entries(FEEDS_FILE)
         folder_of = read_folders()[1]
-        next_up_map, _ = series_state(subs)
+        next_up_map, _ = sequence_state(subs)
         for url in subs:
             s = subscriptions.get(url, {})
             items = [sub_post(s, p) for p in s.get("items", [])]
@@ -2053,7 +2053,7 @@ def migrate_terms(data: dict) -> dict | None:
 def complete_terms(terms: dict) -> dict:
     """Saved terms, checked. Settings saved by another version may lack newer terms, which keep their
     defaults, or have ones that no longer exist, which are dropped. ValueError if a value is wrong."""
-    terms = {k: v for k, v in terms.items() if k in ranking.DEFAULT_TERMS}
+    terms = {k: v for k, v in ranking.migrate_sequence_terms(terms).items() if k in ranking.DEFAULT_TERMS}
     return ranking.check_terms({**ranking.DEFAULT_TERMS, **terms})
 
 
@@ -2096,19 +2096,19 @@ def load_settings():
             modes.append(normal)
 
 
-def series_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+def sequence_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
     """For the subscriptions. Call with lock held. Returns:
     - next up, as {its url: the opened post's title}: for each subscription, the post after the one
-      you opened most recently: the next part of its series, or else the next published. A subscription
-      whose posts belong to series of their own, such as the seasons of a Jellyfin server's TV shows, has
-      a next post in each series, in episode order. A post you said isn't next up stays off until you open a
+      you opened most recently: the next part of its sequence, or else the next published. A subscription
+      whose posts belong to sequences of their own, such as the seasons of a Jellyfin server's TV shows, has
+      a next post in each sequence, in episode order. A post you said isn't next up stays off until you open a
       post after you said so that makes it next up again.
-    - later parts of a series none of whose earlier parts you've opened, as {url: the first part's title}.
-    See series.py for what makes a series."""
+    - later parts of a sequence none of whose earlier parts you've opened, as {url: the first part's title}.
+    See sequences.py for what makes a sequence."""
     next_up, unstarted = {}, {}
     started = set()
     for sub_url in subs:
-        for group in series.groups(subscriptions.get(sub_url, {})):
+        for group in sequences.groups(subscriptions.get(sub_url, {})):
             posts, prev = group["posts"], group["prev"]
             opened = [(t, i) for i, p in enumerate(posts) if (t := viewed.get(p["url"]))]
             if opened:
@@ -2117,7 +2117,7 @@ def series_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
                 nxt = after[0] if after else posts[i - 1] if i > 0 else None
                 if nxt and not_next_up.get(nxt["url"], 0) <= t:
                     next_up.setdefault(nxt["url"], posts[i]["title"] or posts[i]["url"])
-            # For each part: (the series' first part, whether it or anything before it was opened)
+            # For each part: (the sequence's first part, whether it or anything before it was opened)
             state = {}
             for p in posts:
                 chain = [p]
@@ -2134,20 +2134,20 @@ def series_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
     return next_up, {url: title for url, title in unstarted.items() if url not in started}
 
 
-def series_summary(sub_url: str) -> list[dict]:
-    """The subscription's series, for its page's Series view: each {"id", "title", "url", "first", "image", "posts",
+def sequence_summary(sub_url: str) -> list[dict]:
+    """The subscription's sequences, for its Sequences view: each {"id", "title", "url", "first", "image", "posts",
     "opened", "minutes", "next_up"}: its page, if it has one, its first part's url, a picture (its first part's,
     or another part's if that has none), how many parts it has and
     how many you've opened, their total length, and its next up part ({"url", "title"}) or None. Playlists
-    come first in YouTube's order, then seasons and books by their number, then series from titles, oldest first."""
+    come first in YouTube's order, then seasons and books by their number, then sequences from titles, oldest first."""
     with lock:
         s = dict(subscriptions.get(sub_url, {}))
-        next_up, _ = series_state([sub_url])
+        next_up, _ = sequence_state([sub_url])
         opened = {p["url"] for p in s.get("items", []) if p["url"] in viewed}
     by_url = {p["url"]: p for p in s.get("items", [])}
     playlist_order = {f"playlist:{pl['id']}": i for i, pl in enumerate(s.get("youtube_playlists", []))}
     found = {}
-    for url, entries in series.listing(s).items():
+    for url, entries in sequences.listing(s).items():
         for entry in entries:
             found.setdefault(entry["id"], {**entry, "parts": []})["parts"].append(by_url[url])
 
@@ -2155,7 +2155,7 @@ def series_summary(sub_url: str) -> list[dict]:
         first = by_url[group["first"]]
         if group["id"] in playlist_order:
             return 0, [playlist_order[group["id"]]], 0
-        if group["id"].startswith("series:"):
+        if group["id"].startswith("sequence:"):
             return 1, min(p.get("episode") or [0] for p in group["parts"]), first.get("published") or 0
         return 2, [], first.get("published") or 0
 
@@ -2343,7 +2343,7 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
         for i, url in enumerate(entries)
     ]
     seen = set(entries)
-    next_after, series_first = series_state(subs)
+    next_after, sequence_first = sequence_state(subs)
     sub_opened = last_opened(subs)
     folder_of = read_folders()[1]
     # A paper can be in several subscriptions, such as by an author you follow and citing a paper you follow;
@@ -2357,7 +2357,7 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
                     reasons[post["url"]].append(reason)
     for sub_url in subs:
         s = subscriptions.get(sub_url, {})
-        in_series = series.listing(s)
+        in_sequence = sequences.listing(s)
         for post in s.get("items", []):
             if post["url"] in seen:
                 continue
@@ -2370,13 +2370,13 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
                 "domain": domain(post["url"]),
                 "date": post_date(post), "position": -1,
                 "sub_last_viewed": sub_opened.get(sub_url), "sub": sub_url,
-                "series_ids": [entry["id"] for entry in in_series.get(post["url"], [])],
-                "series_list": [{k: entry[k] for k in ("title", "url", "first")} for entry in in_series.get(post["url"], [])],
+                "sequence_ids": [entry["id"] for entry in in_sequence.get(post["url"], [])],
+                "sequence_list": [{k: entry[k] for k in ("title", "url", "first")} for entry in in_sequence.get(post["url"], [])],
                 "via": reasons.get(post["url"], []),
             })
     for item in items:
         item.update(view_state(item["url"]), next_after=next_after.get(item["url"]),
-                    series_first=series_first.get(item["url"]))
+                    sequence_first=sequence_first.get(item["url"]))
     return items, new
 
 
@@ -2504,7 +2504,7 @@ def matches_search(post: dict, search: str) -> bool:
 
 def post_details(source: list[dict], url: str, ranker: str, limit: int, terms: dict,
                  now: float, *, enrich: bool = False, search: str = "") -> dict:
-    """Related feeds use base scores: their order is series order or similarity, not feed spreading."""
+    """Related feeds use base scores: their order is sequence order or similarity, not feed spreading."""
     by_url = {p["url"]: p for p in source}
     target = by_url.get(url)
     if target is None:
@@ -2517,14 +2517,14 @@ def post_details(source: list[dict], url: str, ranker: str, limit: int, terms: d
             scored.append({**p, "reasons": reasons, "score": ranking.points(sum(r["points"] for r in reasons))})
         return ranking.explain_similarities(scored, source, terms, now)
 
-    feeds_of_series = []
+    sequence_feeds = []
     with lock:
         memberships = [(sub, dict(subscriptions.get(sub, {}))) for sub in read_entries(FEEDS_FILE)]
     for sub, subscription in memberships:
-        for group in series.of_post(subscription, url):
+        for group in sequences.of_post(subscription, url):
             ordered = list({p["url"]: by_url[p["url"]] for p in group["posts"] if p["url"] in by_url}.values())
             ordered = [p for p in ordered if matches_search(p, search)]
-            feeds_of_series.append({"id": sub + ":" + group["id"], "title": group["title"], "url": group["url"],
+            sequence_feeds.append({"id": sub + ":" + group["id"], "title": group["title"], "url": group["url"],
                                     "items": cards(ordered[:limit]), "total": len(ordered)})
     matches = []
     for p in source:
@@ -2538,8 +2538,8 @@ def post_details(source: list[dict], url: str, ranker: str, limit: int, terms: d
         p["related_percent"] = percent
     item = cards([target])[0]
     if enrich:
-        enrich_posts([item, *(p for group in feeds_of_series for p in group["items"]), *similar])
-    return {"item": item, "series": feeds_of_series, "similar": {"items": similar, "total": len(matches)},
+        enrich_posts([item, *(p for group in sequence_feeds for p in group["items"]), *similar])
+    return {"item": item, "sequences": sequence_feeds, "similar": {"items": similar, "total": len(matches)},
             "pending": pending_count(), "ranker": ranker}
 
 
@@ -2755,6 +2755,20 @@ def migrate_summary_lengths() -> bool:
     return changed
 
 
+def migrate_cached_sequences() -> bool:
+    """Rename sequence metadata in cached posts so they keep their ordering before the next refresh."""
+    renamed = (("series", "sequence"), ("series_title", "sequence_title"),
+               ("series_url", "sequence_url"), ("no_series", "no_sequence"))
+    changed = False
+    for subscription in subscriptions.values():
+        for post in subscription.get("items", []):
+            for old, new in renamed:
+                if old in post:
+                    post.setdefault(new, post.pop(old))
+                    changed = True
+    return changed
+
+
 def migrate_first_seen() -> bool:
     """Drop first_seen, the time the app first saw a post, which was once used as an undated post's date."""
     changed = False
@@ -2910,7 +2924,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/subscription":
             result["subscription"] = next((s for s in subscription_status() if s["url"] == url), None)
             result["folders"] = read_folders()[0]
-            result["series"] = series_summary(url)
+            result["sequences"] = sequence_summary(url)
             if query.get("view") == ["next-up"]:
                 result["items"] = result.get("next_up", [])
                 result["total"] = len(result["items"])
@@ -3178,7 +3192,8 @@ def main():
     migrated_credentials = migrate_caldav_url_credentials()
     if migrated_credentials:
         print(f"Moved credentials out of {FEEDS_FILE} for {migrated_credentials} CalDAV subscription(s).")
-    if migrate_calendar_events() | migrate_jellyfin_images() | migrate_playlist_titles() | migrate_summary_lengths() | migrate_first_seen():
+    if (migrate_cached_sequences() | migrate_calendar_events() | migrate_jellyfin_images()
+            | migrate_playlist_titles() | migrate_summary_lengths() | migrate_first_seen()):
         save_json(FEED_CACHE_FILE, subscriptions, affects_feed=False)
     load_state()
     load_settings()

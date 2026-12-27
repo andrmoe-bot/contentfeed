@@ -55,7 +55,7 @@ class HboMaxTests(unittest.TestCase):
         show, posts = hbomax.catalog(page(), URL)
         self.assertEqual(show["title"]["full"], "Example Show")
         self.assertEqual([post["episode"] for post in posts], [[1, 1], [1, 2]])
-        self.assertEqual(posts[1]["series_url"], URL + "/s1")
+        self.assertEqual(posts[1]["sequence_url"], URL + "/s1")
         self.assertEqual(posts[1]["description"], "A summary")
         self.assertTrue(all(post["hbomax"] for post in posts))
 
@@ -68,7 +68,7 @@ class HboMaxTests(unittest.TestCase):
         parsed, posts = hbomax.catalog(body, "https://www.hbomax.com/show/e6e7bad9-d48d-4434-b334-7c651ffc4bdf")
         self.assertEqual(parsed["title"]["full"], "Example Show")
         self.assertEqual(parsed["seasons"][0]["seasonNumber"], 1)
-        self.assertEqual(posts[1]["series_url"], "https://www.hbomax.com/show/e6e7bad9-d48d-4434-b334-7c651ffc4bdf/s1")
+        self.assertEqual(posts[1]["sequence_url"], "https://www.hbomax.com/show/e6e7bad9-d48d-4434-b334-7c651ffc4bdf/s1")
 
     def test_subscription_source_recognizes_hbomax(self):
         with patch.object(server.hbomax, "fetch", return_value={"items": []}) as fetch:
@@ -84,7 +84,7 @@ class HboMaxTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in read.call_args_list], [url, URL])
         self.assertEqual(feed["site"], URL)
         self.assertEqual(feed["feed_url"], url)
-        self.assertEqual(feed["items"][0]["series_url"], URL + "/s1")
+        self.assertEqual(feed["items"][0]["sequence_url"], URL + "/s1")
 
     def test_movie_page_becomes_one_movie_post(self):
         mid = hbomax.movie_id(MOVIE_URL)

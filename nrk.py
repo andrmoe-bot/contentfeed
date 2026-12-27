@@ -82,12 +82,12 @@ def post(series: str, season: str, episode: dict, number: list[int] | None) -> d
         "estimated_minutes": duration_minutes(episode.get("duration")),
         "published": published.timestamp() if published else None,
     }
-    if number:  # each season is a series, whose episodes follow each other in episode order
-        p["series"], p["episode"] = f"{series}:{season}", number
-        p["series_url"] = f"{SITE}/serie/{series}/sesong/{quote(season)}"
-        p["series_title"] = f"Sesong {number[0]}"  # the show's name is the subscription's
-    else:  # dated episodes, such as the news; "5. oktober" doesn't follow "4. oktober" as a part of a series
-        p["no_series"] = True
+    if number:  # each season is a sequence, whose episodes follow each other in episode order
+        p["sequence"], p["episode"] = f"{series}:{season}", number
+        p["sequence_url"] = f"{SITE}/serie/{series}/sesong/{quote(season)}"
+        p["sequence_title"] = f"Sesong {number[0]}"  # the show's name is the subscription's
+    else:  # dated episodes, such as the news; "5. oktober" doesn't follow "4. oktober" as a part of a sequence
+        p["no_sequence"] = True
     return p
 
 

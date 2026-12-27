@@ -76,6 +76,26 @@ class SimilaritySettingsTests(unittest.TestCase):
         self.assertNotIn('similar_title_weight', normal())
         self.assertNotIn('similar_days', normal())
 
+    def test_saved_series_settings_migrate_and_round_trip(self):
+        self.path.write_text(json.dumps({
+            "version": 6,
+            "modes": [{"name": "Normal", "terms": {"series_penalty": -12, "similar_series_percent": 84}}],
+        }))
+        server.load_settings()
+        terms = normal()
+        self.assertEqual((terms["sequence_penalty"], terms["similar_sequence_percent"]), (-12, 84))
+        self.assertIsNone(server.save_settings(terms, "Normal"))
+        self.assertEqual(normal(json.loads(self.path.read_text())), terms)
+        self.assertNotIn("series_penalty", terms)
+        self.assertNotIn("similar_series_percent", terms)
+
+    def test_legacy_sequence_term_names_are_accepted_in_complete_updates(self):
+        terms = dict(ranking.DEFAULT_TERMS)
+        del terms["sequence_penalty"]
+        del terms["similar_sequence_percent"]
+        self.assertIsNone(server.save_settings(dict(terms, series_penalty=-8, similar_series_percent=60), "Normal"))
+        self.assertEqual((normal()["sequence_penalty"], normal()["similar_sequence_percent"]), (-8, 60))
+
     def test_invalid_weights_leave_saved_and_active_settings_unchanged(self):
         original = dict(ranking.DEFAULT_TERMS)
         self.assertIsNone(server.save_settings(original))
@@ -134,15 +154,15 @@ class SimilaritySettingsTests(unittest.TestCase):
                 self.assertEqual(defaults['task_bonus'], 0)
                 self.assertEqual(defaults['event_lead_minutes'], 0)
                 self.assertEqual(defaults['task_deadline_bonus'], 20)
-                self.assertEqual((defaults['next_up_bonus'], defaults['series_penalty'], defaults['seen_bonus']), (0, 0, -3))
+                self.assertEqual((defaults['next_up_bonus'], defaults['sequence_penalty'], defaults['seen_bonus']), (0, 0, -3))
                 for key in ('similar_penalty', 'above_similarity_penalty', 'task_priority_bonus'):
                     self.assertEqual(defaults[key], 0, key)  # off unless you turn them on
                 self.assertIsNone(candidate()['similar'])
                 on = dict(defaults, similar_penalty=-40)
                 self.assertTrue(request('/api/settings', on)['ok'])
-                # Parts 1 and 2 are a series: 75% series base + 25% × 33% age (10 and 30 days old)
+                # Parts 1 and 2 are a sequence: 75% sequence base + 25% × 33% age (10 and 30 days old)
                 self.assertEqual(candidate()['similar']['percent'], 83)
-                equal = dict(on, similar_series_percent=50, similar_length_weight=1)
+                equal = dict(on, similar_sequence_percent=50, similar_length_weight=1)
                 self.assertTrue(request('/api/settings', equal)['ok'])
                 self.assertEqual(candidate()['similar']['percent'], 65)
                 preview = dict(equal, similar_age_weight=0)
@@ -157,7 +177,7 @@ class SimilaritySettingsTests(unittest.TestCase):
                     request('/api/settings', invalid)
                 self.assertEqual(error.exception.code, 400)
                 self.assertEqual(normal(request('/api/settings')), equal)
-                off = dict(equal, similar_base_percent=0, similar_series_percent=0, similar_age_weight=0, similar_length_weight=0)
+                off = dict(equal, similar_base_percent=0, similar_sequence_percent=0, similar_age_weight=0, similar_length_weight=0)
                 self.assertTrue(request('/api/settings', off)['ok'])
                 self.assertTrue(all(it['similar'] is None for it in request('/api/feed')['items']))
                 with urllib.request.urlopen(base + '/', timeout=5) as response:
