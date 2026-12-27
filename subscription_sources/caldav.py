@@ -11,9 +11,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import outbound
-from feeds import FeedError
+from .feeds import FeedError
 from icalendar_parser import ICalendarError, calendar_result, parse_calendar_data, parse_calendar_resource
-from source import Source
+from .source import Source
 
 USER_AGENT = outbound.USER_AGENT
 TIMEOUT = 10

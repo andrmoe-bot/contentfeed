@@ -2,7 +2,7 @@ import unittest
 from contextlib import ExitStack
 from unittest.mock import patch
 
-import audiobookshelf as abs_
+from subscription_sources import audiobookshelf as abs_
 import ranking
 import sequences
 import server

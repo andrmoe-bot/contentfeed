@@ -43,7 +43,7 @@ Cards here show scores before the main feed's adjustments for similarity to post
 Run the regression tests and Python syntax checks:
 
     .venv/bin/python -m unittest -v
-    .venv/bin/python -m py_compile *.py
+    .venv/bin/python -m py_compile *.py subscription_sources/*.py
 
 For the 50-subscription, 10,000-item ranking benchmark and measured tradeoffs, see
 [PERFORMANCE.md](PERFORMANCE.md).

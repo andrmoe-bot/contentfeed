@@ -18,8 +18,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-from feeds import FeedError, parse, youtube_id
-from source import Source
+from .feeds import FeedError, parse, youtube_id
+from .source import Source
 
 PREFIX = "list:"
 MAX_BYTES = 16_000_000

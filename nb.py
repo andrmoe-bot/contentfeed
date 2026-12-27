@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from html import unescape
 from urllib.parse import quote, unquote, urlparse
 
-from feeds import FeedError, open_url
+from subscription_sources.feeds import FeedError, open_url
 
 MANIFEST = "https://api.nb.no/catalog/v3/iiif/{}/manifest"
 ITEM = re.compile(r"^/items/([^/?#]+)")

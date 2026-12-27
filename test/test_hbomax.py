@@ -4,7 +4,7 @@ from contextlib import ExitStack
 from urllib.error import HTTPError
 from unittest.mock import patch
 
-import hbomax
+from subscription_sources import hbomax
 import server
 from .support import temporary_data_dir
 

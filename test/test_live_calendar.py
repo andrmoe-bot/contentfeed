@@ -4,7 +4,7 @@ import unittest
 from email.message import Message
 from unittest.mock import patch
 
-import caldav
+from subscription_sources import caldav
 import ranking
 import server
 from .support import temporary_data_dir

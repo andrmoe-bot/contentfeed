@@ -30,18 +30,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
-import feeds
-import caldav
 import icalendar_parser
-import audiobookshelf
-import jellyfin
-import linklists
 import nb
-import nrk
-import hbomax
-import pages
 from content_length import page_minutes
-from source import Source
+from subscription_sources import audiobookshelf, caldav, feeds, hbomax, jellyfin, linklists, nrk, pages
+from subscription_sources.source import Source
 
 import ranking
 import sequences
@@ -84,7 +77,7 @@ DATA_FILES = {
 }
 FEEDS_FILE = CACHE_FILE = FEED_CACHE_FILE = STATE_FILE = SETTINGS_FILE = JELLYFIN_FILE = AUDIOBOOKSHELF_FILE = CALDAV_FILE = Path()
 LIMIT_FILE = Path()
-LISTS_DIR = Path()  # uploaded files of links, each a subscription (see linklists.py)
+LISTS_DIR = Path()  # uploaded files of links, each a subscription (see subscription_sources/linklists.py)
 # Before state.json, each of its fields had a file of its own, {url: value}.
 OLD_STATE_FILES = {"viewed": "viewed.json", "skipped": "skipped.json", "color": "colors.json"}
 TEMPLATES = {

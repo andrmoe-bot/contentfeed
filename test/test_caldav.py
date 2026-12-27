@@ -6,7 +6,7 @@ import tempfile
 from unittest.mock import patch
 from xml.sax.saxutils import escape
 
-import caldav
+from subscription_sources import caldav
 import icalendar_parser
 
 

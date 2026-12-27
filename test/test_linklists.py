@@ -2,11 +2,11 @@ import json
 import unittest
 from unittest.mock import patch
 
-import linklists
+from subscription_sources import linklists
 import nb
 import ranking
 import server
-from feeds import FeedError
+from subscription_sources.feeds import FeedError
 from .test_server import ServerCase
 
 RSS = """<?xml version="1.0" encoding="UTF-8"?>

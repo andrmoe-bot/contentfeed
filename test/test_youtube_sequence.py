@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-import feeds
+from subscription_sources import feeds
 import outbound
 import server
 

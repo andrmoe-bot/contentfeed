@@ -13,8 +13,8 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
 from content_length import duration_minutes
-from feeds import MAX_WATCH_PAGE_BYTES, FeedError, open_url
-from source import Source
+from .feeds import MAX_WATCH_PAGE_BYTES, FeedError, open_url
+from .source import Source
 
 SITE = "https://www.hbomax.com"
 PAGE_ID = re.compile(r"^/(?:[^/]+/[^/]+/)?(?:show|series)/([\w-]+)(?:/|$)", re.I)
