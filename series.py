@@ -44,7 +44,7 @@ def groups(subscription: dict) -> list[dict]:
             titled.append(p)
     for ident, posts in by_series.items():
         posts.sort(key=lambda p: p.get("episode", []), reverse=True)  # last episode first; stable otherwise
-        title = posts[0].get("series_title") or subscription.get("title") or "Series"
+        title = posts[0].get("series_title") or subscription.get("title") or "Sequence"
         out.append(_chained("series", str(ident), title, posts[0].get("series_url"), posts))
     if titled:
         out.append({"kind": "titles", "id": None, "title": None, "url": None, "posts": titled,
@@ -78,7 +78,7 @@ def of_post(subscription: dict, url: str) -> list[dict]:
                 continue
             ordered = sorted((p for p in group["posts"] if p["url"] in members),
                              key=lambda p: (ranking.title_numbers(p.get("title") or ""), p.get("published") or 0))
-            found.append({"id": "titles:" + min(members), "title": ordered[0].get("title") or "Series",
+            found.append({"id": "titles:" + min(members), "title": ordered[0].get("title") or "Sequence",
                           "url": None, "posts": ordered})
         else:
             found.append({"id": f"{group['kind']}:{group['id']}", "title": group["title"], "url": group["url"],
@@ -112,7 +112,7 @@ def listing(subscription: dict) -> dict[str, list[dict]]:
             for name, posts in members.items():
                 first = min(posts, key=lambda p: (p["url"] in group["prev"], ranking.title_numbers(p.get("title") or ""),
                                                   p.get("published") or 0))
-                entry = {"id": "titles:" + name, "title": first.get("title") or "Series", "url": None, "first": first["url"]}
+                entry = {"id": "titles:" + name, "title": first.get("title") or "Sequence", "url": None, "first": first["url"]}
                 for p in posts:
                     out.setdefault(p["url"], []).append(entry)
         else:

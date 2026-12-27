@@ -4,6 +4,10 @@ Turns a plain list of links and feeds (RSS, Atom, YouTube channels, subreddits, 
 inline YouTube embeds), served to your local network. Python 3, with the packages in
 `requirements.txt` (`icalendar` and `recurring-ical-events`, for calendars) installed with pip.
 
+The content hierarchy is **Folder → Subscription → Sequence → Post**. Folders group subscriptions,
+and sequences group posts in order, such as episodes in a season or videos in a playlist.
+Subscriptions can also contain posts outside a sequence.
+
 ## Run
 
 Install the requirements into a virtual environment in the checkout once (on Debian/Ubuntu,
@@ -25,10 +29,10 @@ printed address from any device on the network.
 ## Individual posts
 
 Each card's **Post & related** link opens `/post?url=…`, showing the same card and controls,
-a feed for every known series it belongs to, and a feed of similar posts. Opening this page
+a feed for every known sequence it belongs to, and a feed of similar posts. Opening this page
 does not mark the post viewed; opening its source or playing it does.
 
-Series use imported YouTube playlist order, Jellyfin/NRK episode order within each season, or the existing
+Sequences use imported YouTube playlist order, Jellyfin/NRK episode order within each season, or the existing
 numbered-title detection. Overlapping playlists each get their own feed. Similar posts come
 from the same subscription and use your current similarity settings, with the strongest
 matches first and the selected post excluded. **Show more related posts** expands the feeds.
@@ -172,9 +176,9 @@ The Subscriptions page (`/subscriptions`, linked at the top of the feed) lists e
 with its post count, latest post, last check, how many of its posts are missing details (and so left out
 of the main feed; see Ranking) and any errors. Clicking a subscription opens its page
 (`/subscription?url=...`), with its stats, a view of every "next up" post in it (or choose the Next up view),
-a "Missing details" section listing the posts without a length or exact date, and all its posts. Its Series view
-lists its series (its books, seasons, playlists, or posts with numbered titles; see Ranking) in order, each with
-a picture (its first part's: a book's cover, an episode's or a video's thumbnail), how many parts it has, how many you've opened, its length and its next up part; a series' name opens it in order
+a "Missing details" section listing the posts without a length or exact date, and all its posts. Its Sequences view
+lists its sequences (its books, seasons, playlists, or posts with numbered titles; see Ranking) in order, each with
+a picture (its first part's: a book's cover, an episode's or a video's thumbnail), how many parts it has, how many you've opened, its length and its next up part; a sequence's name opens it in order
 on its first part's page, and ↗ opens its own page at the source. From there you can subscribe, move a
 subscription to another folder, check a feed now and unsubscribe. Every change is written straight to `feeds.txt`, keeping
 your comments in it. Unsubscribing also forgets which of its posts you opened or tagged (unless a post is
@@ -341,9 +345,9 @@ them. Items without a picture have no play button, so the card just opens them i
 that can't play in the card (for example if Jellyfin fails to convert it) shows a link to open it in
 Jellyfin instead.
 
-"Next in its subscription" goes by series: each season of a show is a series of its own, so open an
+"Next in its subscription" follows sequences: each season of a show is a sequence of its own, so open an
 episode and the next one in that season gets the bonus. The first episode of the next season doesn't,
-and isn't held back either: it starts a series. Movies don't get it. Whether you've watched
+and isn't held back either: it starts a sequence. Movies don't get it. Whether you've watched
 something in Jellyfin doesn't count as opened here; only opening it from the feed does.
 
 ## Audiobookshelf
@@ -362,13 +366,13 @@ Then subscribe to a page copied from Audiobookshelf's web app:
 - a book (`https://abs.example/item/…`): its chapters
 - a series (`https://abs.example/library/…/series/…`): the chapters of every book in it
 
-Each chapter is a post, and each book is a series, the way each season of a TV show is: open a chapter and
+Each chapter is a post, and each book is a sequence, the way each season of a TV show is: open a chapter and
 the next one in that book is next up, and later chapters are held back until you've opened an earlier one of
 the book. A book without chapters has a post for each of its audio files instead. A chapter is dated by when
 its book came out, or if that isn't known, when it was added to Audiobookshelf. A book's year can be before
 our era, such as "399 BC", "399 BCE" or "-399", and approximate, such as "c. 375 BC" or a range like
 "475–221 BC" (which counts as its last year), which the card shows as "about 2400 years ago". A chapter's card names its
-book at the bottom, such as "#2 · Book ↗" (its place in the series, whose name is the subscription's), linking to the book in Audiobookshelf (see Ranking for series).
+book at the bottom, such as "#2 · Book ↗" (its place in the sequence, whose name is the subscription's), linking to the book in Audiobookshelf (see Ranking for sequences).
 
 Press play on a card to listen right there, from the chapter's start to its end. The audio comes through the
 feed server, which logs in for you, so your browser never sees the password or token. A chapter that runs on
@@ -383,7 +387,7 @@ series. The feed gets the episodes you can watch now, from NRK's public catalogu
 which needs no login. It isn't documented, so it can break when NRK changes it; the Subscriptions page
 then shows the error.
 
-In a series with seasons, such as a drama, each season is a series in the feed: open an episode and the
+In a series with seasons, such as a drama, each season is a sequence in the feed: open an episode and the
 next one in that season is next up, and later episodes of a season are held back until you've opened an
 earlier one of it. Episodes that are no longer available leave the feed. Other series, such as the news or
 talk shows, list their episodes by date; the feed reads up to the 1000 newest, and next up is the
@@ -397,7 +401,7 @@ be watched in Norway.
 
 Subscribe to an HBO Max show's page, such as `https://www.hbomax.com/no/en/show/e6e7bad9-d48d-4434-b334-7c651ffc4bdf`.
 ContentFeed reads its public show and season pages for available episodes and checks them again with the subscription.
-Each season is a series, so opening an episode makes the next episode in that season next up. You can also
+Each season is a sequence, so opening an episode makes the next episode in that season next up. You can also
 subscribe to a movie page; it appears as one post. Clicking a card opens it on HBO Max; it doesn't play in the card.
 
 ## Authors
@@ -544,12 +548,12 @@ last opened an item. A ranker returns reasons with points, such as
 All scoring terms add their configured signed points; negative values subtract points. Similarity weights, time windows and counts remain nonnegative. The default, `score`, adds up these points. With the default settings:
 
 - 0 for **next up**: the post after the one you opened most recently in its subscription. That's
-  the next part of its series (see below) or, if it has none, the post published next. Each season of a
-  Jellyfin or NRK TV show is a series, in episode order. A next up post's card has a **Not next up** button: the post stops
+  the next part of its sequence (see below) or, if it has none, the post published next. Each season of a
+  Jellyfin or NRK TV show is a sequence, in episode order. A next up post's card has a **Not next up** button: the post stops
   being next up until you open another post that makes it next up again.
 - −3 for anything you've opened, including next up
 - 0 if nothing from its subscription has been opened yet, such as one you just subscribed to
-- 0 for a later part of a series when you haven't opened anything before it (see below)
+- 0 for a later part of a sequence when you haven't opened anything before it (see below)
 - 0 (off) × the **sum** over everything you opened recently of similarity × the fraction of the 24-hour window remaining since opening; each match contributes on its own, not just the strongest (see below)
 - 0 for its media type: video (YouTube, Jellyfin, NRK TV, pages with a video file), audio (podcast episodes,
   audiobook chapters and other audio files, see Podcasts and audio), image (a link straight to a picture) or article (anything else). Each has its own setting, which may be negative, to favor or hold back that type.
@@ -580,9 +584,9 @@ An empty box means no limit, which is the default (stored as the highest value, 
 subscription's page isn't limited.
 
 For YouTube, subscribing imports the channel’s public playlists in the background alongside older
-videos. Existing channels are backfilled automatically. Each playlist defines a series in its saved
-video order; a video can belong to several series. The uploads playlist is excluded for channels.
-Direct playlist subscriptions use that playlist’s order. Videos outside playlists have no series,
+videos. Existing channels are backfilled automatically. Each playlist defines a sequence in its saved
+video order; a video can belong to several sequences. The uploads playlist is excluded for channels.
+Direct playlist subscriptions use that playlist’s order. Videos outside playlists have no sequences,
 and YouTube titles are never used to infer one. Playlist membership is saved with the subscription
 and imported once, with its name; failures retry automatically. Playlists imported before their names were
 saved are imported again once.
@@ -591,17 +595,17 @@ For other feeds, a post follows another from the same subscription when their ti
 one that's 1 higher: "Making a CPU, part 2: the ALU" follows "Making a CPU, part 1", and "S01E05"
 follows "S01E04". Only the numbers are compared, not the words, and only between posts at most 10
 apart in the subscription; numbers of 1000 or more, such as years, don't count. Posts that follow
-each other make a series, whose first part is the one that follows nothing. So "part 3" is held back
+each other make a sequence, whose first part is the one that follows nothing. So "part 3" is held back
 until you've opened part 1 or 2, and after you open part 2, part 3 is next up. Jellyfin episodes
-and NRK TV episodes are in series by episode order instead, one series per season, and NRK TV's news and other dated programs have no series. Because words aren't compared, unrelated posts are
-sometimes taken for a series, such as "Q&A #2" after "Chapter 1"; the card says which post it
-thinks starts the series.
+and NRK TV episodes are in sequences by episode order instead, one sequence per season, and NRK TV's news and other dated programs have no sequences. Because words aren't compared, unrelated posts are
+sometimes taken for a sequence, such as "Q&A #2" after "Chapter 1"; the card says which post it
+thinks starts the sequence.
 
-A card names each series its post is in at the bottom, next to its subscription: a YouTube playlist by its
+A card names each sequence its post is in at the bottom, next to its subscription: a YouTube playlist by its
 name, a Jellyfin season such as "Show · Season 2", an NRK TV season such as "Sesong 2" (the show is the subscription), a book such as "#2 · Book", or posts with numbered titles
-by their first part. A series with a page of its own (the playlist on YouTube, the season in Jellyfin or on
+by their first part. A sequence with a page of its own (the playlist on YouTube, the season in Jellyfin or on
 NRK TV, the book in Audiobookshelf) links there, marked ↗; one found from titles links to its first part's
-page here, which lists the series in order.
+page here, which lists the sequence in order.
 
 How alike two items are, from 0 to 100%:
 
@@ -610,10 +614,10 @@ How alike two items are, from 0 to 100%:
   60% match therefore becomes 80%. The flat **Subscription base similarity** setting accepts
   0–100%; 0 restores the component-only calculation, and 100 makes all same-subscription posts
   fully alike. Cards show Subscription alongside the other weighted contributions.
-- **Series base:** 75% by default for posts in the same series of a subscription (see above for
-  what makes a series), used instead of the subscription base when it's higher. A measured 60%
+- **Same sequence:** 75% by default for posts in the same sequence of a subscription (see above for
+  what makes a sequence), used instead of the subscription base when it's higher. A measured 60%
   match between two episodes of a show becomes `75% + 25% × 60% = 90%`. Set it at or below the
-  subscription base to ignore series.
+  subscription base to ignore sequences.
 - **Folder:** 25% by default for posts from two different subscriptions in the same folder,
   whenever they were published and however long they are (see Folders). Below posts above it
   from other subscriptions in its folder, a post gets its own reason, such as “same folder
@@ -663,7 +667,7 @@ Ranking is computed only as far as the requested page needs, then resumed from c
 
 Each card's "Score" shows its points, such as
 `88% like “Egyptian Fractions”, opened 2 hours ago (same subscription, 12 days and 16 days old, 50% base), 91.67% penalty remaining −32.27`
-or `in a series starting “Making a CPU, part 1”, nothing before it opened −30`.
+or `in a sequence starting “Making a CPU, part 1”, nothing before it opened −30`.
 
 Change the numbers in the score panel: click "Settings" at the top of the feed. It opens
 beside the feed on a wide screen, or along the bottom on a narrow one, and stays open across reloads

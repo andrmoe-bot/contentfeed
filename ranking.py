@@ -399,7 +399,7 @@ def similarity_reason(item: dict, other: dict, metric: SimilarityMetric, first, 
     old = ("age unknown" if not dated else f"both {ages[0]} old" if ages[0] == ages[1]
            else f"{ages[0]} and {ages[1]} old")
     series = same_series(item, other) and metric.series_percent > metric.base_percent
-    details = ["same series" if series else "same subscription", old]
+    details = ["same sequence" if series else "same subscription", old]
     if metric.base(series):
         details.append(f"{points(metric.base(series))}% base")
     if metric.length_weight:
@@ -707,7 +707,7 @@ def score(item: dict, now: float, terms: dict) -> Reasons:
     if item["kind"] == "subscription" and item.get("sub_last_viewed") is None and w["new_sub_bonus"]:
         reasons.append((f"nothing opened from “{short(item['feed'])}” yet", w["new_sub_bonus"]))
     if item.get("series_first") and w["series_penalty"]:
-        reasons.append((f"in a series starting “{short(item['series_first'])}”, nothing before it opened", w["series_penalty"]))
+        reasons.append((f"in a sequence starting “{short(item['series_first'])}”, nothing before it opened", w["series_penalty"]))
     reasons.extend(_similarity_reasons(item, w))
     kind = media_type(item)
     if kind and w[f"{kind}_bonus"]:

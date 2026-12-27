@@ -338,7 +338,7 @@ function seriesRow(s) {
   }
   return el("li", { class: "series-row" }, thumb, el("div", { class: "series-text" },
     el("div", { class: "series-name" },
-      el("a", { href: `/post?url=${encodeURIComponent(s.first)}`, title: "This series in order" }, s.title),
+      el("a", { href: `/post?url=${encodeURIComponent(s.first)}`, title: "This sequence in order" }, s.title),
       s.url ? el("a", { class: "series-out", href: s.url, target: "_blank", rel: "noopener noreferrer",
         title: "Its page at the source" }, "↗") : null),
     el("div", { class: "series-meta" }, counts.filter(Boolean).join(" · "),
@@ -352,15 +352,15 @@ function renderSeriesView() {
   for (const [id, section] of sections) if (id !== "series") { section.remove(); sections.delete(id); }
   let section = sections.get("series");
   if (!section) {
-    section = el("section", { class: "post-section", id: "series", "aria-label": "Series" },
-      el("h2", {}, "Series"), el("p", { class: "section-note" }), el("div"));
+    section = el("section", { class: "post-section", id: "series", "aria-label": "Sequences" },
+      el("h2", {}, "Sequences"), el("p", { class: "section-note" }), el("div"));
     sections.set("series", section);
   }
   feedEl.append(section);
-  section.children[1].textContent = "Books, seasons, playlists and other series in this subscription, in order. "
-    + "A name opens the series in order; ↗ opens its page at the source.";
+  section.children[1].textContent = "Books, seasons, playlists and other sequences in this subscription, in order. "
+    + "Select a name to open the sequence in order. Select ↗ to open its page at the source.";
   section.children[2].replaceChildren(list.length ? el("ul", { class: "series-list" }, ...list.map(seriesRow))
-    : el("p", { class: "empty" }, query ? "No series match your search." : "This subscription has no series."));
+    : el("p", { class: "empty" }, query ? "No sequences match your search." : "This subscription has no sequences."));
 }
 
 function renderSubscription() {
@@ -379,7 +379,7 @@ function renderSubscription() {
         empty: search ? "No next up posts match your search." : "No next up posts in this subscription yet."
       }]
     : [
-        ...(nextUp.length ? [{ id: "next-up", title: "Next up", note: "Next in each series or after what you opened", items: nextUp }] : []),
+        ...(nextUp.length ? [{ id: "next-up", title: "Next up", note: "Next in each sequence or after what you opened", items: nextUp }] : []),
         ...(incomplete.length ? [{ id: "missing-details", title: `Missing details (${incomplete.length})`,
           note: "Posts without a length, an exact date or a media type, left out of the main feed until they have them", items: incomplete }] : []),
         { id: "posts", title: nextUp.length ? "All posts" : "Posts", items, empty: search ? "No posts match your search." : "No posts in this subscription yet." },
@@ -448,8 +448,8 @@ function renderPost() {
   document.getElementById("post-loading")?.remove();
   const groups = [
     { id: "post", title: "Post", items: [postData.item] },
-    ...postData.series.map((g) => ({ ...g, note: "In series order" })),
-    ...(!postData.series.length ? [{ id: "no-series", title: "Series", items: [], note: "This post is not part of a known series." }] : []),
+    ...postData.series.map((g) => ({ ...g, note: "In sequence order" })),
+    ...(!postData.series.length ? [{ id: "no-series", title: "Sequences", items: [], note: "This post is not part of a known sequence." }] : []),
     { id: "similar", title: "Similar posts", note: "Most similar first · same subscription", ...postData.similar },
   ];
   shown = [...new Map(groups.flatMap((g) => g.items).map((it) => [it.url, it])).values()];
@@ -518,7 +518,7 @@ function matchBreakdown(match) {
   const totalWeight = available.reduce((sum, c) => sum + c.weight, 0);
   const base = match.base_percent || 0;
   const components = base ? [
-    { label: match.folder ? `Same folder “${match.folder}”` : match.same_series ? "Same series" : "Same subscription", percent: 100, weight: base },
+    { label: match.folder ? `Same folder “${match.folder}”` : match.same_series ? "Same sequence" : "Same subscription", percent: 100, weight: base },
     ...match.components.map((c) => ({ ...c,
       weight: c.percent == null || !totalWeight ? 0 : (100 - base) * c.weight / totalWeight })),
   ] : match.components;
@@ -843,7 +843,7 @@ function showSubscription(data, posts = "all") {
     const stats = [
       ["Posts", sub.posts, "all"],
       ["Next up", sub.next_up, "next-up"],
-      ["Series", (data.series || []).length, "series"],
+      ["Sequences", (data.series || []).length, "series"],
       ["Missing details", sub.missing_details, "missing-details"],
       ["Opened", sub.opened], ["Unseen", sub.unseen],
       ...Object.entries(TAGS).map(([tag, name]) => [name, sub.color_counts[tag]]),
@@ -899,7 +899,7 @@ function setSubView(view) {
 function showSubView() {
   const nextUp = subData?.next_up?.length ?? 0;
   if (subData?.subscription) {
-    const view = { "next-up": " · Next up", series: " · Series" }[currentSubView] || "";
+    const view = { "next-up": " · Next up", series: " · Sequences" }[currentSubView] || "";
     document.title = `${subData.subscription.title}${view} · Content Feed`;
   }
   updateSubViewButtons(nextUp, subData?.series?.length ?? 0);
@@ -910,7 +910,7 @@ function showSubView() {
     } else if (currentSubView === "series") {
       const count = subData.series?.length ?? 0;
       document.getElementById("more").hidden = true;
-      showStatus(subData, `${count} series`);
+      showStatus(subData, `${count} ${count === 1 ? "sequence" : "sequences"}`);
     } else {
       showRanked(subData);
     }
@@ -922,7 +922,7 @@ function updateSubViewButtons(count = 0, seriesCount = 0) {
   const container = document.getElementById("subscription-views");
   if (!container) return;
   const labels = { all: "All posts", "next-up": count ? `Next up (${count})` : "Next up",
-    series: seriesCount ? `Series (${seriesCount})` : "Series" };
+    series: seriesCount ? `Sequences (${seriesCount})` : "Sequences" };
   const active = labels[currentSubView] ? currentSubView : "all";
   for (const btn of container.querySelectorAll("[data-view]")) {
     btn.className = btn.dataset.view === active ? "view-btn active" : "view-btn";
@@ -937,7 +937,7 @@ if (subscriptionPage) {
   const viewNav = el("div", { class: "bar subscription-views", id: "subscription-views" },
     el("button", { type: "button", class: "view-btn active", "data-view": "all" }, "All posts"),
     el("button", { type: "button", class: "view-btn", "data-view": "next-up" }, "Next up"),
-    el("button", { type: "button", class: "view-btn", "data-view": "series" }, "Series"));
+    el("button", { type: "button", class: "view-btn", "data-view": "series" }, "Sequences"));
   for (const btn of viewNav.querySelectorAll("[data-view]")) btn.addEventListener("click", () => setSubView(btn.dataset.view));
   feedEl.before(el("div", { class: "bar" }, el("h2", { id: "subscription-title" }, "Subscription")),
     el("div", { class: "bar", id: "subscription-info" }),
@@ -949,9 +949,9 @@ if (subscriptionPage) {
 
 if (postPage) {
   document.querySelector("h1").replaceChildren(el("a", { href: "/", class: "post-link" }, "← Content Feed"));
-  searchEl.placeholder = "Search series and similar posts";
-  searchEl.setAttribute("aria-label", "Search series and similar posts");
-  document.querySelector("#panel > .hint").textContent = "Series are in episode or playlist order. Similar posts are ordered by similarity using the settings below. Cards show scores before the main feed's adjustments for posts above them.";
+  searchEl.placeholder = "Search sequences and similar posts";
+  searchEl.setAttribute("aria-label", "Search sequences and similar posts");
+  document.querySelector("#panel > .hint").textContent = "Sequences are in episode or playlist order. Similar posts are ordered by similarity using the settings below. Cards show scores before the main feed's adjustments for posts above them.";
   feedEl.append(el("p", { role: "status", id: "post-loading" }, "Loading post…"));
 }
 loadSubscriptionCount();

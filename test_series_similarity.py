@@ -28,7 +28,7 @@ class SeriesSimilarityTests(unittest.TestCase):
         # 15 and 30 days old: 50% age similarity fills the remainder
         self.assertEqual(ranking.similarity(first, second, self.terms(), NOW)[0], 88)
         self.assertEqual(ranking.similarity(first, other, self.terms(), NOW)[0], 75)
-        self.assertIn('same series', ranking.similarity(first, second, self.terms(), NOW)[1])
+        self.assertIn('same sequence', ranking.similarity(first, second, self.terms(), NOW)[1])
         self.assertIn('same subscription', ranking.similarity(first, other, self.terms(), NOW)[1])
 
     def test_series_base_never_lowers_the_subscription_base(self):
