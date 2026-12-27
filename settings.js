@@ -147,21 +147,6 @@ const inRange = (key, v) => Number.isFinite(v) && v >= limits[key].min && v <= l
 const controls = {};
 const groupEls = {};
 
-// The group headings' fold state stays as you left it, in this browser.
-function groupOpen(group) {
-  try {
-    const stored = JSON.parse(localStorage.getItem("settingsGroups") || "{}");
-    if (group.id in stored) return stored[group.id];
-  } catch {}
-  return !!group.open;
-}
-function rememberGroup(id, open) {
-  try {
-    const stored = JSON.parse(localStorage.getItem("settingsGroups") || "{}");
-    localStorage.setItem("settingsGroups", JSON.stringify({ ...stored, [id]: open }));
-  } catch {}
-}
-
 // A number box's value: a blank post limit means no limit (the maximum).
 function boxValue(box, key, blankIsMax) {
   if (box.value.trim() === "") return blankIsMax ? limits[key].max : NaN;
@@ -213,6 +198,22 @@ function settingRow({ key, label, before, after, extra, hint, blankIsMax }) {
     el("p", { class: "hint" }, hint ? `${hint} ` : "", def));
 }
 
+function rememberGroup(id, open) {
+  try {
+    const stored = JSON.parse(localStorage.getItem("settingsGroups") || "{}");
+    localStorage.setItem("settingsGroups", JSON.stringify({ ...stored, [id]: open }));
+  } catch {}
+}
+
+// The group headings' fold state stays as you left it, in this browser.
+function groupOpen(group) {
+  try {
+    const stored = JSON.parse(localStorage.getItem("settingsGroups") || "{}");
+    if (group.id in stored) return stored[group.id];
+  } catch {}
+  return !!group.open;
+}
+
 function buildSettings() {
   document.getElementById("settings").replaceChildren(...GROUPS.map((group) => {
     const count = el("span", { class: "changed" });
@@ -255,11 +256,6 @@ function showSettings(w) {
 // Which settings are shown: those that added points when the page loaded, and those you added.
 const shownTerms = new Set();
 const contributes = (key, w) => (key === "post_limit" ? w[key] < limits[key].max : w[key] !== 0);
-function hideUnusedTerms(w) {
-  for (const { key, measure } of SETTINGS) if (!measure && contributes(key, w)) shownTerms.add(key);
-  showTerms();
-}
-
 function showTerms() {
   const similarity = shownTerms.has("similar_penalty") || shownTerms.has("above_similarity_penalty");
   for (const { key, measure } of SETTINGS) {
@@ -348,6 +344,11 @@ async function loadSettings() {
   showMode(data);
 }
 
+function hideUnusedTerms(w) {
+  for (const { key, measure } of SETTINGS) if (!measure && contributes(key, w)) shownTerms.add(key);
+  showTerms();
+}
+
 // Show the active mode's settings, from /api/settings or /api/modes. Settings that add no points in
 // this mode are hidden again, as each mode uses different ones.
 function showMode(data) {
@@ -368,6 +369,16 @@ function showMode(data) {
 // to move it up or down. The one in effect is ticked; while you've picked another, the calendar's is
 // marked, and picking it follows the calendar again.
 const modeListEl = document.getElementById("mode-list");
+
+// Moving a mode changes which wins when several could be on, so the feed may change too. The focus
+// stays on the button you pressed, or the other one when that's gone (at the top or bottom).
+async function moveMode(name, to, dir) {
+  await modeRequest({ move: name, to });
+  const other = dir === "up" ? "down" : "up";
+  const find = (d) => [...modeListEl.querySelectorAll("button.move")].find((b) => b.dataset.move === name && b.dataset.dir === d && !b.disabled);
+  (find(dir) || find(other))?.focus();
+}
+
 function showModeBar() {
   const row = (name, extra = []) => {
     const radio = el("input", { type: "radio", name: "mode", value: name });
@@ -444,15 +455,6 @@ document.getElementById("mode-add").addEventListener("click", () => {
   const name = prompt(`Name of the new mode. It starts with ${from}. You choose below when the calendar turns it on.`);
   if (name !== null && name.trim()) modeRequest({ add: name.trim(), copy_from: mode.name });
 });
-
-// Moving a mode changes which wins when several could be on, so the feed may change too. The focus
-// stays on the button you pressed, or the other one when that's gone (at the top or bottom).
-async function moveMode(name, to, dir) {
-  await modeRequest({ move: name, to });
-  const other = dir === "up" ? "down" : "up";
-  const find = (d) => [...modeListEl.querySelectorAll("button.move")].find((b) => b.dataset.move === name && b.dataset.dir === d && !b.disabled);
-  (find(dir) || find(other))?.focus();
-}
 
 // Each toggle is saved when you tick or untick it. It may turn the mode on or off, so the feed is
 // shown again.

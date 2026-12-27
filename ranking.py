@@ -372,6 +372,14 @@ def similarity_group(item: dict[str, Any]) -> tuple[str, str]:
     return ("sub", item["sub"])
 
 
+def recent_folder_candidates(it: dict[str, Any], recent_by_folder: RecentIndex) -> list[RecentView]:
+    """The indexed items of other subscriptions in the item's folder."""
+    folder = recent_by_folder and it.get("folder")
+    if not folder or it.get("calendar_kind"):
+        return []
+    return [entry for entry in recent_by_folder.get(folder, ()) if entry[0].get("sub") != it.get("sub")]
+
+
 def explain_similarities(visible: list[dict[str, Any]], source: list[dict[str, Any]], terms: dict[str, Any], now: float) -> list[dict[str, Any]]:
     """Enrich only displayed cards, keeping pair details out of the ranking cache."""
     by_url = {item["url"]: item for item in source}
@@ -470,14 +478,6 @@ def recent_folder_index(recent_by_sub: RecentIndex) -> RecentIndex:
             if entry[0].get("folder") and not entry[0].get("calendar_kind"):
                 by_folder.setdefault(entry[0]["folder"], []).append(entry)
     return by_folder
-
-
-def recent_folder_candidates(it: dict[str, Any], recent_by_folder: RecentIndex) -> list[RecentView]:
-    """The indexed items of other subscriptions in the item's folder."""
-    folder = recent_by_folder and it.get("folder")
-    if not folder or it.get("calendar_kind"):
-        return []
-    return [entry for entry in recent_by_folder.get(folder, ()) if entry[0].get("sub") != it.get("sub")]
 
 
 def folder_matches_for(entries: Iterable[RecentView], sub: str | None, alike: int) -> FolderMatch:

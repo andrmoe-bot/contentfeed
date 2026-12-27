@@ -309,6 +309,38 @@ function showViewState(art, item) {
   old.replaceWith(details);
 }
 
+function renderPost() {
+  if (!postData) return;
+  document.getElementById("post-loading")?.remove();
+  const groups = [
+    { id: "post", title: "Post", items: [postData.item] },
+    ...postData.sequences.map((g) => ({ ...g, note: "In sequence order" })),
+    ...(!postData.sequences.length ? [{ id: "no-sequence", title: "Sequences", items: [], note: "This post is not part of a known sequence." }] : []),
+    { id: "similar", title: "Similar posts", note: "Most similar first · same subscription", ...postData.similar },
+  ];
+  shown = [...new Map(groups.flatMap((g) => g.items).map((it) => [it.url, it])).values()];
+  const ids = new Set(groups.map((g) => g.id));
+  for (const [id, section] of sections) if (!ids.has(id)) { section.remove(); sections.delete(id); }
+  for (const group of groups) {
+    let section = sections.get(group.id);
+    if (!section) {
+      section = el("section", { class: "post-section", id: group.id, "aria-label": group.title },
+        el("h2", {}, group.title), el("p", { class: "section-note" }), el("div", { class: "post-section" }));
+      sections.set(group.id, section);
+      feedEl.insertBefore(section, group.id === "similar" ? null : sections.get("similar") || null);
+    }
+    const heading = section.querySelector("h2");
+    if (group.url) heading.replaceChildren(el("a", { href: group.url, target: "_blank", rel: "noopener noreferrer" }, `${group.title} ↗`));
+    else heading.textContent = group.title;
+    section.children[1].textContent = group.note || "";
+    section.children[1].hidden = !group.note;
+    const container = section.children[2];
+    renderList(container, group.items, group.id);
+    if (!group.items.length) container.replaceChildren(...(group.id === "similar" ? [el("p", { class: "section-note" }, "No similar posts found with the current similarity settings.")] : []));
+  }
+  for (const [id, c] of cards) if (!ids.has(c.prefix)) cards.delete(id);
+}
+
 function render() {
   if (postPage) return renderPost();
   if (subscriptionPage) return renderSubscription();
@@ -431,38 +463,6 @@ function renderList(container, list, prefix) {
   for (let i = at + 1, prev = nodes[at]; i < nodes.length; prev = nodes[i++]) {
     if (prev.nextSibling !== nodes[i]) container.insertBefore(nodes[i], prev.nextSibling);
   }
-}
-
-function renderPost() {
-  if (!postData) return;
-  document.getElementById("post-loading")?.remove();
-  const groups = [
-    { id: "post", title: "Post", items: [postData.item] },
-    ...postData.sequences.map((g) => ({ ...g, note: "In sequence order" })),
-    ...(!postData.sequences.length ? [{ id: "no-sequence", title: "Sequences", items: [], note: "This post is not part of a known sequence." }] : []),
-    { id: "similar", title: "Similar posts", note: "Most similar first · same subscription", ...postData.similar },
-  ];
-  shown = [...new Map(groups.flatMap((g) => g.items).map((it) => [it.url, it])).values()];
-  const ids = new Set(groups.map((g) => g.id));
-  for (const [id, section] of sections) if (!ids.has(id)) { section.remove(); sections.delete(id); }
-  for (const group of groups) {
-    let section = sections.get(group.id);
-    if (!section) {
-      section = el("section", { class: "post-section", id: group.id, "aria-label": group.title },
-        el("h2", {}, group.title), el("p", { class: "section-note" }), el("div", { class: "post-section" }));
-      sections.set(group.id, section);
-      feedEl.insertBefore(section, group.id === "similar" ? null : sections.get("similar") || null);
-    }
-    const heading = section.querySelector("h2");
-    if (group.url) heading.replaceChildren(el("a", { href: group.url, target: "_blank", rel: "noopener noreferrer" }, `${group.title} ↗`));
-    else heading.textContent = group.title;
-    section.children[1].textContent = group.note || "";
-    section.children[1].hidden = !group.note;
-    const container = section.children[2];
-    renderList(container, group.items, group.id);
-    if (!group.items.length) container.replaceChildren(...(group.id === "similar" ? [el("p", { class: "section-note" }, "No similar posts found with the current similarity settings.")] : []));
-  }
-  for (const [id, c] of cards) if (!ids.has(c.prefix)) cards.delete(id);
 }
 
 const fmtPoints = (n) => (n > 0 ? "+" : n < 0 ? "−" : "±") + Math.round(Math.abs(n) * 100) / 100;
@@ -871,11 +871,6 @@ document.getElementById("more").addEventListener("click", (e) => {
   load({ more: true }).finally(() => { e.target.disabled = false; });
 });
 
-async function loadSubscriptionCount() {
-  const { ok, data } = await api("/api/subscriptions");
-  if (ok) document.getElementById("subs-link").textContent = `Subscriptions (${data.subscriptions.length})`;
-}
-
 function setSubView(view) {
   currentSubView = view;
   const url = new URL(location.href);
@@ -944,5 +939,11 @@ if (postPage) {
   document.querySelector("#panel > .hint").textContent = "Sequences are in episode or playlist order. Similar posts are ordered by similarity using the settings below. Cards show scores before the main feed's adjustments for posts above them.";
   feedEl.append(el("p", { role: "status", id: "post-loading" }, "Loading post…"));
 }
+
+async function loadSubscriptionCount() {
+  const { ok, data } = await api("/api/subscriptions");
+  if (ok) document.getElementById("subs-link").textContent = `Subscriptions (${data.subscriptions.length})`;
+}
+
 loadSubscriptionCount();
 loadSettings().catch(() => panelSay("Couldn't load the settings.", true)).finally(load);

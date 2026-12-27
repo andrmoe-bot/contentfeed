@@ -181,6 +181,13 @@ def _request(url: str, method: str = "GET", body: bytes | None = None, headers: 
         raise CalDAVError(f"couldn't fetch calendar {url}: {e}") from e
 
 
+def _parse_calendar_data(body: bytes, resource_url: str) -> dict[str, Any]:
+    try:
+        return parse_calendar_data(body, resource_url)
+    except ICalendarError as e:
+        raise CalDAVError(str(e)) from e
+
+
 def fetch(url: str, login: object = None) -> dict[str, Any]:
     """Fetch an .ics URL or calendar collection using optional service-side Basic credentials."""
     clean_url, auth = _url_and_auth(url, login)
@@ -256,13 +263,6 @@ def version(url: str, login: object = None) -> str | None:
     the server doesn't report one. A quick request that answers within CHECK_TIMEOUT or fails."""
     clean_url, auth = _url_and_auth(url, login)
     return _version_of(_propfind(clean_url, VERSION_PROPS, auth, timeout=CHECK_TIMEOUT, paced=False))
-
-
-def _parse_calendar_data(body: bytes, resource_url: str) -> dict[str, Any]:
-    try:
-        return parse_calendar_data(body, resource_url)
-    except ICalendarError as e:
-        raise CalDAVError(str(e)) from e
 
 
 class CalDAVSource(Source):
