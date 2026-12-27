@@ -10,7 +10,7 @@ import feeds
 import pages
 import ranking
 import server
-import test_content_length
+from . import test_content_length
 
 
 def ts(*args):

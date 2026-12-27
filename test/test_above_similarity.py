@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import ranking
-from test_ranking import item, NOW, TERMS_ON
+from .test_ranking import item, NOW, TERMS_ON
 
 
 def reference_similarity(first, second, terms, now=NOW):

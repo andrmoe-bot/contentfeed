@@ -5,7 +5,7 @@ import threading
 from unittest.mock import patch
 
 import server
-from test_server import REAL_SCHEDULE, ServerCase
+from .test_server import REAL_SCHEDULE, ServerCase
 
 DAY = 1_772_712_000
 

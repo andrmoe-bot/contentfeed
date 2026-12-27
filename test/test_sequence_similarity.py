@@ -6,8 +6,8 @@ import unittest
 
 import ranking
 import sequences
-from test_above_similarity import reference_similarity, greedy_reference
-from test_ranking import item, brute_force, NOW
+from .test_above_similarity import reference_similarity, greedy_reference
+from .test_ranking import item, brute_force, NOW
 
 
 def post(url, sub='feed', sequence_ids=(), **extra):

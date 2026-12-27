@@ -1,7 +1,7 @@
 import unittest
 
 import ranking
-from test_ranking import NOW, item, TERMS_ON
+from .test_ranking import NOW, item, TERMS_ON
 
 
 class CalendarScoringTests(unittest.TestCase):

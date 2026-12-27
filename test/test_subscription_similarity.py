@@ -3,8 +3,8 @@ import random
 import unittest
 
 import ranking
-from test_ranking import NOW, item, TERMS_ON
-from test_above_similarity import greedy_reference
+from .test_ranking import NOW, item, TERMS_ON
+from .test_above_similarity import greedy_reference
 
 
 class SubscriptionSimilarityTests(unittest.TestCase):

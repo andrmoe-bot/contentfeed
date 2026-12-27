@@ -9,8 +9,8 @@ from unittest.mock import patch
 import icalendar_parser
 import ranking
 import server
-from test_caldav import calendar_data
-from test_ranking import NOW, item
+from .test_caldav import calendar_data
+from .test_ranking import NOW, item
 
 OWN = dict(ranking.DEFAULT_TERMS)  # a mode's default settings
 

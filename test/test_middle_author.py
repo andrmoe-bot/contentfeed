@@ -5,7 +5,7 @@ import authors
 import feeds
 import ranking
 import scholar
-from test_authors import PROFILE
+from .test_authors import PROFILE
 
 NOW = 2_000_000
 TERMS = dict(ranking.DEFAULT_TERMS, middle_author_points=-1000)

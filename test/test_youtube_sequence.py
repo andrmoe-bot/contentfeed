@@ -212,7 +212,7 @@ class ParserEdgeTests(unittest.TestCase):
         fetch.assert_not_called()
 
 
-import test_server as server_tests
+from . import test_server as server_tests
 
 
 class PlaylistIntegrationTests(server_tests.FeedCacheTests):

@@ -9,7 +9,7 @@ import server
 from content_length import duration_minutes, page_minutes, youtube_minutes
 from feeds import MetaParser, parse
 import ranking
-from test_ranking import item, NOW
+from .test_ranking import item, NOW
 
 
 class ContentLengthTests(unittest.TestCase):

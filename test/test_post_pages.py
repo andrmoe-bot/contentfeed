@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import ranking
 import server
-from test_ranking import OLD_POINTS
+from .test_ranking import OLD_POINTS
 
 
 class PostPageTests(unittest.TestCase):

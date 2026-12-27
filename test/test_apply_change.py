@@ -6,7 +6,7 @@ import urllib.error
 from unittest.mock import patch
 
 import server
-from test_server import ServerCase
+from .test_server import ServerCase
 
 
 class ApplyChangeTests(ServerCase):

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import ranking
 import server
-from test_ranking import NOW, item
+from .test_ranking import NOW, item
 
 # These tests use a 30-minute lead time (the default is 0).
 LEAD_30 = dict(ranking.DEFAULT_TERMS, event_lead_minutes=30)

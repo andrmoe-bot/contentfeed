@@ -7,7 +7,7 @@ import nb
 import ranking
 import server
 from feeds import FeedError
-from test_server import ServerCase
+from .test_server import ServerCase
 
 RSS = """<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>

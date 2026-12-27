@@ -4,7 +4,7 @@ import unittest
 from unittest import mock
 
 import server
-import test_content_length
+from . import test_content_length
 
 PAGE = "https://blog.example/posts/1"
 DAY = 1_772_712_000  # 2026-03-05T12:00:00Z

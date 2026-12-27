@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 import server
-from test_server import ServerCase
+from .test_server import ServerCase
 
 YEAR = 365 * 86400
 

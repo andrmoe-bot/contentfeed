@@ -2,7 +2,7 @@ import unittest
 
 import feeds
 import ranking
-from test_ranking import item
+from .test_ranking import item
 
 
 class YoutubeAgeTests(unittest.TestCase):

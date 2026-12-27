@@ -6,7 +6,7 @@ import unittest
 
 import ranking
 import server
-from test_server import ServerCase
+from .test_server import ServerCase
 
 
 class UndatedPostTests(ServerCase):

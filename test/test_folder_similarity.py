@@ -8,9 +8,9 @@ from unittest.mock import patch
 
 import ranking
 import server
-from test_ranking import NOW, TERMS_ON, brute_force, item
-from test_above_similarity import reference_similarity
-from test_server import ServerCase
+from .test_ranking import NOW, TERMS_ON, brute_force, item
+from .test_above_similarity import reference_similarity
+from .test_server import ServerCase
 
 
 def post(url, sub, folder=None, date=NOW, age=None, **extra):
