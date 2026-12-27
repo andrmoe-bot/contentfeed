@@ -108,7 +108,3 @@ class JellyfinSeasonTests(unittest.TestCase):
         self.assertEqual(sorted(g["title"] for g in groups), ["Show · Season 1", "Show · Season 2"])
         season1 = next(g for g in groups if g["id"] == "s1")
         self.assertEqual(season1["prev"], {posts[1]["url"]: posts[0]})
-
-
-if __name__ == "__main__":
-    unittest.main()

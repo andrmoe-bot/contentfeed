@@ -116,7 +116,3 @@ class ListingTests(unittest.TestCase):
                   'sequence_url': 'https://tv.example/s2'} for i in (2, 1)]
         self.assertEqual(sequences.listing({'title': 'Show', 'items': posts})['e2'],
                          [{'id': 'sequence:s2', 'title': 'Show · Season 2', 'url': 'https://tv.example/s2', 'first': 'e1'}])
-
-
-if __name__ == '__main__':
-    unittest.main()

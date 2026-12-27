@@ -130,7 +130,3 @@ class ScholarSourceTests(unittest.TestCase):
     def test_scholar_posts_are_never_enriched_from_their_page(self):
         post = {"url": url("old"), "scholar": True, "date_approx": True, "kind": "subscription"}
         self.assertIsNone(server.enrichment_key(post, {}, set(), NOW))
-
-
-if __name__ == "__main__":
-    unittest.main()

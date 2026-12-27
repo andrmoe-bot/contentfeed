@@ -186,10 +186,6 @@ class AudioPageTests(unittest.TestCase):
         return parser.links
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class VideoPagePostTests(unittest.TestCase):
     def test_a_post_whose_page_plays_a_video_file_gets_no_reading_time(self):
         url = "https://stortinget.example/videoarkiv/?msid=311"

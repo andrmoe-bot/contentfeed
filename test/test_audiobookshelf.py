@@ -170,7 +170,3 @@ class RelayTests(unittest.TestCase):
         post = server.subscriptions["sub"]["items"][0]
         self.assertEqual(server.known_source(SERVER + "/item/b1", {"items": [post]}), "audiobookshelf")
         self.assertFalse(server.missing_details({**post, "estimated_minutes": None}))
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -144,7 +144,3 @@ class LiveCalendarTests(unittest.TestCase):
         del server.subscriptions[CAL]["version"]  # an .ics read reports no version field
         with patch.object(server.caldav, "version", side_effect=AssertionError("not a collection")):
             server.feed("score")
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -47,7 +47,3 @@ class SourceTableTests(unittest.TestCase):
             server.read_source(url, None, False)
         self.assertEqual([c.args for c in fetch.call_args_list],
                          [(url, {"https://blog.example/1": 5}), (url,)])
-
-
-if __name__ == "__main__":
-    unittest.main()

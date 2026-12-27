@@ -64,7 +64,3 @@ class SequenceSummaryTests(unittest.TestCase):
 
     def test_no_sequence(self):
         self.assertEqual(self.summary([{"url": "x", "title": "Bread", "published": 1}]), [])
-
-
-if __name__ == "__main__":
-    unittest.main()

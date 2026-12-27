@@ -97,7 +97,3 @@ class MediaTypeCountsTest(unittest.TestCase):
 
     def test_no_posts(self):
         self.assertEqual(server.media_type_counts([]), [])
-
-
-if __name__ == "__main__":
-    unittest.main()

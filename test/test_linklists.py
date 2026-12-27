@@ -176,7 +176,3 @@ class NbTests(unittest.TestCase):
         post = server.resolve({"source": "list"}, {"url": "https://www.nb.no/items/x", "title": "Radio"},
                               {"title": "Radio", "media": "audio"})
         self.assertEqual(ranking.media_type(post), "audio")
-
-
-if __name__ == "__main__":
-    unittest.main()

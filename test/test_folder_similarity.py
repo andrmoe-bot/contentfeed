@@ -211,10 +211,6 @@ class FolderSimilarityTests(unittest.TestCase):
         self.assertEqual(ranking.TERM_LIMITS["similar_folder_percent"], {"min": 0, "max": 100, "integer": False})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 NASA, ESA, HN, XKCD = ("https://nasa.example/feed", "https://esa.example/feed",
                        "https://hn.example/feed", "https://xkcd.example/feed")
 

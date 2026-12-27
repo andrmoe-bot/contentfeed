@@ -611,7 +611,3 @@ class NextModeChangeTests(unittest.TestCase):
             mode = server.settings()["mode"]
         self.assertEqual((mode["name"], mode["next"]), (None, "Work"))
         self.assertAlmostEqual(mode["until"], time.time() + 600, delta=5)
-
-
-if __name__ == "__main__":
-    unittest.main()

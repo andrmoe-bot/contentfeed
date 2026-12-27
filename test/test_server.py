@@ -351,9 +351,6 @@ class FeedCacheTests(ServerCase):
         self.assertEqual((result['total'], result['waiting']), (20, 20))
         self.assertEqual(len(server.schedule.call_args_list), 20)
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class LengthEnrichmentTests(ServerCase):
     """Fetching the lengths of posts shown on a subscription's page, which lists the posts missing them."""
@@ -562,6 +559,14 @@ class MissingDetailsTests(ServerCase):
 class SiteQueueTests(unittest.TestCase):
     def test_each_site_works_through_its_own_jobs_in_order(self):
         done, gate = [], threading.Event()
+        finished = {site: threading.Event() for site in ("slow", "fast")}
+        work_through = server.work_through
+
+        def run_site(site):
+            try:
+                work_through(site)
+            finally:
+                finished[site].set()
 
         @server.job("test:")
         def work(arg):
@@ -569,20 +574,20 @@ class SiteQueueTests(unittest.TestCase):
                 gate.wait(5)
             done.append(arg)
 
-        with patch.object(server, "pending", set()), patch.object(server, "site_queues", {}):
-            for arg, site in (("slow-1", "slow"), ("slow-2", "slow"), ("fast-1", "fast")):
-                self.assertTrue(server.submit_once(work, arg, site=site))
-            self.assertFalse(server.submit_once(work, "slow-2", site="slow"))  # already queued
-            for _ in range(100):
-                if "fast-1" in done:
-                    break
-                time.sleep(0.01)
-            self.assertEqual(done, ["fast-1"])  # not held up by the slow site
-            gate.set()
-            for _ in range(100):
-                if len(done) == 3 and not server.site_queues:
-                    break
-                time.sleep(0.01)
+        with (patch.object(server, "pending", set()), patch.object(server, "site_queues", {}),
+              patch.object(server, "work_through", run_site)):
+            submitted_sites = set()
+            try:
+                for arg, site in (("slow-1", "slow"), ("slow-2", "slow"), ("fast-1", "fast")):
+                    self.assertTrue(server.submit_once(work, arg, site=site))
+                    submitted_sites.add(site)
+                self.assertFalse(server.submit_once(work, "slow-2", site="slow"))  # already queued
+                self.assertTrue(finished["fast"].wait(2), "fast site did not finish while slow site was blocked")
+                self.assertEqual(done, ["fast-1"])
+            finally:
+                gate.set()
+                for site in submitted_sites:
+                    finished[site].wait(2)
             self.assertEqual(done, ["fast-1", "slow-1", "slow-2"])
             self.assertEqual((server.pending, server.site_queues), (set(), {}))
 

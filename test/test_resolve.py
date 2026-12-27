@@ -44,7 +44,3 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(server.resolve({"source": "page"}, post, PAGE)["estimated_minutes"], 6)
         self.assertEqual(server.resolve({"page": True}, post, PAGE)["estimated_minutes"], 6)  # a feed that's gone
         self.assertEqual(server.resolve({"source": "feed"}, post, PAGE)["estimated_minutes"], 1)
-
-
-if __name__ == "__main__":
-    unittest.main()

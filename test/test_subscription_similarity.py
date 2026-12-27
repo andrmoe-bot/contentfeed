@@ -78,7 +78,3 @@ class SubscriptionSimilarityTests(unittest.TestCase):
                            similar_length_weight=rng.choice([0, 1, 2]))
             with self.subTest(seed=seed):
                 self.assertEqual(ranking.rank('score', posts, NOW, terms), greedy_reference(posts, terms))
-
-
-if __name__ == '__main__':
-    unittest.main()

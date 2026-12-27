@@ -236,7 +236,3 @@ class ModeChangeServerTests(unittest.TestCase):
         status = server.subscription_status()[0]
         self.assertEqual(status["posts"], 2)
         self.assertEqual(status["unseen"], 2)
-
-
-if __name__ == "__main__":
-    unittest.main()

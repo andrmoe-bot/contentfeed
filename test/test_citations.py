@@ -204,7 +204,3 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(via[other["url"]], [("cites", "Attention")])
         self.assertEqual(via["https://example.com/post"], [])
         self.assertTrue(server.matches_search(next(it for it in items if it["url"] == other["url"]), "attention"))
-
-
-if __name__ == "__main__":
-    unittest.main()

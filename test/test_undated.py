@@ -2,7 +2,6 @@
 server.missing_details); first_seen, once used as its date, is gone."""
 
 import time
-import unittest
 
 import ranking
 import server
@@ -67,7 +66,3 @@ class FirstSeenTests(ServerCase):
         self.assertTrue(server.migrate_first_seen())
         self.assertNotIn("first_seen", server.subscriptions[self.url]["items"][0])
         self.assertFalse(server.migrate_first_seen())
-
-
-if __name__ == "__main__":
-    unittest.main()

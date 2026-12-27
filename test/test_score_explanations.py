@@ -65,7 +65,3 @@ class ScoreExplanationTests(unittest.TestCase):
         result = ranking.similarity_breakdown(post, post, ranking.DEFAULT_TERMS, NOW)
         self.assertTrue(result['self'])
         self.assertEqual(result['percent'], 100)
-
-
-if __name__ == '__main__':
-    unittest.main()

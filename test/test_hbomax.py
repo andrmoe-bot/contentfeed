@@ -100,7 +100,3 @@ class HboMaxTests(unittest.TestCase):
         self.assertEqual(len(feed["items"]), 1)
         self.assertEqual(feed["items"][0]["title"], "Example Film")
         self.assertEqual(feed["items"][0]["description"], "A description.")
-
-
-if __name__ == "__main__":
-    unittest.main()

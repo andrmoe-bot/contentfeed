@@ -157,7 +157,3 @@ class OutboundTests(unittest.TestCase):
     def _request(host="same.test"):
         with outbound.urlopen(f"https://{host}/") as response:
             response.read()
-
-
-if __name__ == "__main__":
-    unittest.main()

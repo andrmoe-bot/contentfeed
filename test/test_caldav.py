@@ -402,7 +402,3 @@ class CalendarFetchTests(unittest.TestCase):
                 caldav.fetch("https://example.test/feed")
         with self.assertRaises(caldav.CalDAVError):
             caldav.fetch("file:///tmp/calendar.ics")
-
-
-if __name__ == "__main__":
-    unittest.main()

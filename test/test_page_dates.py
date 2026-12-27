@@ -61,7 +61,3 @@ class SubPostDateTests(unittest.TestCase):
             post = server.sub_post({"source": "feed"}, {"url": PAGE, "published": None, "date_approx": True})
         self.assertIsNone(post["published"])
         self.assertTrue(post["date_approx"])
-
-
-if __name__ == "__main__":
-    unittest.main()

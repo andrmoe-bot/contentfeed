@@ -102,7 +102,3 @@ class SourceTests(unittest.TestCase):
                                                      "abcDEF12AAAJ"), {}, NOW)
         self.assertEqual((posts[0]["authors"], posts[0]["authors_cut"]), (["B Other", "A Researcher", "C Third"], True))
         self.assertEqual((posts[1]["authors"], posts[1]["authors_cut"]), (["A Researcher"], False))
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -19,7 +19,3 @@ class NrkSeasonTests(unittest.TestCase):
         post = nrk.post("dagsrevyen", "202410", {"prfId": "NNFA1"}, None)
         self.assertTrue(post["no_sequence"])
         self.assertNotIn("sequence", post)
-
-
-if __name__ == "__main__":
-    unittest.main()

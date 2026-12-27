@@ -80,7 +80,3 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(self.ran, ["a"])
         with server.lock:
             self.assertEqual(batch.progress(), (1, 3))
-
-
-if __name__ == "__main__":
-    unittest.main()

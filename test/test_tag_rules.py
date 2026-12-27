@@ -1,5 +1,4 @@
 import time
-import unittest
 from unittest.mock import patch
 
 import server
@@ -140,7 +139,3 @@ class TagRuleTests(ServerCase):
             with self.subTest(posts=posts, color=color):
                 self.assertEqual(self.untag(posts, color)[1], 400)
         self.assertEqual(self.untag([], url="https://elsewhere.example/feed")[1], 404)
-
-
-if __name__ == "__main__":
-    unittest.main()

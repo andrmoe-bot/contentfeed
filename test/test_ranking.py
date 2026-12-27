@@ -349,7 +349,3 @@ class NormalizedSimilarityTests(unittest.TestCase):
                               self.terms(seen_bonus=0, above_similarity_penalty=0))
         self.assertEqual([(it['url'], it['score']) for it in ranked],
                          [('different', -2), ('same', -20), ('anchor', -40)])
-
-
-if __name__ == "__main__":
-    unittest.main()

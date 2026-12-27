@@ -80,7 +80,3 @@ class CalendarScoringTests(unittest.TestCase):
         explained = ranking.explain_similarities(ranked, ranked, terms, NOW)
         explained_penalized = next(it for it in explained if it["score"] == -15)
         self.assertEqual([match["title"] for match in explained_penalized["above_matches"]], ["first"])
-
-
-if __name__ == "__main__":
-    unittest.main()
