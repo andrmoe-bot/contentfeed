@@ -263,6 +263,20 @@ def item_link(entry: ET.Element) -> str:
     return ""
 
 
+def item_image(entry: ET.Element) -> str | None:
+    for el in entry.iter():
+        name = local(el.tag)
+        if name == "thumbnail" and el.get("url"):  # media:thumbnail
+            return el.get("url")
+        if name == "content" and el.get("url") and (el.get("medium") == "image" or el.get("type", "").startswith("image/")):
+            return el.get("url")  # media:content
+        if name == "enclosure" and el.get("type", "").startswith("image/"):
+            return el.get("url")
+        if name == "image" and el.get("href"):  # itunes:image
+            return el.get("href")
+    return None
+
+
 # Audio files, by their extension: also where the file's name is followed by an id, as in /talk.mp3/f5f4914e-…
 AUDIO_FILE = re.compile(r"\.(mp3|m4a|aac|oga|ogg|opus|wav|flac)(/[^/]*)?$", re.I)
 
@@ -278,20 +292,6 @@ def item_audio(entry: ET.Element) -> str | None:
         if name in ("enclosure", "content") and url and (
                 kind.startswith("audio/") or el.get("medium") == "audio" or (not kind and is_audio_url(url))):
             return url
-    return None
-
-
-def item_image(entry: ET.Element) -> str | None:
-    for el in entry.iter():
-        name = local(el.tag)
-        if name == "thumbnail" and el.get("url"):  # media:thumbnail
-            return el.get("url")
-        if name == "content" and el.get("url") and (el.get("medium") == "image" or el.get("type", "").startswith("image/")):
-            return el.get("url")  # media:content
-        if name == "enclosure" and el.get("type", "").startswith("image/"):
-            return el.get("url")
-        if name == "image" and el.get("href"):  # itunes:image
-            return el.get("href")
     return None
 
 

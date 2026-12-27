@@ -86,6 +86,16 @@ async function setColor(item, color) {
   load();
 }
 
+function colorDots(item) {
+  return el("span", { class: "dots", role: "group", "aria-label": "Tag" }, ...Object.keys(TAGS).map((color) => {
+    const dot = el("button", { type: "button", class: `dot ${color}`, "data-tag": color, "aria-pressed": String(item.color === color) },
+      el("span", { class: "dot-points", "aria-hidden": "true" }));
+    labelDot(dot);
+    dot.addEventListener("click", () => setColor(item, color));
+    return dot;
+  }));
+}
+
 // A next up post's card has a button to stop it being next up. It's next up again only if you open
 // another post that makes it so.
 async function notNextUp(item) {
@@ -94,6 +104,13 @@ async function notNextUp(item) {
   for (const c of cards.values()) if (c.url === item.url) showViewState(c.el, item);
   await post("/api/not-next-up", { url: item.url }).catch(() => {});
   load();
+}
+
+function notNextUpButton(item) {
+  if (!item.next_after) return null;
+  const button = el("button", { type: "button", class: "not-next-up", title: `Stop showing this as next up after “${item.next_after}”` }, "Not next up");
+  button.addEventListener("click", () => notNextUp(item));
+  return button;
 }
 
 // Rebuilding the playing card replaces its player with the play button, which stops playback.
@@ -135,44 +152,6 @@ function alertSound() {
       osc.stop(t + 0.28);
     }
   } catch {}
-}
-
-// A page with a video file, such as an episode on a site without YouTube: the same, playing the file itself.
-function pageVideo(item) {
-  const img = el("img", { class: "media", loading: "lazy", alt: "", src: item.image });
-  const btn = el("button", { class: "play", type: "button", "aria-label": `Play ${item.title}` }, img);
-  img.onerror = () => btn.remove();
-  btn.addEventListener("click", () => {
-    activatePlayer(item, btn);
-    const video = el("video", { class: "media", controls: "", autoplay: "", playsinline: "", src: item.video });
-    video.addEventListener("error", () => video.replaceWith(el("div", { class: "media unplayable" }, "Couldn't play this here.",
-      el("a", { href: item.url, target: "_blank", rel: "noopener noreferrer" }, "Open its page"))));
-    btn.replaceWith(video);
-    opened(item);
-  });
-  return btn;
-}
-
-// Audio, such as a podcast episode or a recording on an archive's page: the player, under the picture if
-// there is one. It loads nothing until you press play, which counts as opening the item.
-function audioPlayer(item) {
-  const audio = el("audio", { class: "audio", controls: "", preload: "none", src: item.audio });
-  const box = el("div", { class: "audio-box" });
-  if (item.image) {
-    const img = el("img", { class: "media", loading: "lazy", alt: "", src: item.image });
-    img.onerror = () => img.remove();
-    box.append(img);
-  }
-  box.append(audio);
-  audio.addEventListener("play", () => {
-    if (playingCard !== box.closest("article")) {
-      activatePlayer(item, box);
-      opened(item);
-    }
-  });
-  audio.addEventListener("error", () => audio.replaceWith(el("div", { class: "unplayable" }, "Couldn't play this here.",
-    el("a", { href: item.audio, target: "_blank", rel: "noopener noreferrer" }, "Open the audio file"))));
-  return box;
 }
 
 // YouTube: show the thumbnail and only load the player when clicked, so a feed full of videos stays fast.
@@ -217,6 +196,44 @@ function jellyfinVideo(item) {
     }
   });
   return btn;
+}
+
+// A page with a video file, such as an episode on a site without YouTube: the same, playing the file itself.
+function pageVideo(item) {
+  const img = el("img", { class: "media", loading: "lazy", alt: "", src: item.image });
+  const btn = el("button", { class: "play", type: "button", "aria-label": `Play ${item.title}` }, img);
+  img.onerror = () => btn.remove();
+  btn.addEventListener("click", () => {
+    activatePlayer(item, btn);
+    const video = el("video", { class: "media", controls: "", autoplay: "", playsinline: "", src: item.video });
+    video.addEventListener("error", () => video.replaceWith(el("div", { class: "media unplayable" }, "Couldn't play this here.",
+      el("a", { href: item.url, target: "_blank", rel: "noopener noreferrer" }, "Open its page"))));
+    btn.replaceWith(video);
+    opened(item);
+  });
+  return btn;
+}
+
+// Audio, such as a podcast episode or a recording on an archive's page: the player, under the picture if
+// there is one. It loads nothing until you press play, which counts as opening the item.
+function audioPlayer(item) {
+  const audio = el("audio", { class: "audio", controls: "", preload: "none", src: item.audio });
+  const box = el("div", { class: "audio-box" });
+  if (item.image) {
+    const img = el("img", { class: "media", loading: "lazy", alt: "", src: item.image });
+    img.onerror = () => img.remove();
+    box.append(img);
+  }
+  box.append(audio);
+  audio.addEventListener("play", () => {
+    if (playingCard !== box.closest("article")) {
+      activatePlayer(item, box);
+      opened(item);
+    }
+  });
+  audio.addEventListener("error", () => audio.replaceWith(el("div", { class: "unplayable" }, "Couldn't play this here.",
+    el("a", { href: item.audio, target: "_blank", rel: "noopener noreferrer" }, "Open the audio file"))));
+  return box;
 }
 
 function card(item) {
@@ -275,23 +292,6 @@ function card(item) {
     item.related_percent != null ? el("span", {}, `${item.related_percent}% similar`) : null);
   art.append(why(item), el("div", { class: "card-foot" }, links, el("div", { class: "viewed" })));
   return art;
-}
-
-function colorDots(item) {
-  return el("span", { class: "dots", role: "group", "aria-label": "Tag" }, ...Object.keys(TAGS).map((color) => {
-    const dot = el("button", { type: "button", class: `dot ${color}`, "data-tag": color, "aria-pressed": String(item.color === color) },
-      el("span", { class: "dot-points", "aria-hidden": "true" }));
-    labelDot(dot);
-    dot.addEventListener("click", () => setColor(item, color));
-    return dot;
-  }));
-}
-
-function notNextUpButton(item) {
-  if (!item.next_after) return null;
-  const button = el("button", { type: "button", class: "not-next-up", title: `Stop showing this as next up after “${item.next_after}”` }, "Not next up");
-  button.addEventListener("click", () => notNextUp(item));
-  return button;
 }
 
 // The score, color and last-viewed line change without rebuilding the card, so a playing video keeps playing.
@@ -602,23 +602,41 @@ function why(item) {
 let loading = null;
 let queued = null;
 
-function showFeed(data, more = false) {
-  items = more ? appendNew(items, data.items) : data.items;
-  render();
-  if (!items.length) feedEl.replaceChildren(el("p", {}, searchEl.value.trim() ? "No posts match your search." : data.mode && !data.mode.name && data.post_limit === 0 ? "No mode is on, so the feed is empty. Pick one in Settings to use it until the calendar next changes the mode, or choose there when the calendar turns one on." : data.post_limit === 0 && data.total ? `The post limit is 0${data.mode?.name ? ` in ${data.mode.name} mode` : ""}, so the feed is empty. Change it in Settings.` : data.waiting ? "No posts with their details fetched yet. Reload once they are." : "No posts in your feed yet."));
-  showRanked(data);
+function load(how = {}) {
+  if (loading) {
+    queued = { reorder: queued?.reorder || how.reorder, more: queued?.more || how.more };
+    return loading;
+  }
+  loading = fetchFeed(how).finally(() => {
+    loading = null;
+    if (queued) {
+      const next = queued;
+      queued = null;
+      load(next);
+    }
+  });
+  return loading;
 }
 
-function showPost(data) {
-  postData = data;
-  document.title = `${data.item.title || "Post"} · Content Feed`;
-  render();
-  showStatus(data, "");
-  const remaining = Math.max(0, data.similar.total - data.similar.items.length,
-    ...data.sequences.map((g) => g.total - g.items.length));
-  const more = document.getElementById("more");
-  more.hidden = !remaining;
-  more.textContent = "Show more related posts";
+// How long until the next check of the feed: soon while fetches are under way, else every 30 seconds,
+// but always just after the calendar next changes the mode (including turning one on when none is).
+function pollDelay(data) {
+  if (!data) return 30000;
+  const base = data.pending ? 1500 : 30000;
+  const until = data.mode?.until - Date.now() / 1000;
+  return until > 0 ? Math.min(base, until * 1000 + 500) : base;
+}
+
+let lastData = null;  // the last feed response
+let enrichOnLoad = true;
+let shownTag = null;  // the ETag of the feed as shown: the server answers "not modified" if it's still the same
+let checkTag = null;  // the ETag of the last answer, for checks
+let firstLoad = true;
+let shownMode;  // the mode the feed shown was ranked for (null: none); undefined until the first feed
+
+// A mode change you made in the panel, which the next feed shows without stopping playback or the alert.
+function modeChosen(name) {
+  shownMode = name ?? null;
 }
 
 async function fetchFeed({ reorder = false, more = false } = {}) {
@@ -683,43 +701,6 @@ async function fetchFeed({ reorder = false, more = false } = {}) {
     if (subscriptionPage && !subData) feedEl.replaceChildren(el("p", { role: "status", id: "post-loading" }, error.message || "Couldn't load this subscription."));
     pollTimer = setTimeout(load, 5000);
   }
-}
-
-function load(how = {}) {
-  if (loading) {
-    queued = { reorder: queued?.reorder || how.reorder, more: queued?.more || how.more };
-    return loading;
-  }
-  loading = fetchFeed(how).finally(() => {
-    loading = null;
-    if (queued) {
-      const next = queued;
-      queued = null;
-      load(next);
-    }
-  });
-  return loading;
-}
-
-// How long until the next check of the feed: soon while fetches are under way, else every 30 seconds,
-// but always just after the calendar next changes the mode (including turning one on when none is).
-function pollDelay(data) {
-  if (!data) return 30000;
-  const base = data.pending ? 1500 : 30000;
-  const until = data.mode?.until - Date.now() / 1000;
-  return until > 0 ? Math.min(base, until * 1000 + 500) : base;
-}
-
-let lastData = null;  // the last feed response
-let enrichOnLoad = true;
-let shownTag = null;  // the ETag of the feed as shown: the server answers "not modified" if it's still the same
-let checkTag = null;  // the ETag of the last answer, for checks
-let firstLoad = true;
-let shownMode;  // the mode the feed shown was ranked for (null: none); undefined until the first feed
-
-// A mode change you made in the panel, which the next feed shows without stopping playback or the alert.
-function modeChosen(name) {
-  shownMode = name ?? null;
 }
 
 // A check's answer: the cards shown take the newest score, tag and viewed time of their item, in
@@ -798,6 +779,25 @@ function showRanked(data) {
   more.textContent = `Show ${Math.min(PAGE, data.total - items.length)} more (${data.total - items.length} not shown)`;
   showStatus(data, `${data.total > items.length ? `top ${items.length} of ${data.total}` : data.total} items${limited && data.mode?.name !== null ? " (post limit)" : ""} · ranked by ${data.ranker}`);
   rankerNote(data.ranker);
+}
+
+function showFeed(data, more = false) {
+  items = more ? appendNew(items, data.items) : data.items;
+  render();
+  if (!items.length) feedEl.replaceChildren(el("p", {}, searchEl.value.trim() ? "No posts match your search." : data.mode && !data.mode.name && data.post_limit === 0 ? "No mode is on, so the feed is empty. Pick one in Settings to use it until the calendar next changes the mode, or choose there when the calendar turns one on." : data.post_limit === 0 && data.total ? `The post limit is 0${data.mode?.name ? ` in ${data.mode.name} mode` : ""}, so the feed is empty. Change it in Settings.` : data.waiting ? "No posts with their details fetched yet. Reload once they are." : "No posts in your feed yet."));
+  showRanked(data);
+}
+
+function showPost(data) {
+  postData = data;
+  document.title = `${data.item.title || "Post"} · Content Feed`;
+  render();
+  showStatus(data, "");
+  const remaining = Math.max(0, data.similar.total - data.similar.items.length,
+    ...data.sequences.map((g) => g.total - g.items.length));
+  const more = document.getElementById("more");
+  more.hidden = !remaining;
+  more.textContent = "Show more related posts";
 }
 
 // posts is "all" to show the subscription's posts in their new order, "more" to add the ones not

@@ -41,36 +41,6 @@ function sorted(list) {
   return [...list].sort(by);
 }
 
-function removeFolder(folder) {
-  const n = subs.filter((s) => s.folder === folder).length;
-  const what = n ? `Its ${n} subscription${n === 1 ? "" : "s"} will stay, in no folder.` : "It's empty.";
-  if (!confirm(`Delete the folder ${folder}? ${what}`)) return;
-  folderAction({ remove: folder }, `Deleted the folder ${folder}.`);
-}
-
-function folderSection(folder, list, q) {
-  const key = folder ?? "";
-  const count = `${list.length}${q ? " matching" : ""}`;
-  const summary = el("summary", {},
-    el("span", { class: "folder-name" }, folder ?? "No folder"),
-    el("span", { class: "folder-count" }, count));
-  if (folder !== null) {
-    const rename = el("button", { type: "button", title: `Rename ${folder}` }, "Rename");
-    const remove = el("button", { type: "button", class: "danger", title: `Delete ${folder}` }, "Delete");
-    // Buttons inside the summary mustn't also fold it up.
-    rename.addEventListener("click", (e) => { e.preventDefault(); renameFolder(folder); });
-    remove.addEventListener("click", (e) => { e.preventDefault(); removeFolder(folder); });
-    summary.append(el("span", { class: "folder-actions" }, rename, remove));
-  }
-  const details = el("details", { class: "folder" }, summary,
-    list.length ? el("div", { class: "folder-items" }, ...list.map(row))
-      : el("div", { class: "folder-empty" }, "Nothing in this folder yet. Choose it in a subscription's Folder menu to move it here."));
-  // While searching, every folder with a match is open, and that isn't remembered.
-  details.open = Boolean(q) || opened().has(key);
-  details.addEventListener("toggle", () => { if (!q) setOpened(key, details.open); });
-  return details;
-}
-
 function render() {
   const q = filterEl.value.trim().toLowerCase();
   const shown = sorted(subs).filter((s) => !q || [s.title, s.url, s.feed_url || "", s.folder || ""].some((v) => v.toLowerCase().includes(q)));
@@ -110,6 +80,29 @@ function setOpened(key, isOpen) {
   try { localStorage.setItem(OPENED_KEY, JSON.stringify([...keys])); } catch { /* private browsing */ }
 }
 
+function folderSection(folder, list, q) {
+  const key = folder ?? "";
+  const count = `${list.length}${q ? " matching" : ""}`;
+  const summary = el("summary", {},
+    el("span", { class: "folder-name" }, folder ?? "No folder"),
+    el("span", { class: "folder-count" }, count));
+  if (folder !== null) {
+    const rename = el("button", { type: "button", title: `Rename ${folder}` }, "Rename");
+    const remove = el("button", { type: "button", class: "danger", title: `Delete ${folder}` }, "Delete");
+    // Buttons inside the summary mustn't also fold it up.
+    rename.addEventListener("click", (e) => { e.preventDefault(); renameFolder(folder); });
+    remove.addEventListener("click", (e) => { e.preventDefault(); removeFolder(folder); });
+    summary.append(el("span", { class: "folder-actions" }, rename, remove));
+  }
+  const details = el("details", { class: "folder" }, summary,
+    list.length ? el("div", { class: "folder-items" }, ...list.map(row))
+      : el("div", { class: "folder-empty" }, "Nothing in this folder yet. Choose it in a subscription's Folder menu to move it here."));
+  // While searching, every folder with a match is open, and that isn't remembered.
+  details.open = Boolean(q) || opened().has(key);
+  details.addEventListener("toggle", () => { if (!q) setOpened(key, details.open); });
+  return details;
+}
+
 async function folderAction(body, done) {
   const { ok, data } = await api("/api/folders", body);
   say(ok ? done : `Couldn't change the folder: ${data.error || "unknown error"}`, !ok);
@@ -125,6 +118,13 @@ async function renameFolder(folder) {
     setOpened(to, true);
     render();
   }
+}
+
+function removeFolder(folder) {
+  const n = subs.filter((s) => s.folder === folder).length;
+  const what = n ? `Its ${n} subscription${n === 1 ? "" : "s"} will stay, in no folder.` : "It's empty.";
+  if (!confirm(`Delete the folder ${folder}? ${what}`)) return;
+  folderAction({ remove: folder }, `Deleted the folder ${folder}.`);
 }
 
 document.getElementById("new-folder").addEventListener("submit", async (e) => {

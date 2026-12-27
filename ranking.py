@@ -498,6 +498,65 @@ def folder_matches_for(entries: Iterable[RecentView], sub: str | None, alike: in
     return total, matches, best
 
 
+def similar_to_recent(items: list[dict[str, Any]], now: float, terms: dict[str, Any]) -> None:
+    """Set each item's "similar" to the strongest match after linear recency decay, as
+    {title, hours (since opened), percent, strength, why, total, matches}, or None if all
+    strengths are zero. Strength is similarity percent times the fraction of similar_hours
+    remaining; total and matches sum that strength over every match, and the similar_penalty
+    is based on the sum, not on the strongest match alone."""
+    for it in items:
+        it["similar"] = None
+    window = terms["similar_hours"]
+    folder_alike = folder_percent(terms)
+    if not terms["similar_penalty"] or not window or not (similarity_enabled(terms) or folder_alike):
+        return
+    metric = metric_for(terms)
+    recent_by_sub = recent_view_index(items, now, window)
+    recent_by_folder = recent_folder_index(recent_by_sub) if folder_alike else {}
+    # Folders alone (every other measure off) match only across subscriptions.
+    own = similarity_enabled(terms)
+    if not own and not recent_by_folder:
+        return
+    by_subscription: dict[tuple[str, str | None], FolderMatch] = {}
+    for it in items:
+        best = None
+        total = 0.0
+        matches = 0
+        first = known_minutes(it)
+        first_age = age(it, now)
+        first_sequence = sequence_of(it)
+        if recent_by_folder and (folder := it.get("folder")) and not it.get("calendar_kind"):
+            # Folder matches depend only on the subscription, so they're summed once for each.
+            key = (folder, it.get("sub"))
+            if key not in by_subscription:
+                by_subscription[key] = folder_matches_for(recent_by_folder.get(folder, ()), it.get("sub"), folder_alike)
+            total, matches, strongest = by_subscription[key]
+            if strongest:
+                best = dict(strongest)
+        for other, hours, remaining, second, second_sequence in (recent_candidates(it, recent_by_sub)
+                                                                if own else ()):
+            itself = it["url"] == other["url"]
+            percent = 100 if itself else metric.percent(first_age, first, age(other, now), second,
+                                                        not first_sequence.isdisjoint(second_sequence))
+            strength = percent * remaining
+            if strength:
+                total += strength
+                matches += 1
+                if not best or strength > best["strength"] or (strength == best["strength"] and itself):
+                    # Delay explanation strings until the strongest match is known.
+                    best = {"title": other["title"], "hours": hours, "percent": percent, "strength": strength,
+                            "other": other, "minutes": second}
+        if best:
+            other, second = best.pop("other"), best.pop("minutes")
+            best["url"] = other["url"]
+            best["why"] = ("itself" if it["url"] == other["url"]
+                           else f"same folder “{it['folder']}”" if other.get("sub") != it.get("sub")
+                           else similarity_reason(it, other, metric, first, second, now))
+            best["total"] = total
+            best["matches"] = matches
+        it["similar"] = best
+
+
 # Sequence: a post follows another from the same subscription when their titles have the same numbers
 # except one, which is 1 higher, such as "Making a CPU, part 2" after "Making a CPU, part 1", or
 # "S01E05" after "S01E04". Only the numbers are compared, not the words around them, and only between
@@ -697,65 +756,6 @@ class RankedItems:
             while len(self.items) < min(limit, self.total):
                 self.items.append(next(self.iterator))
             return self.items[:limit]
-
-
-def similar_to_recent(items: list[dict[str, Any]], now: float, terms: dict[str, Any]) -> None:
-    """Set each item's "similar" to the strongest match after linear recency decay, as
-    {title, hours (since opened), percent, strength, why, total, matches}, or None if all
-    strengths are zero. Strength is similarity percent times the fraction of similar_hours
-    remaining; total and matches sum that strength over every match, and the similar_penalty
-    is based on the sum, not on the strongest match alone."""
-    for it in items:
-        it["similar"] = None
-    window = terms["similar_hours"]
-    folder_alike = folder_percent(terms)
-    if not terms["similar_penalty"] or not window or not (similarity_enabled(terms) or folder_alike):
-        return
-    metric = metric_for(terms)
-    recent_by_sub = recent_view_index(items, now, window)
-    recent_by_folder = recent_folder_index(recent_by_sub) if folder_alike else {}
-    # Folders alone (every other measure off) match only across subscriptions.
-    own = similarity_enabled(terms)
-    if not own and not recent_by_folder:
-        return
-    by_subscription: dict[tuple[str, str | None], FolderMatch] = {}
-    for it in items:
-        best = None
-        total = 0.0
-        matches = 0
-        first = known_minutes(it)
-        first_age = age(it, now)
-        first_sequence = sequence_of(it)
-        if recent_by_folder and (folder := it.get("folder")) and not it.get("calendar_kind"):
-            # Folder matches depend only on the subscription, so they're summed once for each.
-            key = (folder, it.get("sub"))
-            if key not in by_subscription:
-                by_subscription[key] = folder_matches_for(recent_by_folder.get(folder, ()), it.get("sub"), folder_alike)
-            total, matches, strongest = by_subscription[key]
-            if strongest:
-                best = dict(strongest)
-        for other, hours, remaining, second, second_sequence in (recent_candidates(it, recent_by_sub)
-                                                                if own else ()):
-            itself = it["url"] == other["url"]
-            percent = 100 if itself else metric.percent(first_age, first, age(other, now), second,
-                                                        not first_sequence.isdisjoint(second_sequence))
-            strength = percent * remaining
-            if strength:
-                total += strength
-                matches += 1
-                if not best or strength > best["strength"] or (strength == best["strength"] and itself):
-                    # Delay explanation strings until the strongest match is known.
-                    best = {"title": other["title"], "hours": hours, "percent": percent, "strength": strength,
-                            "other": other, "minutes": second}
-        if best:
-            other, second = best.pop("other"), best.pop("minutes")
-            best["url"] = other["url"]
-            best["why"] = ("itself" if it["url"] == other["url"]
-                           else f"same folder “{it['folder']}”" if other.get("sub") != it.get("sub")
-                           else similarity_reason(it, other, metric, first, second, now))
-            best["total"] = total
-            best["matches"] = matches
-        it["similar"] = best
 
 
 @overload

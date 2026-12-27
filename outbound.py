@@ -111,6 +111,19 @@ def _ordinal(n: int) -> str:
     return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
+def _retry_after(value: str | None) -> float:
+    """Seconds to wait from a Retry-After header, given as seconds or as a date; 0 if there's none."""
+    if not value:
+        return 0
+    try:
+        return max(0, min(RETRY_AFTER_MAX, float(value)))
+    except ValueError:
+        try:
+            return max(0, min(RETRY_AFTER_MAX, (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()))
+        except (TypeError, ValueError, OverflowError):
+            return 0
+
+
 def _failure(error: Exception) -> bool:
     """Whether an error means the host is limiting us or can't answer now, so it should be left alone a
     while: one of BACKOFF_STATUSES, a timeout or a connection that failed. Other HTTP errors, such as
@@ -126,19 +139,6 @@ def _open(request: str | urllib.request.Request, timeout: float,
     if redirect_handler is None:
         return cast(Response, urllib.request.urlopen(request, timeout=timeout))
     return cast(Response, urllib.request.build_opener(redirect_handler).open(request, timeout=timeout))
-
-
-def _retry_after(value: str | None) -> float:
-    """Seconds to wait from a Retry-After header, given as seconds or as a date; 0 if there's none."""
-    if not value:
-        return 0
-    try:
-        return max(0, min(RETRY_AFTER_MAX, float(value)))
-    except ValueError:
-        try:
-            return max(0, min(RETRY_AFTER_MAX, (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()))
-        except (TypeError, ValueError, OverflowError):
-            return 0
 
 
 def urlopen(request: str | urllib.request.Request, timeout: float = 10, *,

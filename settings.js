@@ -198,6 +198,36 @@ function settingRow({ key, label, before, after, extra, hint, blankIsMax }) {
     el("p", { class: "hint" }, hint ? `${hint} ` : "", def));
 }
 
+function rememberGroup(id, open) {
+  try {
+    const stored = JSON.parse(localStorage.getItem("settingsGroups") || "{}");
+    localStorage.setItem("settingsGroups", JSON.stringify({ ...stored, [id]: open }));
+  } catch {}
+}
+
+// The group headings' fold state stays as you left it, in this browser.
+function groupOpen(group) {
+  try {
+    const stored = JSON.parse(localStorage.getItem("settingsGroups") || "{}");
+    if (group.id in stored) return stored[group.id];
+  } catch {}
+  return !!group.open;
+}
+
+function buildSettings() {
+  document.getElementById("settings").replaceChildren(...GROUPS.map((group) => {
+    const count = el("span", { class: "changed" });
+    const details = el("details", { class: "group" },
+      el("summary", {}, group.title, count),
+      ...(group.hint ? [el("p", { class: "hint group-hint" }, group.hint)] : []),
+      ...SETTINGS.filter((s) => s.group === group.id).map(settingRow));
+    details.open = groupOpen(group);
+    details.addEventListener("toggle", () => rememberGroup(group.id, details.open));
+    groupEls[group.id] = { details, count };
+    return details;
+  }));
+}
+
 // One "Add a setting" list below the groups, with the hidden settings under their groups' names.
 // Picking one shows it, opens its group and puts the cursor in its box.
 const addSetting = document.getElementById("add-setting");
@@ -298,36 +328,6 @@ function rankerNote(ranker) {
   if (ranker === rankerShown) return;
   rankerShown = ranker;
   if (ranker !== "score") panelSay(`The feed is ranked by ${ranker}, which doesn't use the score terms.`);
-}
-
-// The group headings' fold state stays as you left it, in this browser.
-function groupOpen(group) {
-  try {
-    const stored = JSON.parse(localStorage.getItem("settingsGroups") || "{}");
-    if (group.id in stored) return stored[group.id];
-  } catch {}
-  return !!group.open;
-}
-
-function rememberGroup(id, open) {
-  try {
-    const stored = JSON.parse(localStorage.getItem("settingsGroups") || "{}");
-    localStorage.setItem("settingsGroups", JSON.stringify({ ...stored, [id]: open }));
-  } catch {}
-}
-
-function buildSettings() {
-  document.getElementById("settings").replaceChildren(...GROUPS.map((group) => {
-    const count = el("span", { class: "changed" });
-    const details = el("details", { class: "group" },
-      el("summary", {}, group.title, count),
-      ...(group.hint ? [el("p", { class: "hint group-hint" }, group.hint)] : []),
-      ...SETTINGS.filter((s) => s.group === group.id).map(settingRow));
-    details.open = groupOpen(group);
-    details.addEventListener("toggle", () => rememberGroup(group.id, details.open));
-    groupEls[group.id] = { details, count };
-    return details;
-  }));
 }
 
 async function loadSettings() {
