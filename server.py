@@ -218,9 +218,7 @@ def fetch_page_metadata(url: str, item: dict) -> None:
         with feeds.open_url(url, "text/html,*/*", pages.audio_range_headers(url)) as resp:
             ctype = resp.headers.get_content_type()
             final_url = resp.geturl()
-            if ctype.startswith("image/"):
-                item["image"] = final_url
-            elif ctype.startswith("audio/"):
+            if ctype.startswith("audio/"):
                 pages.read_audio_metadata(resp, final_url, item)
             elif "html" in ctype:
                 charset = resp.headers.get_content_charset() or "utf-8"
@@ -1394,7 +1392,7 @@ def set_color(url: str, color: str) -> bool:
 TAG_RULE_FIELDS = {"age": "number", "length": "number", "title": "text", "description": "text",
                    "address": "text", "type": "type"}
 TAG_RULE_OPS = {"number": ("over", "under"), "text": ("contains", "lacks"), "type": ("is", "isnt")}
-POST_TYPES = ("video", "audio", "image", "article")  # as ranking.media_type gives them
+POST_TYPES = ("video", "audio", "article")  # as ranking.media_type gives them
 
 
 def tag_rule(body: dict) -> dict | str:
@@ -2057,6 +2055,8 @@ def resolve(s: dict, post: dict, page: dict) -> dict:
     for field in ("description", "image", "audio"):
         if page.get(field) and not post.get(field):
             out[field] = page[field]
+    if out.get("image") == post["url"]:
+        out.pop("image")
     if page.get("title") and post.get("title") in (None, "", post["url"]):
         out["title"] = page["title"]
     if page.get("published") and (not post.get("published") or post.get("date_approx")):

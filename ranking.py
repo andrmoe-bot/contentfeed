@@ -92,7 +92,6 @@ DEFAULT_TERMS = {
     "youtube_shorts_bonus": 0,
     "video_bonus": 0,  # for each media type (see media_type); below 0 is a penalty
     "audio_bonus": 0,
-    "image_bonus": 0,
     "article_bonus": 0,
     "length_per_minute": 0,  # signed points per minute away from the target length
     "length_target_minutes": 0,  # target runtime or reading time; 0 preserves the original linear score
@@ -104,7 +103,7 @@ TERMS = dict(DEFAULT_TERMS)
 # Every scoring coefficient is signed; windows, similarity parameters and counts are not.
 SIGNED = {
     "next_up_bonus", "seen_bonus", "new_sub_bonus", "sequence_penalty", "similar_penalty",
-    "above_similarity_penalty", "green_points", "white_points", "red_points", "video_bonus", "image_bonus",
+    "above_similarity_penalty", "green_points", "white_points", "red_points", "video_bonus",
     "audio_bonus", "article_bonus", "youtube_shorts_bonus", "length_per_minute", "age_per_year",
     "task_deadline_bonus", "task_bonus", "task_priority_bonus", "past_mode_change_per_minute",
 }
@@ -571,7 +570,7 @@ def title_sequence(posts: list[dict]) -> dict[str, dict]:
 
 def media_type(item: dict) -> str | None:
     """"video" for YouTube, Jellyfin, NRK TV and pages with a video file, "audio" for podcast episodes and
-    other audio files, "image" for a link straight to a picture, otherwise "article". A recording with no
+    other audio files, otherwise "article". A recording with no
     file to play here, such as a radio programme at the National Library, says which it is in "media".
     An article only once something has checked: reading the post's page, or the source, says in "media"
     what recording it is, None for none (see server.fetch_metadata). Until then a post without any of the
@@ -600,11 +599,9 @@ def media_type_reason(item: dict) -> tuple[str | None, str]:
     domain = item.get("domain") or urlparse(item["url"]).netloc
     if domain.lower().removeprefix("www.") == "tv.nrk.no":
         return "video", "on NRK TV (tv.nrk.no)"
-    if item.get("image") and item.get("image") == item["url"]:
-        return "image", "a link straight to a picture"
     if "media" not in item:
         return None, "nothing has checked yet whether it's a recording"
-    return "article", "checked, and it isn't a recording or a picture"
+    return "article", "checked, and it isn't a recording"
 
 
 def ranker(name: str, spread: bool = False):

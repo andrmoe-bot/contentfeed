@@ -39,8 +39,6 @@ const SETTINGS = [
     hint: "Added on top of Video." },
   { group: "kind", key: "audio_bonus", label: "Audio", after: "points",
     hint: "Podcast episodes and other audio files." },
-  { group: "kind", key: "image_bonus", label: "Image", after: "points",
-    hint: "Links straight to a picture." },
   { group: "kind", key: "article_bonus", label: "Article", after: "points",
     hint: "Everything else." },
   { group: "kind", key: "length_per_minute", label: "Length", after: "points per minute from",
