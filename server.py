@@ -41,7 +41,7 @@ import nb
 import nrk
 import hbomax
 import pages
-from content_length import mp3_minutes, mp4_minutes, page_minutes, youtube_minutes
+from content_length import page_minutes
 
 import ranking
 import sequences
@@ -183,158 +183,58 @@ def line_url(line: str) -> str | None:
     return url if urlparse(url).scheme in ("http", "https") or linklists.name_of(url) else None
 
 
-MP3_FILE = re.compile(r"\.mp3(/[^/]*)?$", re.I)  # as feeds.AUDIO_FILE, for files served with another type
-AUDIO_HEAD_BYTES = 65536  # enough for an MP3's tags, unless they hold a large picture, and its first frame
-VIDEO_FILE_TYPES = ("video/mp4", "video/quicktime", "video/x-m4v", "application/octet-stream")
-
-
-MP4_FILE = re.compile(r"\.(mp4|m4v|mov)$", re.I)
-
-
-def page_video_file(parser: feeds.MetaParser, page_url: str) -> str | None:
-    """The address of the video file a page plays: its <video>'s, or its og:video where that is an MP4
-    file rather than a player to embed."""
-    if parser.video and not parser.video.startswith("blob:"):
-        url = urljoin(page_url, parser.video)
-    else:
-        m = parser.meta
-        url = urljoin(page_url, m.get("og:video:secure_url") or m.get("og:video:url") or m.get("og:video") or "")
-        if not MP4_FILE.search(urlparse(url).path):
-            return None
-    return url if urlparse(url).scheme in ("http", "https") else None
-
-
-def video_file_minutes(url: str) -> float | None:
-    """A video file's length from its MP4 header, read in a few small ranges rather than downloaded.
-    None if the address isn't such a file, or its server won't send parts of it."""
-    def read(start: int, length: int) -> bytes:
-        with feeds.open_url(url, "video/*", {"Range": f"bytes={start}-{start + length - 1}"}) as resp:
-            if resp.headers.get_content_type() not in VIDEO_FILE_TYPES or (start and resp.status != 206):
-                return b""
-            return resp.read(length)
-    try:
-        return mp4_minutes(read)
-    except (OSError, ValueError):
-        return None
-
-
-def file_size(resp) -> int:
-    """A file's whole size from a response to a range of it, or to all of it: 0 if not given."""
-    total = (resp.headers.get("Content-Range") or "").rpartition("/")[2]
-    return int(total) if total.isdigit() else int(resp.headers.get("Content-Length") or 0)
-
-
-def json_ld_audio(blocks: list[str]) -> str | None:
-    """The audio file in a page's JSON-LD: an AudioObject's contentUrl, or that of a PodcastEpisode's or
-    RadioEpisode's associatedMedia."""
-    def find(obj, of_episode=False):
-        if isinstance(obj, list):
-            return next(filter(None, (find(value, of_episode) for value in obj)), None)
-        if not isinstance(obj, dict):
-            return None
-        kinds = obj.get("@type")
-        kinds = set(kinds) if isinstance(kinds, list) else {kinds}
-        if ("AudioObject" in kinds or of_episode) and isinstance(obj.get("contentUrl"), str):
-            return obj["contentUrl"]
-        episode = bool(kinds & {"PodcastEpisode", "RadioEpisode"})
-        return next(filter(None, (find(value, episode and key == "associatedMedia") for key, value in obj.items())),
-                    None)
-    for block in blocks:
-        try:
-            if url := find(json.loads(block)):
-                return url
-        except (ValueError, TypeError):
-            pass
-    return None
-
-
-def page_audio_file(parser: feeds.MetaParser, page_url: str) -> str | None:
-    """The address of the audio file a page plays: its og:audio, its <audio>'s, or its JSON-LD's (see
-    json_ld_audio)."""
-    m = parser.meta
-    for found in (m.get("og:audio:secure_url") or m.get("og:audio:url") or m.get("og:audio"), parser.audio,
-                  json_ld_audio(parser.json_ld)):
-        url = urljoin(page_url, found) if found and not found.startswith("blob:") else ""
-        if urlparse(url).scheme in ("http", "https"):
-            return url
-    return None
-
-
-def audio_file_minutes(url: str) -> float | None:
-    """An audio file's length from its header, read in a few small ranges rather than downloaded: an MP3's
-    (see mp3_minutes) or an M4A's (see mp4_minutes). None if it's neither, or can't be read."""
-    size = 0
-
-    def read(start: int, length: int) -> bytes:
-        nonlocal size
-        with feeds.open_url(url, "audio/*", {"Range": f"bytes={start}-{start + length - 1}"}) as resp:
-            ctype = resp.headers.get_content_type()
-            if not (ctype.startswith("audio/") or ctype in VIDEO_FILE_TYPES) or (start and resp.status != 206):
-                return b""
-            size = size or file_size(resp)
-            return resp.read(length)
-    try:
-        head = read(0, AUDIO_HEAD_BYTES)
-        if head[4:8] == b"ftyp":
-            return mp4_minutes(read)
-        return mp3_minutes(head, size) or None
-    except (OSError, ValueError):
-        return None
-
-
 # Answers that say a page is no longer there, rather than that fetching it failed (see fetch_metadata)
 GONE_STATUSES = (404, 410)
 
 
 def fetch_metadata(url: str) -> dict:
     item = {"url": url, "domain": urlparse(url).netloc.removeprefix("www."), "fetched": time.time(), "length_version": 1}
-    yt = feeds.youtube_id(url)
-    if yt:
-        item["youtube"] = yt
-        item["image"] = f"https://i.ytimg.com/vi/{yt}/hqdefault.jpg"
-    if nb.item_id(url):  # nb.no's pages are built by JavaScript, so read its API instead
-        try:
-            item.update(nb.details(url), icon="https://www.nb.no/favicon.ico")
-        except Exception as e:
-            item["error"] = str(e)[:200]
-        item["title"] = (item.get("title") or url)[:300]
-        item["description"] = (item.get("description") or "")[:500]
-        return item
-    # Only an audio file's first bytes are read, for the length in its header.
-    headers = {"Range": f"bytes=0-{AUDIO_HEAD_BYTES - 1}"} if feeds.is_audio_url(url) else None
+    if (details := nb.fetch_metadata(url)) is not None:
+        item.update(details)
+    else:
+        fetch_page_metadata(url, item)
+    item["title"] = (item.get("title") or url)[:300]
+    item["description"] = (item.get("description") or "")[:500]
+    return item
+
+
+def fetch_page_metadata(url: str, item: dict) -> None:
+    watch_page = feeds.watch_page_defaults(url)
+    item.update(watch_page)
     try:
-        with feeds.open_url(url, "text/html,*/*", headers) as resp:
+        with feeds.open_url(url, "text/html,*/*", pages.audio_range_headers(url)) as resp:
             ctype = resp.headers.get_content_type()
             final_url = resp.geturl()
             if ctype.startswith("image/"):
                 item["image"] = final_url
             elif ctype.startswith("audio/"):
-                item["audio"] = final_url
-                if ctype in ("audio/mpeg", "audio/mp3") or MP3_FILE.search(urlparse(final_url).path):
-                    item["estimated_minutes"] = mp3_minutes(resp.read(AUDIO_HEAD_BYTES), file_size(resp))
+                pages.read_audio_metadata(resp, final_url, item)
             elif "html" in ctype:
                 charset = resp.headers.get_content_charset() or "utf-8"
                 parser = feeds.MetaParser()
-                html = resp.read(feeds.MAX_WATCH_PAGE_BYTES if yt else MAX_BYTES).decode(charset, errors="replace")
+                if watch_page:
+                    html, minutes = feeds.read_watch_page(resp, charset)
+                else:
+                    html, minutes = resp.read(MAX_BYTES).decode(charset, errors="replace"), None
                 parser.feed(html)
                 m = parser.meta
                 # A page with a video file but no length for it, such as stortinget.no's archive, gives
                 # the file's own length, not the time to read the page's text.
-                video_file = page_video_file(parser, final_url) if not yt else None
-                video = bool(yt) or item["domain"] == "tv.nrk.no"
+                video_file = pages.page_video_file(parser, final_url) if not watch_page else None
+                video = bool(watch_page) or nrk.is_video_page(url)
                 # A podcast episode's page, the only place left to find its audio once it has dropped off
                 # its feed, gives the audio's length too, never the time to read its show notes.
-                audio_file = page_audio_file(parser, final_url) if not (video or video_file) else None
-                item["estimated_minutes"] = (youtube_minutes(html) if yt else None) or page_minutes(
+                audio_file = pages.page_audio_file(parser, final_url) if not (video or video_file) else None
+                item["estimated_minutes"] = minutes or page_minutes(
                     parser, video=video or bool(video_file) or bool(audio_file))
                 # If the file's length can't be read either, the length stays empty rather than the time to
                 # read the page's text, which for a page that is mostly a player would rank it first.
                 if video_file and not item["estimated_minutes"]:
-                    if minutes := video_file_minutes(video_file):
+                    if minutes := pages.video_file_minutes(video_file):
                         item["estimated_minutes"], item["media"] = minutes, "video"
                 if audio_file:
                     item["audio"] = audio_file
-                    item["estimated_minutes"] = item["estimated_minutes"] or audio_file_minutes(audio_file)
+                    item["estimated_minutes"] = item["estimated_minutes"] or pages.audio_file_minutes(audio_file)
                 item["title"] = m.get("og:title") or m.get("twitter:title") or parser.title.strip()
                 item["description"] = (
                     m.get("og:description") or m.get("twitter:description") or m.get("description") or ""
@@ -353,9 +253,6 @@ def fetch_metadata(url: str) -> dict:
         item["error"] = str(e)[:200]
         if isinstance(e, urllib.error.HTTPError) and e.code in GONE_STATUSES:
             item["gone"] = True  # the page says it's no longer there, not merely that it failed
-    item["title"] = (item.get("title") or url)[:300]
-    item["description"] = (item.get("description") or "")[:500]
-    return item
 
 
 # Bumped when saved data changes the ranked feed. Fetch status alone doesn't affect ranking.

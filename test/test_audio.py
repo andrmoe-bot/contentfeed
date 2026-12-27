@@ -128,7 +128,7 @@ class AudioFileLengthTests(unittest.TestCase):
         response.geturl = lambda: "https://archive.example/documents/1/a.mp3/f5f4-91"
         with mock.patch.object(server.feeds, "open_url", return_value=response) as opened:
             result = server.fetch_metadata(response.geturl())
-        self.assertEqual(opened.call_args.args[2], {"Range": f"bytes=0-{server.AUDIO_HEAD_BYTES - 1}"})
+        self.assertEqual(opened.call_args.args[2], {"Range": f"bytes=0-{pages.AUDIO_HEAD_BYTES - 1}"})
         self.assertAlmostEqual(result["estimated_minutes"], 1.5, places=2)
         self.assertEqual(result["audio"], response.geturl())
 

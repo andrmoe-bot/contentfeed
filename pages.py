@@ -19,6 +19,7 @@ by its link in the list, and the first date written in the post. A post with non
 feed first saw it.
 """
 
+import json
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -28,9 +29,16 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
-from content_length import page_minutes
+import feeds
+from content_length import mp3_minutes, mp4_minutes, page_minutes
 
 from feeds import MAX_FEED_BYTES, FeedError, MetaParser, html_to_text, is_audio_url, local, open_url, parse_date
+
+MP4_FILE = re.compile(r"\.(mp4|m4v|mov)$", re.I)
+MP3_FILE = re.compile(r"\.mp3(/[^/]*)?$", re.I)  # as feeds.AUDIO_FILE, for files served with another type
+AUDIO_HEAD_BYTES = 65536  # enough for an MP3's tags, unless they hold a large picture, and its first frame
+VIDEO_FILE_TYPES = ("video/mp4", "video/quicktime", "video/x-m4v", "application/octet-stream")
+
 
 MIN_POSTS = 2
 MAX_POSTS = 200  # read from the page; some list a whole series at once, oldest first
@@ -252,6 +260,109 @@ def page_date(value: str | None) -> float | None:
     if not value:
         return None
     return parse_date(value.replace("Z", "+00:00")) or text_date(value)
+
+
+def page_video_file(parser: MetaParser, page_url: str) -> str | None:
+    """The address of the video file a page plays: its <video>'s, or its og:video where that is an MP4
+    file rather than a player to embed."""
+    if parser.video and not parser.video.startswith("blob:"):
+        url = urljoin(page_url, parser.video)
+    else:
+        m = parser.meta
+        url = urljoin(page_url, m.get("og:video:secure_url") or m.get("og:video:url") or m.get("og:video") or "")
+        if not MP4_FILE.search(urlparse(url).path):
+            return None
+    return url if urlparse(url).scheme in ("http", "https") else None
+
+
+def video_file_minutes(url: str) -> float | None:
+    """A video file's length from its MP4 header, read in a few small ranges rather than downloaded.
+    None if the address isn't such a file, or its server won't send parts of it."""
+    def read(start: int, length: int) -> bytes:
+        with feeds.open_url(url, "video/*", {"Range": f"bytes={start}-{start + length - 1}"}) as resp:
+            if resp.headers.get_content_type() not in VIDEO_FILE_TYPES or (start and resp.status != 206):
+                return b""
+            return resp.read(length)
+    try:
+        return mp4_minutes(read)
+    except (OSError, ValueError):
+        return None
+
+
+def file_size(resp) -> int:
+    """A file's whole size from a response to a range of it, or to all of it: 0 if not given."""
+    total = (resp.headers.get("Content-Range") or "").rpartition("/")[2]
+    return int(total) if total.isdigit() else int(resp.headers.get("Content-Length") or 0)
+
+
+def json_ld_audio(blocks: list[str]) -> str | None:
+    """The audio file in a page's JSON-LD: an AudioObject's contentUrl, or that of a PodcastEpisode's or
+    RadioEpisode's associatedMedia."""
+    def find(obj, of_episode=False):
+        if isinstance(obj, list):
+            return next(filter(None, (find(value, of_episode) for value in obj)), None)
+        if not isinstance(obj, dict):
+            return None
+        kinds = obj.get("@type")
+        kinds = set(kinds) if isinstance(kinds, list) else {kinds}
+        if ("AudioObject" in kinds or of_episode) and isinstance(obj.get("contentUrl"), str):
+            return obj["contentUrl"]
+        episode = bool(kinds & {"PodcastEpisode", "RadioEpisode"})
+        return next(filter(None, (find(value, episode and key == "associatedMedia") for key, value in obj.items())),
+                    None)
+    for block in blocks:
+        try:
+            if url := find(json.loads(block)):
+                return url
+        except (ValueError, TypeError):
+            pass
+    return None
+
+
+def page_audio_file(parser: MetaParser, page_url: str) -> str | None:
+    """The address of the audio file a page plays: its og:audio, its <audio>'s, or its JSON-LD's (see
+    json_ld_audio)."""
+    m = parser.meta
+    for found in (m.get("og:audio:secure_url") or m.get("og:audio:url") or m.get("og:audio"), parser.audio,
+                  json_ld_audio(parser.json_ld)):
+        url = urljoin(page_url, found) if found and not found.startswith("blob:") else ""
+        if urlparse(url).scheme in ("http", "https"):
+            return url
+    return None
+
+
+def audio_file_minutes(url: str) -> float | None:
+    """An audio file's length from its header, read in a few small ranges rather than downloaded: an MP3's
+    (see mp3_minutes) or an M4A's (see mp4_minutes). None if it's neither, or can't be read."""
+    size = 0
+
+    def read(start: int, length: int) -> bytes:
+        nonlocal size
+        with feeds.open_url(url, "audio/*", {"Range": f"bytes={start}-{start + length - 1}"}) as resp:
+            ctype = resp.headers.get_content_type()
+            if not (ctype.startswith("audio/") or ctype in VIDEO_FILE_TYPES) or (start and resp.status != 206):
+                return b""
+            size = size or file_size(resp)
+            return resp.read(length)
+    try:
+        head = read(0, AUDIO_HEAD_BYTES)
+        if head[4:8] == b"ftyp":
+            return mp4_minutes(read)
+        return mp3_minutes(head, size) or None
+    except (OSError, ValueError):
+        return None
+
+
+def audio_range_headers(url: str) -> dict[str, str] | None:
+    """Request just the header of a URL that points to an audio file."""
+    return {"Range": f"bytes=0-{AUDIO_HEAD_BYTES - 1}"} if is_audio_url(url) else None
+
+
+def read_audio_metadata(response, url: str, item: dict) -> None:
+    """Record a direct audio URL and read the duration when it serves an MP3."""
+    item["audio"] = url
+    if response.headers.get_content_type() in ("audio/mpeg", "audio/mp3") or MP3_FILE.search(urlparse(url).path):
+        item["estimated_minutes"] = mp3_minutes(response.read(AUDIO_HEAD_BYTES), file_size(response))
 
 
 def meta_date(parser: MetaParser) -> float | None:

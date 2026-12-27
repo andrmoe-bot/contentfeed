@@ -567,7 +567,7 @@ def older_videos(feed_url: str) -> list[dict]:
             "url": f"https://www.youtube.com/watch?v={v['id']}",
             "title": v["title"][:300] or v["id"],
             "description": "",
-            "image": f"https://i.ytimg.com/vi/{v['id']}/hqdefault.jpg",
+            "image": video_thumbnail(v["id"]),
             "youtube": v["id"],
             "estimated_minutes": v.get("estimated_minutes"),
             "published": date,
@@ -577,6 +577,23 @@ def older_videos(feed_url: str) -> list[dict]:
 
 
 YT_DATE = re.compile(rb'itemprop="datePublished" content="([^"]+)"')
+
+
+def video_thumbnail(video_id: str) -> str:
+    return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+
+
+def watch_page_defaults(url: str) -> dict:
+    """The video ID and thumbnail available even if the watch page fails to load."""
+    if video_id := youtube_id(url):
+        return {"youtube": video_id, "image": video_thumbnail(video_id)}
+    return {}
+
+
+def read_watch_page(response, charset: str) -> tuple[str, float | None]:
+    """Read a YouTube watch page and extract its runtime from the player data."""
+    html = response.read(MAX_WATCH_PAGE_BYTES).decode(charset, errors="replace")
+    return html, youtube_minutes(html)
 
 
 def video_metadata(video_id: str) -> dict:

@@ -80,3 +80,13 @@ def details(url: str) -> dict:
         "site": "Nasjonalbiblioteket",
         "media": media(manifest),
     }
+
+
+def fetch_metadata(url: str) -> dict | None:
+    """Read item details through the NB API. Return None for URLs it does not handle."""
+    if not item_id(url):
+        return None
+    try:
+        return dict(details(url), icon="https://www.nb.no/favicon.ico")
+    except Exception as e:
+        return {"error": str(e)[:200]}
