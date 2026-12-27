@@ -3,9 +3,14 @@
 import json
 import math
 import re
+from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from subscription_sources.feeds import MetaParser
 
 
-def duration_minutes(value):
+def duration_minutes(value: object) -> float | None:
     """Parse seconds, HH:MM:SS / MM:SS, or an ISO 8601 day/time duration."""
     if isinstance(value, bool) or value is None:
         return None
@@ -31,18 +36,18 @@ def duration_minutes(value):
         return None
 
 
-def reading_minutes(text):
+def reading_minutes(text: str) -> float | None:
     words = len(re.findall(r'\b\w+\b', text))
     return max(1, words / 200) if words else None
 
 
-def page_minutes(parser, video=False):
+def page_minutes(parser: "MetaParser", video: bool = False) -> float | None:
     for key in ('duration', 'lengthseconds', 'video:duration', 'og:video:duration'):
         duration = duration_minutes(parser.meta.get(key))
         if duration is not None:
             return duration
 
-    def durations(obj):
+    def durations(obj: object) -> Iterator[object]:
         if isinstance(obj, dict):
             if 'duration' in obj:
                 yield obj['duration']
@@ -65,7 +70,7 @@ def page_minutes(parser, video=False):
     return None
 
 
-def youtube_minutes(html):
+def youtube_minutes(html: str) -> float | None:
     """YouTube exposes runtime in player data even without duration meta tags."""
     match = re.search(r'"lengthSeconds"\s*:\s*"?(\d+)', html)
     if not match:
@@ -86,7 +91,7 @@ _BITRATES = {
 _SAMPLE_RATES = {3: (44100, 48000, 32000), 2: (22050, 24000, 16000), 0: (11025, 12000, 8000)}
 
 
-def mp3_minutes(head, total_bytes):
+def mp3_minutes(head: bytes, total_bytes: int) -> float | None:
     """An MP3 file's length from its first bytes and its size: the frame count in its Xing, Info or VBRI
     header where it has one, or else its size at its first frame's bitrate. None if head has no frame."""
     start = 0
@@ -115,7 +120,7 @@ def mp3_minutes(head, total_bytes):
     return None
 
 
-def mp4_minutes(read):
+def mp4_minutes(read: Callable[[int, int], bytes]) -> float | None:
     """An MP4 or QuickTime file's length from its movie header, where read(start, length) gives that many
     of the file's bytes from start (fewer at its end). The boxes before the header are skipped by their
     sizes, so the file is read in a few small pieces even when its header comes after its video data.

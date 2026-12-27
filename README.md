@@ -48,6 +48,17 @@ Run the regression tests and Python syntax checks:
 For the 50-subscription, 10,000-item ranking benchmark and measured tradeoffs, see
 [PERFORMANCE.md](PERFORMANCE.md).
 
+## Type checking
+
+Install the development requirements and run mypy:
+
+    .venv/bin/pip install -r requirements-dev.txt
+    .venv/bin/python -m mypy
+
+Strict checking currently covers
+`content_length.py` and `subscription_sources/source.py`. Add modules to
+`tool.mypy.files` in `pyproject.toml` as they become ready for strict checking.
+
 ## Your data
 
 Everything personal is kept in the data directory, never in the code. Where that is depends on

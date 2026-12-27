@@ -10,6 +10,8 @@ andrmoe-bot/feat/…" in the history.
 
 1. Branch off `main`: `git switch -c feat/<name>` (or `fix/<name>`).
 2. Run the tests before pushing: `.venv/bin/python -m unittest` and `.venv/bin/python -m py_compile *.py`.
+   Also run `.venv/bin/python -m mypy` before pushing. Install the checker with
+   `.venv/bin/pip install -r requirements-dev.txt`.
    If `.venv` is missing or `requirements.txt` changed, first run `python3 -m venv .venv` and
    `.venv/bin/pip install -r requirements.txt`.
    Don't edit `VERSION` for a change: the version in the page footer is its major.minor plus the
