@@ -12,6 +12,7 @@ import json
 import re
 from datetime import datetime, timezone
 from html import unescape
+from typing import Any
 from urllib.parse import quote, unquote, urlparse
 
 from subscription_sources.feeds import FeedError, open_url
@@ -31,7 +32,7 @@ def item_id(url: str) -> str | None:
     return unquote(m.group(1)) if m else None
 
 
-def first(value: dict | None) -> str:
+def first(value: dict[str, list[str]] | None) -> str:
     """The first text of a IIIF language map, such as {"no": ["…"]}."""
     texts = next(iter((value or {}).values()), None) or [""]
     return texts[0] or ""
@@ -48,7 +49,7 @@ def date(text: str) -> float | None:
         return None
 
 
-def media(manifest: dict) -> str | None:
+def media(manifest: dict[str, Any]) -> str | None:
     """"audio" or "video" when the item's canvases hold a recording of that kind, else None (a book, a
     newspaper or a picture)."""
     for canvas in manifest.get("items", []):
@@ -61,14 +62,14 @@ def media(manifest: dict) -> str | None:
     return None
 
 
-def details(url: str) -> dict:
+def details(url: str) -> dict[str, str | float | None]:
     """The item's title, description, date ("published", None when NB gives only a year or none), length
     in minutes ("estimated_minutes", None when it has none) and kind ("media", see media)."""
     item = item_id(url)
     if item is None:
         raise FeedError(f"not an item on nb.no: {url}")
     with open_url(MANIFEST.format(quote(item, safe=":")), "application/json") as r:
-        manifest = json.loads(r.read(2_000_000))
+        manifest: dict[str, Any] = json.loads(r.read(2_000_000))
     meta = {first(m.get("label")): first(m.get("value")) for m in manifest.get("metadata", [])}
     seconds = sum(c.get("duration") or 0 for c in manifest.get("items", []))
     summary = " ".join(unescape(first(manifest.get("summary"))).split()).strip(" -")
@@ -82,7 +83,7 @@ def details(url: str) -> dict:
     }
 
 
-def fetch_metadata(url: str) -> dict | None:
+def fetch_metadata(url: str) -> dict[str, str | float | None] | None:
     """Read item details through the NB API. Return None for URLs it does not handle."""
     if not item_id(url):
         return None

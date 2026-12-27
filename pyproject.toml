@@ -1,6 +1,6 @@
 [tool.mypy]
 python_version = "3.11"
 strict = true
-files = ["content_length.py", "subscription_sources/source.py"]
+files = ["content_length.py", "nb.py", "subscription_sources/source.py"]
 # Use types from imported modules while reporting errors in the selected files.
 follow_imports = "silent"
