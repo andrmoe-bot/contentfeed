@@ -41,7 +41,7 @@ import nb
 import nrk
 import hbomax
 import pages
-from content_length import mp4_minutes, page_minutes
+from content_length import page_minutes
 
 import ranking
 import sequences
@@ -183,36 +183,6 @@ def line_url(line: str) -> str | None:
     return url if urlparse(url).scheme in ("http", "https") or linklists.name_of(url) else None
 
 
-MP4_FILE = re.compile(r"\.(mp4|m4v|mov)$", re.I)
-
-
-def page_video_file(parser: feeds.MetaParser, page_url: str) -> str | None:
-    """The address of the video file a page plays: its <video>'s, or its og:video where that is an MP4
-    file rather than a player to embed."""
-    if parser.video and not parser.video.startswith("blob:"):
-        url = urljoin(page_url, parser.video)
-    else:
-        m = parser.meta
-        url = urljoin(page_url, m.get("og:video:secure_url") or m.get("og:video:url") or m.get("og:video") or "")
-        if not MP4_FILE.search(urlparse(url).path):
-            return None
-    return url if urlparse(url).scheme in ("http", "https") else None
-
-
-def video_file_minutes(url: str) -> float | None:
-    """A video file's length from its MP4 header, read in a few small ranges rather than downloaded.
-    None if the address isn't such a file, or its server won't send parts of it."""
-    def read(start: int, length: int) -> bytes:
-        with feeds.open_url(url, "video/*", {"Range": f"bytes={start}-{start + length - 1}"}) as resp:
-            if resp.headers.get_content_type() not in pages.VIDEO_FILE_TYPES or (start and resp.status != 206):
-                return b""
-            return resp.read(length)
-    try:
-        return mp4_minutes(read)
-    except (OSError, ValueError):
-        return None
-
-
 # Answers that say a page is no longer there, rather than that fetching it failed (see fetch_metadata)
 GONE_STATUSES = (404, 410)
 
@@ -250,7 +220,7 @@ def fetch_page_metadata(url: str, item: dict) -> None:
                 m = parser.meta
                 # A page with a video file but no length for it, such as stortinget.no's archive, gives
                 # the file's own length, not the time to read the page's text.
-                video_file = page_video_file(parser, final_url) if not watch_page else None
+                video_file = pages.page_video_file(parser, final_url) if not watch_page else None
                 video = bool(watch_page) or nrk.is_video_page(url)
                 # A podcast episode's page, the only place left to find its audio once it has dropped off
                 # its feed, gives the audio's length too, never the time to read its show notes.
@@ -260,7 +230,7 @@ def fetch_page_metadata(url: str, item: dict) -> None:
                 # If the file's length can't be read either, the length stays empty rather than the time to
                 # read the page's text, which for a page that is mostly a player would rank it first.
                 if video_file and not item["estimated_minutes"]:
-                    if minutes := video_file_minutes(video_file):
+                    if minutes := pages.video_file_minutes(video_file):
                         item["estimated_minutes"], item["media"] = minutes, "video"
                 if audio_file:
                     item["audio"] = audio_file

@@ -34,6 +34,7 @@ from content_length import mp3_minutes, mp4_minutes, page_minutes
 
 from feeds import MAX_FEED_BYTES, FeedError, MetaParser, html_to_text, is_audio_url, local, open_url, parse_date
 
+MP4_FILE = re.compile(r"\.(mp4|m4v|mov)$", re.I)
 MP3_FILE = re.compile(r"\.mp3(/[^/]*)?$", re.I)  # as feeds.AUDIO_FILE, for files served with another type
 AUDIO_HEAD_BYTES = 65536  # enough for an MP3's tags, unless they hold a large picture, and its first frame
 VIDEO_FILE_TYPES = ("video/mp4", "video/quicktime", "video/x-m4v", "application/octet-stream")
@@ -259,6 +260,33 @@ def page_date(value: str | None) -> float | None:
     if not value:
         return None
     return parse_date(value.replace("Z", "+00:00")) or text_date(value)
+
+
+def page_video_file(parser: MetaParser, page_url: str) -> str | None:
+    """The address of the video file a page plays: its <video>'s, or its og:video where that is an MP4
+    file rather than a player to embed."""
+    if parser.video and not parser.video.startswith("blob:"):
+        url = urljoin(page_url, parser.video)
+    else:
+        m = parser.meta
+        url = urljoin(page_url, m.get("og:video:secure_url") or m.get("og:video:url") or m.get("og:video") or "")
+        if not MP4_FILE.search(urlparse(url).path):
+            return None
+    return url if urlparse(url).scheme in ("http", "https") else None
+
+
+def video_file_minutes(url: str) -> float | None:
+    """A video file's length from its MP4 header, read in a few small ranges rather than downloaded.
+    None if the address isn't such a file, or its server won't send parts of it."""
+    def read(start: int, length: int) -> bytes:
+        with feeds.open_url(url, "video/*", {"Range": f"bytes={start}-{start + length - 1}"}) as resp:
+            if resp.headers.get_content_type() not in VIDEO_FILE_TYPES or (start and resp.status != 206):
+                return b""
+            return resp.read(length)
+    try:
+        return mp4_minutes(read)
+    except (OSError, ValueError):
+        return None
 
 
 def file_size(resp) -> int:
