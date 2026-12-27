@@ -1,5 +1,6 @@
 import json
 import unittest
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 import hbomax
@@ -73,6 +74,17 @@ class HboMaxTests(unittest.TestCase):
         with patch.object(server.hbomax, "fetch", return_value={"items": []}) as fetch:
             self.assertEqual(server.read_source(URL, None, False), ("hbomax", {"items": []}))
         fetch.assert_called_once_with(URL)
+
+    def test_unlocalized_show_retries_in_norway_after_404(self):
+        url = URL.replace("/no/en", "")
+        missing = HTTPError(url, 404, "Not Found", None, None)
+        with patch.object(hbomax, "read_page", side_effect=[missing, (URL, page())]) as read:
+            source, feed = server.read_source(url, None, False)
+        self.assertEqual(source, "hbomax")
+        self.assertEqual([call.args[0] for call in read.call_args_list], [url, URL])
+        self.assertEqual(feed["site"], URL)
+        self.assertEqual(feed["feed_url"], url)
+        self.assertEqual(feed["items"][0]["series_url"], URL + "/s1")
 
     def test_movie_page_becomes_one_movie_post(self):
         mid = hbomax.movie_id(MOVIE_URL)
