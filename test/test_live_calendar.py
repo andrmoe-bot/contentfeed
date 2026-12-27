@@ -1,14 +1,13 @@
 import contextlib
-import tempfile
 import time
 import unittest
 from email.message import Message
-from pathlib import Path
 from unittest.mock import patch
 
 import caldav
 import ranking
 import server
+from .support import temporary_data_dir
 
 CAL = "https://radicale.example/me/home/"
 
@@ -32,9 +31,7 @@ class LiveCalendarTests(unittest.TestCase):
     def setUp(self):
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
-        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
-        for name in server.DATA_FILES:
-            self.stack.enter_context(patch.object(server, name, root / server.DATA_FILES[name]))
+        self.stack.enter_context(temporary_data_dir())
         for name in ("subscriptions", "cache", "viewed", "colors", "ranked_cache",
                      "calendar_checks"):
             self.stack.enter_context(patch.object(server, name, {}))

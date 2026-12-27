@@ -58,8 +58,6 @@ class ReadTests(unittest.TestCase):
 class UploadTests(ServerCase):
     def setUp(self):
         super().setUp()
-        lists = server.FEEDS_FILE.parent / "lists"
-        self.stack.enter_context(patch.object(server, "LISTS_DIR", lists))
         self.stack.enter_context(patch.object(server, "schedule_older", return_value=None))
 
     def test_uploading_subscribes_and_reuploading_replaces_the_list(self):
