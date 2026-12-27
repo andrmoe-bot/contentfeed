@@ -105,6 +105,7 @@ def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:
         series_type = data.get("seriesType") or ""
         info = data.get(series_type) or {}  # such as data["sequential"], with its titles
         if data.get("seriesType") == "sequential":
+            # The last segment of the season URL is its ID.
             items = [
                 post(series, season["_links"]["self"]["href"].rstrip("/").rsplit("/", 1)[-1], ep,
                      [season.get("sequenceNumber") or 0, ep.get("sequenceNumber") or 0])

@@ -347,6 +347,7 @@ async function loadSettings() {
 }
 
 function hideUnusedTerms(w) {
+  // The maximum post limit means no limit, so it is hidden like a term with zero weight.
   for (const { key, measure } of SETTINGS) {
     if (!measure && (key === "post_limit" ? w[key] < limits[key].max : w[key] !== 0)) shownTerms.add(key);
   }

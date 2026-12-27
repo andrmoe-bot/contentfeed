@@ -82,6 +82,7 @@ def _instances(master: Component, overrides: list[Component],
     """A repeating series' instances in the window, with its edited instances in place of the ones they
     replace. Edited instances the series no longer has (it was shortened or the date excluded since)
     are left out. When none fall in the window, the first is kept if it's still ahead."""
+    # Use the configured window around the current time for recurrence expansion.
     now = clock_time.time()
     lower = datetime.fromtimestamp(now - WINDOW_BEFORE, timezone.utc)
     upper = datetime.fromtimestamp(now + WINDOW_AFTER, timezone.utc)
@@ -182,6 +183,7 @@ def parse_calendar_items(text: str, resource_url: str) -> list[CalendarPost]:
     for uid in order:
         master = masters.get(uid)
         edits = overrides.get(uid, [])
+        # A recurrence rule or date list needs a start or due date to expand from.
         if (master is not None and (master.get("RRULE") or master.get("RDATE"))
                 and (master.get("DTSTART") is not None or master.get("DUE") is not None)):
             sources = {_timestamp(_value(o, "RECURRENCE-ID")): o for o in edits}

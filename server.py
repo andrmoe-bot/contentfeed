@@ -993,7 +993,8 @@ def write_feeds(change: Callable[[list[str]], str | None]) -> str | None:
         if error := change(lines):
             return error
         FEEDS_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        # Moving a line keeps the file's size, and a quick rewrite can keep its time.
+        # Invalidate the cached reads so the next read sees this write. Moving a line keeps
+        # the file's size, and a quick rewrite can keep its modification time.
         _folders_read = None
         _entries_read.pop(FEEDS_FILE, None)
     return None

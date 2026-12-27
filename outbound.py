@@ -97,6 +97,7 @@ def _release(host: str, outcome: Literal["answered", "failed", "neither"], *,
             # The wait after this many failures in a row: BACKOFF_BASE, doubling each time, up to BACKOFF_MAX.
             backoff = min(BACKOFF_MAX, BACKOFF_BASE * 2 ** min(failures - 1, 30))
             wait = max(wait, backoff, retry_after)
+            # Ordinals ending in 11, 12 or 13 always take "th".
             suffix = "th" if 10 <= failures % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(failures % 10, "th")
             print(f"Backing off {host} for {wait:.0f} s: {reason} ({failures}{suffix} failure in a row).")
         elif outcome == "answered":

@@ -425,6 +425,7 @@ function renderSubscription() {
 
 function renderList(container, list, prefix) {
   const nodes = list.map((item) => {
+    // Reuse the card when only its score or view state changes.
     const key = JSON.stringify(item, (k, v) => (VIEW_FIELDS.includes(k) ? undefined : v));
     const id = `${prefix}:${item.url}`;
     let c = cards.get(id);
@@ -570,6 +571,7 @@ function lazyDetails(attrs, summary, children) {
 function scoreRows(item) {
   const reasons = item.reasons.filter((r) => r.points !== 0)
     .sort((a, b) => Math.abs(b.points) - Math.abs(a.points));
+  // Show the sign separately so a nonzero penalty rounded to zero still displays its sign.
   const rows = reasons.map((r) => el("tr", {},
     el("td", { class: "points" }, (r.points > 0 ? "+" : r.points < 0 ? "−" : "±") + Math.round(Math.abs(r.points) * 100) / 100),
     el("td", {}, el("div", { class: "reason-label" },

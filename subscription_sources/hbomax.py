@@ -177,6 +177,7 @@ def fetch(url: str) -> dict[str, Any]:
         known = {tuple(post["episode"]) for post in items}
         season_numbers = {season.get("seasonNumber") for season in show["seasons"]
                           if isinstance(season.get("seasonNumber"), int)}
+        # Keep the show path from the redirected URL and replace any existing season suffix.
         parsed_url = urlparse(final_url)
         parts = parsed_url.path.strip("/").split("/")
         show_index = next((i for i, part in enumerate(parts) if part in ("show", "series")), 0)
