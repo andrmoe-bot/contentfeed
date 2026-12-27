@@ -27,6 +27,11 @@ MAX_ITEMS = 1000  # for series without seasons, newest first
 IMAGE_WIDTH = 960
 
 
+def is_video_page(url: str) -> bool:
+    """Whether a page belongs to NRK TV, where the player determines the runtime."""
+    return urlparse(url).netloc.removeprefix("www.") == "tv.nrk.no"
+
+
 def series_id(url: str) -> str | None:
     """The series' id in a tv.nrk.no address, such as "skam" in https://tv.nrk.no/serie/skam/sesong/1."""
     p = urlparse(url)

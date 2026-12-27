@@ -41,7 +41,7 @@ import nb
 import nrk
 import hbomax
 import pages
-from content_length import mp3_minutes, mp4_minutes, page_minutes, youtube_minutes
+from content_length import mp3_minutes, mp4_minutes, page_minutes
 
 import ranking
 import sequences
@@ -288,18 +288,18 @@ GONE_STATUSES = (404, 410)
 
 def fetch_metadata(url: str) -> dict:
     item = {"url": url, "domain": urlparse(url).netloc.removeprefix("www."), "fetched": time.time(), "length_version": 1}
-    yt = feeds.youtube_id(url)
-    if yt:
-        item["youtube"] = yt
-        item["image"] = f"https://i.ytimg.com/vi/{yt}/hqdefault.jpg"
-    if nb.item_id(url):  # nb.no's pages are built by JavaScript, so read its API instead
-        try:
-            item.update(nb.details(url), icon="https://www.nb.no/favicon.ico")
-        except Exception as e:
-            item["error"] = str(e)[:200]
-        item["title"] = (item.get("title") or url)[:300]
-        item["description"] = (item.get("description") or "")[:500]
-        return item
+    if (details := nb.fetch_metadata(url)) is not None:
+        item.update(details)
+    else:
+        fetch_page_metadata(url, item)
+    item["title"] = (item.get("title") or url)[:300]
+    item["description"] = (item.get("description") or "")[:500]
+    return item
+
+
+def fetch_page_metadata(url: str, item: dict) -> None:
+    watch_page = feeds.watch_page_defaults(url)
+    item.update(watch_page)
     # Only an audio file's first bytes are read, for the length in its header.
     headers = {"Range": f"bytes=0-{AUDIO_HEAD_BYTES - 1}"} if feeds.is_audio_url(url) else None
     try:
@@ -315,17 +315,20 @@ def fetch_metadata(url: str) -> dict:
             elif "html" in ctype:
                 charset = resp.headers.get_content_charset() or "utf-8"
                 parser = feeds.MetaParser()
-                html = resp.read(feeds.MAX_WATCH_PAGE_BYTES if yt else MAX_BYTES).decode(charset, errors="replace")
+                if watch_page:
+                    html, minutes = feeds.read_watch_page(resp, charset)
+                else:
+                    html, minutes = resp.read(MAX_BYTES).decode(charset, errors="replace"), None
                 parser.feed(html)
                 m = parser.meta
                 # A page with a video file but no length for it, such as stortinget.no's archive, gives
                 # the file's own length, not the time to read the page's text.
-                video_file = page_video_file(parser, final_url) if not yt else None
-                video = bool(yt) or item["domain"] == "tv.nrk.no"
+                video_file = page_video_file(parser, final_url) if not watch_page else None
+                video = bool(watch_page) or nrk.is_video_page(url)
                 # A podcast episode's page, the only place left to find its audio once it has dropped off
                 # its feed, gives the audio's length too, never the time to read its show notes.
                 audio_file = page_audio_file(parser, final_url) if not (video or video_file) else None
-                item["estimated_minutes"] = (youtube_minutes(html) if yt else None) or page_minutes(
+                item["estimated_minutes"] = minutes or page_minutes(
                     parser, video=video or bool(video_file) or bool(audio_file))
                 # If the file's length can't be read either, the length stays empty rather than the time to
                 # read the page's text, which for a page that is mostly a player would rank it first.
@@ -353,9 +356,6 @@ def fetch_metadata(url: str) -> dict:
         item["error"] = str(e)[:200]
         if isinstance(e, urllib.error.HTTPError) and e.code in GONE_STATUSES:
             item["gone"] = True  # the page says it's no longer there, not merely that it failed
-    item["title"] = (item.get("title") or url)[:300]
-    item["description"] = (item.get("description") or "")[:500]
-    return item
 
 
 # Bumped when saved data changes the ranked feed. Fetch status alone doesn't affect ranking.
