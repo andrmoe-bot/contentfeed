@@ -147,21 +147,6 @@ const inRange = (key, v) => Number.isFinite(v) && v >= limits[key].min && v <= l
 const controls = {};
 const groupEls = {};
 
-// The group headings' fold state stays as you left it, in this browser.
-function groupOpen(group) {
-  try {
-    const stored = JSON.parse(localStorage.getItem("settingsGroups") || "{}");
-    if (group.id in stored) return stored[group.id];
-  } catch {}
-  return !!group.open;
-}
-function rememberGroup(id, open) {
-  try {
-    const stored = JSON.parse(localStorage.getItem("settingsGroups") || "{}");
-    localStorage.setItem("settingsGroups", JSON.stringify({ ...stored, [id]: open }));
-  } catch {}
-}
-
 // A number box's value: a blank post limit means no limit (the maximum).
 function boxValue(box, key, blankIsMax) {
   if (box.value.trim() === "") return blankIsMax ? limits[key].max : NaN;
@@ -315,6 +300,22 @@ function rankerNote(ranker) {
   if (ranker !== "score") panelSay(`The feed is ranked by ${ranker}, which doesn't use the score terms.`);
 }
 
+// The group headings' fold state stays as you left it, in this browser.
+function groupOpen(group) {
+  try {
+    const stored = JSON.parse(localStorage.getItem("settingsGroups") || "{}");
+    if (group.id in stored) return stored[group.id];
+  } catch {}
+  return !!group.open;
+}
+
+function rememberGroup(id, open) {
+  try {
+    const stored = JSON.parse(localStorage.getItem("settingsGroups") || "{}");
+    localStorage.setItem("settingsGroups", JSON.stringify({ ...stored, [id]: open }));
+  } catch {}
+}
+
 function buildSettings() {
   document.getElementById("settings").replaceChildren(...GROUPS.map((group) => {
     const count = el("span", { class: "changed" });
@@ -368,6 +369,16 @@ function showMode(data) {
 // to move it up or down. The one in effect is ticked; while you've picked another, the calendar's is
 // marked, and picking it follows the calendar again.
 const modeListEl = document.getElementById("mode-list");
+
+// Moving a mode changes which wins when several could be on, so the feed may change too. The focus
+// stays on the button you pressed, or the other one when that's gone (at the top or bottom).
+async function moveMode(name, to, dir) {
+  await modeRequest({ move: name, to });
+  const other = dir === "up" ? "down" : "up";
+  const find = (d) => [...modeListEl.querySelectorAll("button.move")].find((b) => b.dataset.move === name && b.dataset.dir === d && !b.disabled);
+  (find(dir) || find(other))?.focus();
+}
+
 function showModeBar() {
   const row = (name, extra = []) => {
     const radio = el("input", { type: "radio", name: "mode", value: name });
@@ -401,15 +412,6 @@ function showModeBar() {
         : "until the calendar next changes the mode"}.${mode.calendar ? ` Pick ${mode.calendar} to follow the calendar again.` : ""}`
     : modeList.length ? `No mode is on, so the feed is empty${mode.until ? ` until ${mode.next} turns on at ${when(mode.until)}` : ""}. Pick a mode to use it until then, or to choose when the calendar turns it on.`
     : "There are no modes, so the feed is empty. Add one with New mode….";
-}
-
-// Moving a mode changes which wins when several could be on, so the feed may change too. The focus
-// stays on the button you pressed, or the other one when that's gone (at the top or bottom).
-async function moveMode(name, to, dir) {
-  await modeRequest({ move: name, to });
-  const other = dir === "up" ? "down" : "up";
-  const find = (d) => [...modeListEl.querySelectorAll("button.move")].find((b) => b.dataset.move === name && b.dataset.dir === d && !b.disabled);
-  (find(dir) || find(other))?.focus();
 }
 
 // Why the calendar turned a mode on, and until when it changes to which, for the hint.

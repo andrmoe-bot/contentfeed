@@ -41,27 +41,11 @@ function sorted(list) {
   return [...list].sort(by);
 }
 
-function render() {
-  const q = filterEl.value.trim().toLowerCase();
-  const shown = sorted(subs).filter((s) => !q || [s.title, s.url, s.feed_url || "", s.folder || ""].some((v) => v.toLowerCase().includes(q)));
-  const failing = subs.filter((s) => s.error).length;
-  document.title = `Subscriptions (${subs.length})`;
-  document.querySelector("h1").textContent = `Subscriptions (${subs.length})` + (failing ? ` · ${failing} failing` : "");
-  if (!subs.length && !folders.length) {
-    listEl.replaceChildren(el("div", { class: "empty" }, "No subscriptions yet. Paste a feed or channel above."));
-  } else if (!folders.length) {
-    // Without folders, the list is as it always was.
-    listEl.replaceChildren(shown.length ? el("div", { class: "folder-items" }, ...shown.map(row))
-      : el("div", { class: "empty" }, "No subscriptions match that filter."));
-  } else {
-    // A section for each folder, empty ones too, then the subscriptions in none. While searching,
-    // only folders with a match are shown, and empty ones whose name matches.
-    const sections = [...folders.map((f) => [f, shown.filter((s) => s.folder === f)]),
-      [null, shown.filter((s) => !s.folder || !folders.includes(s.folder))]]
-      .filter(([f, list]) => list.length || (f !== null && (!q || f.toLowerCase().includes(q))));
-    listEl.replaceChildren(...(sections.length ? sections.map(([f, list]) => folderSection(f, list, q))
-      : [el("div", { class: "empty" }, "No subscriptions match that filter.")]));
-  }
+function removeFolder(folder) {
+  const n = subs.filter((s) => s.folder === folder).length;
+  const what = n ? `Its ${n} subscription${n === 1 ? "" : "s"} will stay, in no folder.` : "It's empty.";
+  if (!confirm(`Delete the folder ${folder}? ${what}`)) return;
+  folderAction({ remove: folder }, `Deleted the folder ${folder}.`);
 }
 
 function folderSection(folder, list, q) {
@@ -87,11 +71,27 @@ function folderSection(folder, list, q) {
   return details;
 }
 
-function removeFolder(folder) {
-  const n = subs.filter((s) => s.folder === folder).length;
-  const what = n ? `Its ${n} subscription${n === 1 ? "" : "s"} will stay, in no folder.` : "It's empty.";
-  if (!confirm(`Delete the folder ${folder}? ${what}`)) return;
-  folderAction({ remove: folder }, `Deleted the folder ${folder}.`);
+function render() {
+  const q = filterEl.value.trim().toLowerCase();
+  const shown = sorted(subs).filter((s) => !q || [s.title, s.url, s.feed_url || "", s.folder || ""].some((v) => v.toLowerCase().includes(q)));
+  const failing = subs.filter((s) => s.error).length;
+  document.title = `Subscriptions (${subs.length})`;
+  document.querySelector("h1").textContent = `Subscriptions (${subs.length})` + (failing ? ` · ${failing} failing` : "");
+  if (!subs.length && !folders.length) {
+    listEl.replaceChildren(el("div", { class: "empty" }, "No subscriptions yet. Paste a feed or channel above."));
+  } else if (!folders.length) {
+    // Without folders, the list is as it always was.
+    listEl.replaceChildren(shown.length ? el("div", { class: "folder-items" }, ...shown.map(row))
+      : el("div", { class: "empty" }, "No subscriptions match that filter."));
+  } else {
+    // A section for each folder, empty ones too, then the subscriptions in none. While searching,
+    // only folders with a match are shown, and empty ones whose name matches.
+    const sections = [...folders.map((f) => [f, shown.filter((s) => s.folder === f)]),
+      [null, shown.filter((s) => !s.folder || !folders.includes(s.folder))]]
+      .filter(([f, list]) => list.length || (f !== null && (!q || f.toLowerCase().includes(q))));
+    listEl.replaceChildren(...(sections.length ? sections.map(([f, list]) => folderSection(f, list, q))
+      : [el("div", { class: "empty" }, "No subscriptions match that filter.")]));
+  }
 }
 
 // Which folders you've opened, kept in this browser; "" is No folder. Folders start closed.

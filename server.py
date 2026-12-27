@@ -708,6 +708,10 @@ def schedule_older(url: str, batch: Batch | None = None) -> None:
     submit_once(load_older, url, unless=done_or_failed_lately, batch=batch)
 
 
+def insert_subscription(line: str, folder: str | None) -> None:
+    write_feeds(lambda lines: insert_line(lines, line, folder))
+
+
 def subscribe(line: str) -> str | None:
     """Add a subscription to feeds.txt, above the first folder. Returns an error message, or None."""
     url = (line.split() or [""])[0]
@@ -728,10 +732,6 @@ def subscribe(line: str) -> str | None:
     insert_subscription(url, None)
     schedule_older(url)
     return None
-
-
-def insert_subscription(line: str, folder: str | None) -> None:
-    write_feeds(lambda lines: insert_line(lines, line, folder))
 
 
 def list_file(url: str) -> Path:
@@ -760,6 +760,19 @@ def media_type_counts(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for t in out:
         t["reasons"] = sorted(t["reasons"].values(), key=lambda r: -r["count"])
     return out
+
+
+def full_refresh_status(url: str) -> dict[str, Any] | None:
+    """A subscription's full refresh as the page shows it: its phase, how many of its posts' fetches are
+    done, and once all are, what changed (see refresh_summary). None if there hasn't been one. Call with
+    lock held."""
+    run = full_refreshes.get(url)
+    if run is None:
+        return None
+    done, total = run["batch"].progress()
+    return {"phase": run["phase"], "started": run["started"], "finished": run.get("finished"),
+            "done": done, "total": total, "summary": run.get("summary"), "error": run.get("error"),
+            "cancelled": run["batch"].cancelled}
 
 
 def subscription_status() -> list[dict[str, Any]]:
@@ -802,19 +815,6 @@ def subscription_status() -> list[dict[str, Any]]:
                 "full_refresh": full_refresh_status(url),
             })
     return status
-
-
-def full_refresh_status(url: str) -> dict[str, Any] | None:
-    """A subscription's full refresh as the page shows it: its phase, how many of its posts' fetches are
-    done, and once all are, what changed (see refresh_summary). None if there hasn't been one. Call with
-    lock held."""
-    run = full_refreshes.get(url)
-    if run is None:
-        return None
-    done, total = run["batch"].progress()
-    return {"phase": run["phase"], "started": run["started"], "finished": run.get("finished"),
-            "done": done, "total": total, "summary": run.get("summary"), "error": run.get("error"),
-            "cancelled": run["batch"].cancelled}
 
 
 # Folders are sections of feeds.txt: a line like [Space] starts one, and the subscriptions below it, up
@@ -1158,18 +1158,6 @@ SITUATIONS = ("busy", "not_busy", "free_time")
 def mode_data(mode: dict[str, Any]) -> dict[str, Any]:
     """A mode as saved and sent to the panel."""
     return {"name": mode["name"], "when": dict(mode["when"]), "terms": dict(mode["terms"])}
-
-
-def when_error(when: object) -> str | None:
-    """Why this can't change a mode's toggles ({situation: bool}, some or all), or None if it can."""
-    if not isinstance(when, dict) or not when:
-        return "expected the situations to turn on or off"
-    unknown = [k for k in when if k not in SITUATIONS]
-    if unknown:
-        return f"there's no situation called {unknown[0]}"
-    if not all(isinstance(v, bool) for v in when.values()):
-        return "each situation must be on (true) or off (false)"
-    return None
 
 
 def is_timed(event: dict[str, Any]) -> bool:
@@ -1673,6 +1661,31 @@ def terms_for(name: str | None) -> dict[str, Any]:
     return {**ranking.DEFAULT_TERMS, **(mode_terms(name) or {})}
 
 
+def checked_calendars(subs: Iterable[str]) -> list[str]:
+    """The CalDAV collections among the subscriptions: those whose last read reported a version (or None)."""
+    with lock:
+        return [url for url in subs if subscriptions.get(url, {}).get("source") == "caldav"
+                and "version" in subscriptions[url]]
+
+
+def sync_calendars(subs: Iterable[str]) -> None:
+    """Bring every CalDAV calendar among the subscriptions up to date, checking them side by side."""
+    for future in [calendar_checker.submit(check_calendar, url) for url in checked_calendars(subs)]:
+        future.result()
+
+
+def unreachable_calendars(subs: Iterable[str]) -> list[dict[str, Any]]:
+    """The calendars whose server didn't answer the last check, with when their events were last read."""
+    out = []
+    with lock:
+        for url in subs:
+            state = calendar_checks.get(url)
+            if state and state["unreachable"]:
+                s = subscriptions.get(url, {})
+                out.append({"url": url, "title": s.get("title") or url, "fetched": s.get("fetched")})
+    return out
+
+
 def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict[str, Any] | None = None, *, enrich: bool = False,
          search: str = "", post_url: str | None = None, subscription_url: str | None = None,
          choice: tuple[str, float] | None = None) -> dict[str, Any]:
@@ -1730,24 +1743,6 @@ def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict[str, Any] | None
         incomplete = sorted((p for p in ranked.source if missing_details(p)), key=ranking.order, reverse=True)
         result["incomplete"] = ranking.explain_similarities(incomplete, ranked.source, terms, now)
     return result
-
-
-def unreachable_calendars(subs: Iterable[str]) -> list[dict[str, Any]]:
-    """The calendars whose server didn't answer the last check, with when their events were last read."""
-    out = []
-    with lock:
-        for url in subs:
-            state = calendar_checks.get(url)
-            if state and state["unreachable"]:
-                s = subscriptions.get(url, {})
-                out.append({"url": url, "title": s.get("title") or url, "fetched": s.get("fetched")})
-    return out
-
-
-def sync_calendars(subs: Iterable[str]) -> None:
-    """Bring every CalDAV calendar among the subscriptions up to date, checking them side by side."""
-    for future in [calendar_checker.submit(check_calendar, url) for url in checked_calendars(subs)]:
-        future.result()
 
 
 def pending_count() -> int:
@@ -1812,14 +1807,6 @@ def relay_key(server: str) -> str:
     return hashlib.sha256(server.encode()).hexdigest()[:12]
 
 
-def jellyfin_post(url: str) -> tuple[str, dict[str, Any]] | None:
-    """(server, login) for a Jellyfin post in the feed, or None."""
-    with lock:
-        known = any(p["url"] == url and p.get("jellyfin") for s in subscriptions.values() for p in s.get("items", []))
-    login = jellyfin.login_for(url, jellyfin.read_logins(JELLYFIN_FILE)[0]) if known else None
-    return (jellyfin.server_of(url), login) if login is not None else None
-
-
 def jellyfin_posts(key: str, item: str) -> list[tuple[dict[str, Any], str, dict[str, Any]]]:
     """(post, server, login) for each post in the feed of the Jellyfin item on the server with that relay key."""
     item = jellyfin.normal_id(item)
@@ -1857,13 +1844,6 @@ CALENDAR_RETRY = 30  # seconds between checks while a calendar doesn't answer
 CALENDAR_UNVERSIONED = 60  # seconds between reads of a calendar whose server reports no version
 calendar_checks: dict[str, dict[str, Any]] = {}  # url -> {"lock", "checked" (monotonic time), "unreachable" (unix time or None)}
 calendar_checker = ThreadPoolExecutor(max_workers=4)  # apart from executor, so fetches don't delay checks
-
-
-def checked_calendars(subs: Iterable[str]) -> list[str]:
-    """The CalDAV collections among the subscriptions: those whose last read reported a version (or None)."""
-    with lock:
-        return [url for url in subs if subscriptions.get(url, {}).get("source") == "caldav"
-                and "version" in subscriptions[url]]
 
 
 def check_calendar(url: str) -> None:
@@ -2017,6 +1997,51 @@ class Handler(BaseHTTPRequestHandler):
     def _not_found(self) -> None:
         self._send(404, b"Not found", "text/plain")
 
+    def _relay(self, m: re.Match[str], query: str) -> None:
+        """Pass on a Jellyfin video, playlist or segment, with byte ranges so the player can seek."""
+        target = jellyfin_relay_target(m.group(1), m.group(3))
+        if target is None:
+            return self._not_found()
+        server, login = target
+        headers = {"Range": self.headers["Range"]} if self.headers.get("Range") else {}
+        r = self._open_jellyfin(server, login, m.group(2) + (f"?{jellyfin.without_token(query)}" if query else ""), headers)
+        if r is None:
+            return
+        with r:
+            if m.group(2).endswith(".m3u8"):  # playlists name the next files with the token in them
+                ctype = r.headers.get("Content-Type", "application/octet-stream")
+                return self._send(200, jellyfin.without_token(r.read(jellyfin.MAX_BYTES).decode()).encode(), ctype)
+            self._stream(r, ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"))
+
+    def _relay_audiobookshelf(self, m: re.Match[str]) -> None:
+        """Pass on a book's audio file, with byte ranges so the player can seek, or its cover."""
+        target = audiobookshelf_relay_target(*m.groups())
+        if target is None:
+            return self._not_found()
+        server, login, path = target
+        headers = {"Range": self.headers["Range"]} if self.headers.get("Range") else {}
+        try:
+            r = audiobookshelf.stream(server, login, path, headers)
+        except urllib.error.HTTPError as e:
+            return self._send(e.code, f"HTTP {e.code} from Audiobookshelf".encode(), "text/plain")
+        except (OSError, feeds.FeedError) as e:
+            return self._send(502, f"couldn't reach Audiobookshelf: {e}".encode(), "text/plain")
+        with r:
+            self._stream(r, ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"))
+
+    def _relay_image(self, m: re.Match[str]) -> None:
+        """Serve a Jellyfin preview through this origin to avoid browser mixed content blocking."""
+        result = jellyfin_image_target(m.group(1), m.group(2))
+        if result is None:
+            return self._not_found()
+        (server, login), path = result
+        r = self._open_jellyfin(server, login, path, {})
+        if r is None:
+            return
+        with r:
+            self._stream(r, ("Content-Length",), {"Content-Type": r.headers.get("Content-Type", "application/octet-stream"),
+                                                  "Cache-Control": "no-store"})
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path, query = parsed.path, parse_qs(parsed.query)
@@ -2035,51 +2060,6 @@ class Handler(BaseHTTPRequestHandler):
         if m := ABS_RELAY.fullmatch(path):
             return self._relay_audiobookshelf(m)
         self._not_found()
-
-    def _relay_image(self, m: re.Match[str]) -> None:
-        """Serve a Jellyfin preview through this origin to avoid browser mixed content blocking."""
-        result = jellyfin_image_target(m.group(1), m.group(2))
-        if result is None:
-            return self._not_found()
-        (server, login), path = result
-        r = self._open_jellyfin(server, login, path, {})
-        if r is None:
-            return
-        with r:
-            self._stream(r, ("Content-Length",), {"Content-Type": r.headers.get("Content-Type", "application/octet-stream"),
-                                                  "Cache-Control": "no-store"})
-
-    def _relay_audiobookshelf(self, m: re.Match[str]) -> None:
-        """Pass on a book's audio file, with byte ranges so the player can seek, or its cover."""
-        target = audiobookshelf_relay_target(*m.groups())
-        if target is None:
-            return self._not_found()
-        server, login, path = target
-        headers = {"Range": self.headers["Range"]} if self.headers.get("Range") else {}
-        try:
-            r = audiobookshelf.stream(server, login, path, headers)
-        except urllib.error.HTTPError as e:
-            return self._send(e.code, f"HTTP {e.code} from Audiobookshelf".encode(), "text/plain")
-        except (OSError, feeds.FeedError) as e:
-            return self._send(502, f"couldn't reach Audiobookshelf: {e}".encode(), "text/plain")
-        with r:
-            self._stream(r, ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"))
-
-    def _relay(self, m: re.Match[str], query: str) -> None:
-        """Pass on a Jellyfin video, playlist or segment, with byte ranges so the player can seek."""
-        target = jellyfin_relay_target(m.group(1), m.group(3))
-        if target is None:
-            return self._not_found()
-        server, login = target
-        headers = {"Range": self.headers["Range"]} if self.headers.get("Range") else {}
-        r = self._open_jellyfin(server, login, m.group(2) + (f"?{jellyfin.without_token(query)}" if query else ""), headers)
-        if r is None:
-            return
-        with r:
-            if m.group(2).endswith(".m3u8"):  # playlists name the next files with the token in them
-                ctype = r.headers.get("Content-Type", "application/octet-stream")
-                return self._send(200, jellyfin.without_token(r.read(jellyfin.MAX_BYTES).decode()).encode(), ctype)
-            self._stream(r, ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"))
 
     def _list_file(self, name: str) -> None:
         """An uploaded list of links, as it was uploaded, for "Visit source"."""
@@ -2436,18 +2416,15 @@ def settings_api(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
     return {"ok": not error, "error": error, **settings(body_choice(body))}, 400 if error else 200
 
 
-def add_mode(name: object, copy_from: str | None = None) -> str | None:
-    """Add a mode whose settings start as a copy of another mode's, or the defaults. The page that
-    added it chooses it (see modes_api), so the panel shows its settings to change. The calendar doesn't
-    turn it on until you turn on a situation (see set_mode_when). Returns an error message, or None."""
-    with lock:
-        error = mode_name_error(name)
-        if error:
-            return error
-        assert isinstance(name, str)  # checked by mode_name_error above
-        name = name.strip()
-        modes.append({"name": name, "when": dict.fromkeys(SITUATIONS, False), "terms": mode_terms(copy_from) or dict(ranking.DEFAULT_TERMS)})
-    write_settings()
+def when_error(when: object) -> str | None:
+    """Why this can't change a mode's toggles ({situation: bool}, some or all), or None if it can."""
+    if not isinstance(when, dict) or not when:
+        return "expected the situations to turn on or off"
+    unknown = [k for k in when if k not in SITUATIONS]
+    if unknown:
+        return f"there's no situation called {unknown[0]}"
+    if not all(isinstance(v, bool) for v in when.values()):
+        return "each situation must be on (true) or off (false)"
     return None
 
 
@@ -2462,6 +2439,21 @@ def set_mode_when(name: object, when: object) -> str | None:
         if mode is None:
             return f"there's no mode called {name}"
         mode["when"].update(when)
+    write_settings()
+    return None
+
+
+def add_mode(name: object, copy_from: str | None = None) -> str | None:
+    """Add a mode whose settings start as a copy of another mode's, or the defaults. The page that
+    added it chooses it (see modes_api), so the panel shows its settings to change. The calendar doesn't
+    turn it on until you turn on a situation (see set_mode_when). Returns an error message, or None."""
+    with lock:
+        error = mode_name_error(name)
+        if error:
+            return error
+        assert isinstance(name, str)  # checked by mode_name_error above
+        name = name.strip()
+        modes.append({"name": name, "when": dict.fromkeys(SITUATIONS, False), "terms": mode_terms(copy_from) or dict(ranking.DEFAULT_TERMS)})
     write_settings()
     return None
 
@@ -2519,6 +2511,14 @@ def refresh_api(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
     return {"ok": True}, 200
 
 
+def jellyfin_post(url: str) -> tuple[str, dict[str, Any]] | None:
+    """(server, login) for a Jellyfin post in the feed, or None."""
+    with lock:
+        known = any(p["url"] == url and p.get("jellyfin") for s in subscriptions.values() for p in s.get("items", []))
+    login = jellyfin.login_for(url, jellyfin.read_logins(JELLYFIN_FILE)[0]) if known else None
+    return (jellyfin.server_of(url), login) if login is not None else None
+
+
 def jellyfin_play(url: str) -> dict[str, Any]:
     """Where the browser can play a Jellyfin post: {"src": relay address, "hls": bool}, or {"error": …}."""
     target = jellyfin_post(url)
@@ -2570,6 +2570,15 @@ def allow_paused() -> bool:
     return True
 
 
+def known_urls() -> set[str]:
+    urls: set[str] = set()
+    subs = read_entries()
+    with lock:
+        for sub_url in subs:
+            urls.update(post["url"] for post in subscriptions.get(sub_url, {}).get("items", []))
+    return urls
+
+
 def unsubscribe(url: str) -> bool:
     """Remove the subscription, with its posts and when you opened or tagged them, so subscribing
     again starts afresh. Posts that are also in another subscription keep theirs."""
@@ -2598,15 +2607,6 @@ def unsubscribe(url: str) -> bool:
     save_state()
     save_daily_limit()
     return True
-
-
-def known_urls() -> set[str]:
-    urls: set[str] = set()
-    subs = read_entries()
-    with lock:
-        for sub_url in subs:
-            urls.update(post["url"] for post in subscriptions.get(sub_url, {}).get("items", []))
-    return urls
 
 
 def check_subscription(url: str) -> bool:

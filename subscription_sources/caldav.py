@@ -181,6 +181,13 @@ def _request(url: str, method: str = "GET", body: bytes | None = None, headers: 
         raise CalDAVError(f"couldn't fetch calendar {url}: {e}") from e
 
 
+def _parse_calendar_data(body: bytes, resource_url: str) -> dict[str, Any]:
+    try:
+        return parse_calendar_data(body, resource_url)
+    except ICalendarError as e:
+        raise CalDAVError(str(e)) from e
+
+
 def fetch(url: str, login: object = None) -> dict[str, Any]:
     """Fetch an .ics URL or calendar collection using optional service-side Basic credentials."""
     clean_url, auth = _url_and_auth(url, login)
@@ -230,13 +237,6 @@ def fetch(url: str, login: object = None) -> dict[str, Any]:
             if data is not None and data.text:
                 items.extend(parse_calendar_resource(data.text, resource_url))
     return {**calendar_result(items, title, clean_url), "version": version}
-
-
-def _parse_calendar_data(body: bytes, resource_url: str) -> dict[str, Any]:
-    try:
-        return parse_calendar_data(body, resource_url)
-    except ICalendarError as e:
-        raise CalDAVError(str(e)) from e
 
 
 def _propfind(url: str, props: str, auth: str | None, *, timeout: float = TIMEOUT,

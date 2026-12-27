@@ -309,13 +309,6 @@ function showViewState(art, item) {
   old.replaceWith(details);
 }
 
-function render() {
-  if (postPage) return renderPost();
-  if (subscriptionPage) return renderSubscription();
-  shown = items;
-  renderList(feedEl, items, "feed");
-}
-
 function renderPost() {
   if (!postData) return;
   document.getElementById("post-loading")?.remove();
@@ -346,6 +339,13 @@ function renderPost() {
     if (!group.items.length) container.replaceChildren(...(group.id === "similar" ? [el("p", { class: "section-note" }, "No similar posts found with the current similarity settings.")] : []));
   }
   for (const [id, c] of cards) if (!ids.has(c.prefix)) cards.delete(id);
+}
+
+function render() {
+  if (postPage) return renderPost();
+  if (subscriptionPage) return renderSubscription();
+  shown = items;
+  renderList(feedEl, items, "feed");
 }
 
 // One row of the subscription's Sequences view: a picture (its first part's), the sequence's name, which opens its first part's page (the sequence
@@ -602,20 +602,23 @@ function why(item) {
 let loading = null;
 let queued = null;
 
-function load(how = {}) {
-  if (loading) {
-    queued = { reorder: queued?.reorder || how.reorder, more: queued?.more || how.more };
-    return loading;
-  }
-  loading = fetchFeed(how).finally(() => {
-    loading = null;
-    if (queued) {
-      const next = queued;
-      queued = null;
-      load(next);
-    }
-  });
-  return loading;
+function showFeed(data, more = false) {
+  items = more ? appendNew(items, data.items) : data.items;
+  render();
+  if (!items.length) feedEl.replaceChildren(el("p", {}, searchEl.value.trim() ? "No posts match your search." : data.mode && !data.mode.name && data.post_limit === 0 ? "No mode is on, so the feed is empty. Pick one in Settings to use it until the calendar next changes the mode, or choose there when the calendar turns one on." : data.post_limit === 0 && data.total ? `The post limit is 0${data.mode?.name ? ` in ${data.mode.name} mode` : ""}, so the feed is empty. Change it in Settings.` : data.waiting ? "No posts with their details fetched yet. Reload once they are." : "No posts in your feed yet."));
+  showRanked(data);
+}
+
+function showPost(data) {
+  postData = data;
+  document.title = `${data.item.title || "Post"} · Content Feed`;
+  render();
+  showStatus(data, "");
+  const remaining = Math.max(0, data.similar.total - data.similar.items.length,
+    ...data.sequences.map((g) => g.total - g.items.length));
+  const more = document.getElementById("more");
+  more.hidden = !remaining;
+  more.textContent = "Show more related posts";
 }
 
 async function fetchFeed({ reorder = false, more = false } = {}) {
@@ -682,23 +685,20 @@ async function fetchFeed({ reorder = false, more = false } = {}) {
   }
 }
 
-function showPost(data) {
-  postData = data;
-  document.title = `${data.item.title || "Post"} · Content Feed`;
-  render();
-  showStatus(data, "");
-  const remaining = Math.max(0, data.similar.total - data.similar.items.length,
-    ...data.sequences.map((g) => g.total - g.items.length));
-  const more = document.getElementById("more");
-  more.hidden = !remaining;
-  more.textContent = "Show more related posts";
-}
-
-function showFeed(data, more = false) {
-  items = more ? appendNew(items, data.items) : data.items;
-  render();
-  if (!items.length) feedEl.replaceChildren(el("p", {}, searchEl.value.trim() ? "No posts match your search." : data.mode && !data.mode.name && data.post_limit === 0 ? "No mode is on, so the feed is empty. Pick one in Settings to use it until the calendar next changes the mode, or choose there when the calendar turns one on." : data.post_limit === 0 && data.total ? `The post limit is 0${data.mode?.name ? ` in ${data.mode.name} mode` : ""}, so the feed is empty. Change it in Settings.` : data.waiting ? "No posts with their details fetched yet. Reload once they are." : "No posts in your feed yet."));
-  showRanked(data);
+function load(how = {}) {
+  if (loading) {
+    queued = { reorder: queued?.reorder || how.reorder, more: queued?.more || how.more };
+    return loading;
+  }
+  loading = fetchFeed(how).finally(() => {
+    loading = null;
+    if (queued) {
+      const next = queued;
+      queued = null;
+      load(next);
+    }
+  });
+  return loading;
 }
 
 // How long until the next check of the feed: soon while fetches are under way, else every 30 seconds,
