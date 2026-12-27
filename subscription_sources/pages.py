@@ -291,11 +291,6 @@ def audio_file_minutes(url: str) -> float | None:
         return None
 
 
-def audio_range_headers(url: str) -> dict[str, str] | None:
-    """Request just the header of a URL that points to an audio file."""
-    return {"Range": f"bytes=0-{AUDIO_HEAD_BYTES - 1}"} if is_audio_url(url) else None
-
-
 def read_audio_metadata(response: Response, url: str, item: dict[str, Any]) -> None:
     """Record a direct audio URL and read the duration when it serves an MP3."""
     item["audio"] = url

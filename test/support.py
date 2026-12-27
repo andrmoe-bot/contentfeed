@@ -3,8 +3,26 @@
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 
 import server
+
+
+REAL_SUBMIT = server.submit_once
+
+
+@contextmanager
+def mock_page_jobs():
+    """Record page jobs while letting other work use the real queue."""
+    jobs = Mock()
+
+    def submit(work, *args, **kwargs):
+        if work is server.refresh:
+            return jobs(*args, **kwargs)
+        return REAL_SUBMIT(work, *args, **kwargs)
+
+    with patch.object(server, "submit_once", side_effect=submit):
+        yield jobs
 
 
 @contextmanager

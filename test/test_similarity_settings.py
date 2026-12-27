@@ -12,13 +12,13 @@ from unittest.mock import patch
 
 import ranking
 import server
-from .support import temporary_data_dir
+from .support import mock_page_jobs, temporary_data_dir
 
 
 def normal(settings=None):
     """The settings in effect in the Normal mode: in the server, or in settings as saved or served."""
     if settings is None:
-        return server.terms_for('Normal')
+        return server.mode_terms('Normal')
     return next(m["terms"] for m in settings["modes"] if m["name"] == "Normal")
 
 
@@ -122,7 +122,7 @@ class SimilaritySettingsTests(unittest.TestCase):
             server.viewed[posts[0]['url']] = now
             stack.enter_context(patch.object(server, 'subscriptions', {sub: {'title': 'Example', 'items': posts}}))
             stack.enter_context(patch.object(server, 'pending', set()))
-            stack.enter_context(patch.object(server, 'schedule'))
+            stack.enter_context(mock_page_jobs())
             stack.enter_context(patch.object(server, 'schedule_subscription'))
             httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
             httpd.ranker = 'score'

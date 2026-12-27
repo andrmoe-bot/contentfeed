@@ -30,11 +30,6 @@ MAX_ITEMS = 1000  # for series without seasons, newest first
 IMAGE_WIDTH = 960
 
 
-def is_video_page(url: str) -> bool:
-    """Whether a page belongs to NRK TV, where the player determines the runtime."""
-    return urlparse(url).netloc.removeprefix("www.") == "tv.nrk.no"
-
-
 def series_id(url: str) -> str | None:
     """The series' id in a tv.nrk.no address, such as "skam" in https://tv.nrk.no/serie/skam/sesong/1."""
     p = urlparse(url)
@@ -74,15 +69,12 @@ MONTHS = ["januar", "februar", "mars", "april", "mai", "juni", "juli", "august",
 RELATIVE_DAY = re.compile(r"^(I dag|I går|Mandag|Tirsdag|Onsdag|Torsdag|Fredag|Lørdag|Søndag)\b")
 
 
-def dated(name: str, day: datetime | None) -> str:
-    """The title with a day such as "I går" replaced by its date, so it stays right."""
-    return RELATIVE_DAY.sub(f"{day.day}. {MONTHS[day.month - 1]}", name) if day else name
-
-
 def post(series: str, season: str, episode: dict[str, Any], number: list[int] | None) -> dict[str, Any]:
     titles = episode.get("titles") or {}
     published = parse_date(episode.get("releaseDateOnDemand") or episode.get("usageRights", {}).get("from", {}).get("date"))
-    name = dated(titles.get("title") or episode["prfId"], published)
+    name = titles.get("title") or episode["prfId"]
+    if published:
+        name = RELATIVE_DAY.sub(f"{published.day}. {MONTHS[published.month - 1]}", name)
     p = {
         "url": f"{SITE}/serie/{series}/sesong/{quote(season)}/episode/{quote(episode['prfId'])}",
         "title": (f"S{number[0]}E{number[1]} · {name}" if number else name)[:300],
@@ -106,10 +98,6 @@ def available(episode: dict[str, Any]) -> bool:
     return episode.get("availability", {}).get("status", "available") == "available" and bool(episode.get("prfId"))
 
 
-def last_part(href: str) -> str:
-    return href.rstrip("/").rsplit("/", 1)[-1]
-
-
 def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:
     """The series' episodes that can be watched, like feeds.fetch(). known: urls the feed already has."""
     series = series_id(url)
@@ -122,7 +110,7 @@ def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:
         info = data.get(series_type) or {}  # such as data["sequential"], with its titles
         if data.get("seriesType") == "sequential":
             items = [
-                post(series, last_part(season["_links"]["self"]["href"]), ep,
+                post(series, season["_links"]["self"]["href"].rstrip("/").rsplit("/", 1)[-1], ep,
                      [season.get("sequenceNumber") or 0, ep.get("sequenceNumber") or 0])
                 for season in embedded.get("seasons", [])
                 for ep in season.get("_embedded", {}).get("episodes", []) if available(ep)

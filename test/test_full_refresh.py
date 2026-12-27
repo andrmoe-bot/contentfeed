@@ -5,7 +5,8 @@ import threading
 from unittest.mock import patch
 
 import server
-from .test_server import REAL_SCHEDULE, ServerCase
+from .support import REAL_SUBMIT
+from .test_server import ServerCase
 
 DAY = 1_772_712_000
 
@@ -32,7 +33,7 @@ class RefreshCase(ServerCase):
 
     def run_refresh(self, fresh, source="feed"):
         with patch.object(server, "read_source", return_value=(source, fresh)) as read, \
-                patch.object(server, "schedule", REAL_SCHEDULE), \
+                patch.object(server, "submit_once", REAL_SUBMIT), \
                 patch.object(server, "fetch_metadata", side_effect=self.page):
             server.full_refresh_subscription(self.url)
             run = server.full_refreshes[self.url]
@@ -124,7 +125,7 @@ class CancelTests(RefreshCase):
             release.wait(5)  # the first fetch is under way while the others wait in example.com's queue
             return self.page(url)
         with patch.object(server, "read_source", return_value=("feed", {"title": "Example", "items": posts})), \
-                patch.object(server, "schedule", REAL_SCHEDULE), patch.object(server, "fetch_metadata", side_effect=page):
+                patch.object(server, "submit_once", REAL_SUBMIT), patch.object(server, "fetch_metadata", side_effect=page):
             server.full_refresh_subscription(self.url)
             self.assertTrue(started.wait(5))
             self.assertTrue(server.cancel_full_refresh(self.url))

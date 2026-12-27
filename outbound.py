@@ -83,8 +83,8 @@ class _Response:
 
 def _release(host: str, outcome: Literal["answered", "failed", "neither"], *,
              retry_after: float = 0.0, reason: str = "") -> None:
-    """Let the host's next request go, MIN_INTERVAL from now, or after a failure the back-off (see
-    _backoff), and at least retry_after seconds from now. outcome: "answered" (the host is fine, which
+    """Let the host's next request go, MIN_INTERVAL from now, or after a failure the back-off,
+    and at least retry_after seconds from now. outcome: "answered" (the host is fine, which
     ends a back-off), "failed" (see _failure) or "neither", such as for a malformed address, which
     leaves the count of failures as it is."""
     with _condition:
@@ -93,22 +93,15 @@ def _release(host: str, outcome: Literal["answered", "failed", "neither"], *,
         wait = MIN_INTERVAL
         if outcome == "failed":
             state["failures"] += 1
-            wait = max(wait, _backoff(state["failures"]), retry_after)
-            print(f"Backing off {host} for {wait:.0f} s: {reason} "
-                  f"({_ordinal(state['failures'])} failure in a row).")
+            failures = state["failures"]
+            backoff = min(BACKOFF_MAX, BACKOFF_BASE * 2 ** min(failures - 1, 30))
+            wait = max(wait, backoff, retry_after)
+            suffix = "th" if 10 <= failures % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(failures % 10, "th")
+            print(f"Backing off {host} for {wait:.0f} s: {reason} ({failures}{suffix} failure in a row).")
         elif outcome == "answered":
             state["failures"] = 0
         state["next"] = max(state["next"], time.monotonic() + wait)
         _condition.notify_all()
-
-
-def _backoff(failures: int) -> float:
-    """The wait after this many failures in a row: BACKOFF_BASE, doubling each time, up to BACKOFF_MAX."""
-    return min(BACKOFF_MAX, BACKOFF_BASE * 2 ** min(failures - 1, 30))
-
-
-def _ordinal(n: int) -> str:
-    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
 def _retry_after(value: str | None) -> float:

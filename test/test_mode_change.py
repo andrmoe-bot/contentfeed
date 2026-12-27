@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import ranking
 import server
-from .support import temporary_data_dir
+from .support import mock_page_jobs, temporary_data_dir
 from .test_ranking import NOW, item
 
 # These tests use a 30-minute lead time (the default is 0).
@@ -74,7 +74,7 @@ class ModeChangeServerTests(unittest.TestCase):
         self.stack.enter_context(patch.object(server, "modes", [
             {"name": "Meeting", "when": dict.fromkeys(server.SITUATIONS, False) | {"busy": True}, "terms": ranking.TERMS},
             {"name": "Normal", "when": dict.fromkeys(server.SITUATIONS, True) | {"busy": False}, "terms": ranking.TERMS}]))
-        self.stack.enter_context(patch.object(server, "schedule", return_value=None))
+        self.stack.enter_context(mock_page_jobs())
         self.stack.enter_context(patch.object(server, "schedule_subscription", return_value=None))
         self.url = "https://example.com/feed"
         self.short = {"url": "https://example.com/short", "title": "Short",

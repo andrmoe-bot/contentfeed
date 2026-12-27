@@ -568,11 +568,6 @@ def title_numbers(title: str) -> tuple[int, ...]:
     return tuple(n for n in map(int, re.findall(r"\d+", title)) if n < 1000)
 
 
-def follows(before: tuple[int, ...], after: tuple[int, ...]) -> bool:
-    """Whether numbers after come right after before: all the same but one, which is 1 higher."""
-    return len(before) == len(after) and sum(a != b for a, b in zip(before, after)) == 1 and sum(after) == sum(before) + 1
-
-
 def title_sequence(posts: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """For a subscription's posts, in feed order: {a post's url: the post it follows}, the nearest one if several."""
     numbers = [title_numbers(p.get("title") or "") for p in posts]
@@ -582,7 +577,10 @@ def title_sequence(posts: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             continue
         near = sorted(range(max(0, i - SEQUENCE_NEAR), min(len(posts), i + SEQUENCE_NEAR + 1)), key=lambda j: abs(j - i))
         for j in near:
-            if follows(numbers[j], numbers[i]):
+            before, after = numbers[j], numbers[i]
+            # Consecutive titles differ in exactly one number, which increases by one.
+            if (len(before) == len(after) and sum(a != b for a, b in zip(before, after)) == 1
+                    and sum(after) == sum(before) + 1):
                 out[p["url"]] = posts[j]
                 break
     return out

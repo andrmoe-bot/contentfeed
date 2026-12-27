@@ -143,11 +143,6 @@ SOURCE_TABLE: tuple[Source, ...] = ()
 SOURCE_BY_NAME: dict[str, Source] = {}
 
 
-def version_label() -> str:
-    """The version shown in the page footer."""
-    return VERSION + (f" ({COMMIT})" if COMMIT else "")
-
-
 _entries_read: dict[Path, tuple[tuple[int, int, int], list[str]]] = {}  # path -> (file stamp, entries)
 
 
@@ -218,7 +213,8 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
     watch_page = feeds.watch_page_defaults(url)
     item.update(watch_page)
     try:
-        with feeds.open_url(url, "text/html,*/*", pages.audio_range_headers(url)) as resp:
+        headers = {"Range": f"bytes=0-{pages.AUDIO_HEAD_BYTES - 1}"} if feeds.is_audio_url(url) else None
+        with feeds.open_url(url, "text/html,*/*", headers) as resp:
             ctype = resp.headers.get_content_type()
             final_url = resp.geturl()
             if ctype.startswith("audio/"):
@@ -235,7 +231,7 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
                 # A page with a video file but no length for it, such as stortinget.no's archive, gives
                 # the file's own length, not the time to read the page's text.
                 video_file = pages.page_video_file(parser, final_url) if not watch_page else None
-                video = bool(watch_page) or nrk.is_video_page(url)
+                video = bool(watch_page) or urlparse(url).netloc.removeprefix("www.") == "tv.nrk.no"
                 # A podcast episode's page, the only place left to find its audio once it has dropped off
                 # its feed, gives the audio's length too, never the time to read its show notes.
                 audio_file = pages.page_audio_file(parser, final_url) if not (video or video_file) else None
@@ -362,10 +358,6 @@ class Batch:
         self.sealed = self.cancelled = self.finished = False
         self.on_done = on_done
         self.done_event = threading.Event()
-
-    def progress(self) -> tuple[int, int]:
-        """(jobs done, jobs in it); dropped ones aren't done. Call with lock held."""
-        return sum(k not in pending and k not in self.dropped for k in self.keys), len(self.keys)
 
     def ended(self) -> bool:
         """Whether it's sealed, none of its jobs is left and on_done hasn't run. Call with lock held."""
@@ -531,10 +523,6 @@ def post_date(post: dict[str, Any]) -> float | None:
 def newest_first(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Posts by date, newest first, undated ones last."""
     return sorted(posts, key=lambda p: post_date(p) or 0, reverse=True)
-
-
-def schedule(url: str, force: bool = False, batch: Batch | None = None) -> None:
-    submit_once(refresh, url, unless=lambda: url in cache and not force, site=urlparse(url).netloc.lower(), batch=batch)
 
 
 def save_daily_limit() -> None:
@@ -804,10 +792,6 @@ def allow_paused() -> bool:
     return True
 
 
-def insert_subscription(line: str, folder: str | None) -> None:
-    write_feeds(lambda lines: insert_line(lines, line, folder))
-
-
 def subscribe(line: str) -> str | None:
     """Add a subscription to feeds.txt, above the first folder. Returns an error message, or None."""
     url = (line.split() or [""])[0]
@@ -825,7 +809,7 @@ def subscribe(line: str) -> str | None:
     if error:
         save_json(FEED_CACHE_FILE, subscriptions)
         return error
-    insert_subscription(url, None)
+    write_feeds(lambda lines: insert_line(lines, url, None))
     schedule_older(url)
     return None
 
@@ -845,10 +829,11 @@ def full_refresh_status(url: str) -> dict[str, Any] | None:
     run = full_refreshes.get(url)
     if run is None:
         return None
-    done, total = run["batch"].progress()
+    batch = run["batch"]
+    done = sum(k not in pending and k not in batch.dropped for k in batch.keys)
     return {"phase": run["phase"], "started": run["started"], "finished": run.get("finished"),
-            "done": done, "total": total, "summary": run.get("summary"), "error": run.get("error"),
-            "cancelled": run["batch"].cancelled}
+            "done": done, "total": len(batch.keys), "summary": run.get("summary"), "error": run.get("error"),
+            "cancelled": batch.cancelled}
 
 
 def media_type_counts(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1561,12 +1546,6 @@ def tag_rule(body: dict[str, Any]) -> dict[str, Any] | str:
     return {"field": field, "op": op, "value": value}
 
 
-def terms_for(name: str | None) -> dict[str, Any]:
-    """The terms in effect in a mode: its own. With no such mode, as when none is on, the defaults.
-    Call with lock held."""
-    return {**ranking.DEFAULT_TERMS, **(mode_terms(name) or {})}
-
-
 def is_timed(event: dict[str, Any]) -> bool:
     """Whether a calendar item is an event at a time of day, with a start and an end: the events that
     turn modes on. All-day events, such as birthdays, and tasks don't."""
@@ -2035,7 +2014,8 @@ def schedule_details(key: str, force: bool = False, batch: Batch | None = None) 
     if key.startswith("video:"):
         schedule_video_metadata(key.removeprefix("video:"), **extra)
     else:
-        schedule(key, force=force, **extra)
+        submit_once(refresh, key, unless=lambda: key in cache and not force,
+                    site=urlparse(key).netloc.lower(), batch=batch)
 
 
 def enrichment_key(post: dict[str, Any], cached: dict[str, Any], pending_keys: Set[str], now: float) -> str | None:
@@ -2202,7 +2182,7 @@ def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict[str, Any] | None
         mode = active_mode(events, now, choice)
         # With no mode on, the main feed is empty; other pages rank with the default settings.
         preview = (mode["name"], terms) if terms and mode["name"] else None
-        terms = terms or terms_for(mode["name"])
+        terms = terms or {**ranking.DEFAULT_TERMS, **(mode_terms(mode["name"]) or {})}
         if preview and mode["source"] != "none":
             # A previewed lead time can move the next mode change, such as by opening a gap between
             # meetings, so the points for running past it follow the preview.
@@ -2455,11 +2435,6 @@ def jellyfin_post(url: str) -> tuple[str, dict[str, Any]] | None:
     return (jellyfin.server_of(url), login) if login is not None else None
 
 
-def jellyfin_relay_target(key: str, item: str) -> tuple[str, dict[str, Any]] | None:
-    """(server, login) for a relay request, if item is a post in the feed on the server with that key."""
-    return next(((server, login) for _, server, login in jellyfin_posts(key, item)), None)
-
-
 def jellyfin_image_target(key: str, item: str) -> tuple[tuple[str, dict[str, Any]], str] | None:
     """The authenticated Jellyfin image URL for a pictured post in the feed."""
     for post, server, login in jellyfin_posts(key, item):
@@ -2538,7 +2513,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _relay(self, m: re.Match[str], query: str) -> None:
         """Pass on a Jellyfin video, playlist or segment, with byte ranges so the player can seek."""
-        target = jellyfin_relay_target(m.group(1), m.group(3))
+        target = next(((server, login) for _, server, login in jellyfin_posts(m.group(1), m.group(3))), None)
         if target is None:
             return self._not_found()
         server, login = target
@@ -2583,7 +2558,8 @@ class Handler(BaseHTTPRequestHandler):
     def _page(self, name: str) -> None:
         body = (ROOT / name).read_bytes()
         if name.endswith(".html"):
-            body = body.replace(b"{{VERSION}}", version_label().encode("ascii"))
+            version = VERSION + (f" ({COMMIT})" if COMMIT else "")
+            body = body.replace(b"{{VERSION}}", version.encode("ascii"))
         self._send(200, body, CONTENT_TYPES[Path(name).suffix])
 
     def _feed_json(self, obj: object) -> None:
