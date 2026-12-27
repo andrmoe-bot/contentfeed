@@ -120,7 +120,7 @@ A subscription can be an RSS or Atom feed, a CalDAV calendar collection or share
 (`youtube.com/@handle`, `/channel/…`) or playlist, a subreddit, a blog, a Mastodon profile and so on.
 A podcast's feed, or a page listing audio files, plays its episodes in the cards (see Podcasts and audio).
 It can also be a file of links you upload (see Lists of links), a blog or news page without a feed (see Pages without a feed), a series on NRK TV
-(see NRK TV), an HBO Max show or movie (see HBO Max), an author on arXiv or Google Scholar (see Authors), the papers citing a paper (see Citations)
+(see NRK TV), an HBO Max show or movie (see HBO Max),
 a Jellyfin server (see Jellyfin) or an audiobook or book series on an Audiobookshelf server (see Audiobookshelf).
 Incomplete tasks appear as cards; events don't — they take place when scheduled, not whenever the
 feed happens to show them, so they only turn modes on (see Modes), such as a mode with a post limit
@@ -191,12 +191,11 @@ longer than 60 minutes "maybe later" (white). A rule compares one detail of a po
 
 - **age**: older or newer than a number of days, weeks, months (30 days) or years (365 days)
 - **length**: longer or shorter than a number of minutes
-- **title**, **description**, **author** or **address**: contains or doesn't contain some text, ignoring case
+- **title**, **description** or **address**: contains or doesn't contain some text, ignoring case
 - **type**: is or isn't a video, audio (a podcast episode) or text
 
 Posts you've already tagged keep their tag, and posts without the detail are left alone: those
-without a date by age rules, those whose length isn't known yet by length rules, and those without
-an author list (only arXiv's posts have one) by author rules. It can't be undone in one step: click
+without a date by age rules, those whose length isn't known yet by length rules. It can't be undone in one step: click
 the dot on a post in the feed to remove its tag.
 
 You can also add links and subscriptions from the box at the top of the Subscriptions
@@ -266,8 +265,7 @@ such as `https://www.anthropic.com/news`, and the feed reads the posts from the 
   are (so not `/research/team/alignment` on a page of `/research/…` posts). Links in the page's navigation,
   header and footer don't count, and nor do tags, categories, authors and social media.
 - If there are fewer than two of those, they are the links to the folder the page links to most, first on
-  its own site (such as `/post/…` on Eleos AI's `/research`), then on others (such as `arxiv.org/abs/…` on a
-  page listing papers).
+  its own site (such as `/post/…` on Eleos AI's `/research`), then on other sites.
 - A page that adds its links with JavaScript has none of these. Then the posts are the pages under it in
   the site's sitemap, if it has one.
 
@@ -404,54 +402,6 @@ ContentFeed reads its public show and season pages for available episodes and ch
 Each season is a sequence, so opening an episode makes the next episode in that season next up. You can also
 subscribe to a movie page; it appears as one post. Clicking a card opens it on HBO Max; it doesn't play in the card.
 
-## Authors
-
-To follow a researcher's papers, subscribe to one of these:
-
-- **An arXiv author page**, such as `https://arxiv.org/a/lecun_y_1`: the papers the author has claimed
-  on arXiv, from the page's own feed. Authors get such a page once they claim their papers, so it may
-  be missing or behind on recent ones.
-- **An arXiv author search**: search arXiv for the author's name with "Authors" chosen, as "LeCun, Yann",
-  and subscribe to the results' address (`https://arxiv.org/search/?query=LeCun%2C+Yann&searchtype=author…`).
-  The feed asks arXiv's API for the 50 newest papers by anyone with that name, so a common name brings
-  other people's papers too.
-- **A Google Scholar profile**, such as `https://scholar.google.com/citations?user=JicYPdAAAAAJ`: the papers
-  on the profile, including ones not on arXiv. Google Scholar has no feed or API, so the server reads the
-  newest 100 from the profile page, which can break when Google changes it. It gives only each paper's year,
-  so papers show approximate dates: the middle of their year at first, and the day they appeared on
-  the profile for recent papers found later. Google Scholar turns away clients that ask often, so a profile is
-  checked at most every 6 hours (Check now and Refresh all check it anyway), and each paper's own page is never
-  read. If Google asks for a CAPTCHA instead, the Subscriptions page shows the error and later checks try again.
-  Cards link to the paper's page on Google Scholar.
-
-arXiv papers link to their abstract page, without a version number, so a new version of a paper is
-the same post.
-
-## Citations
-
-To get the new papers that cite a paper, subscribe to the paper's link:
-
-- **On arXiv**: its abstract, PDF or HTML page, such as `https://arxiv.org/abs/1706.03762` (any version).
-- **On Google Scholar**: the paper on an author's profile (the link of a card from a profile you follow, or
-  `scholar.google.com/citations?view_op=view_citation&…`), its "Cited by" list (`scholar.google.com/scholar?cites=…`)
-  or its versions (`scholar.google.com/scholar?cluster=…`).
-
-The citing papers come from [OpenAlex](https://openalex.org), a free, open catalog of scholarly papers and what
-they cite, which needs no account: the 50 newest by publication date, leaving out papers dated in the future
-(such as a journal's next issue). An arXiv paper is found on OpenAlex by its arXiv DOI. A Google Scholar paper
-is found by its title and year, read once from Google Scholar, or not at all for a paper on a profile you follow;
-if Google asks for a CAPTCHA, the Subscriptions page shows the error and later checks try again. Once found, the
-paper is remembered and Google Scholar isn't asked again. A citation subscription is checked at most every 6 hours
-(Check now and Refresh all check it anyway). Without a key, OpenAlex gives each network address a small free
-daily budget, plenty for a few subscriptions; for many, get a free key at openalex.org and start the server
-with it in the `OPENALEX_API_KEY` environment variable.
-
-A citing paper links to its arXiv abstract when it is on arXiv, so a paper by an author you follow on arXiv
-that cites a paper you follow is one card. Cards of papers say why they are in the feed, under the source line:
-**✍ Paper by** the author, for an author on arXiv or Google Scholar, and **❝ Cites** “the cited paper”, for a
-citation subscription, with one label for each subscription the paper is in. Searching the feed finds the
-author's name and the cited paper's title too.
-
 ## Viewed items
 
 Opening an item (clicking its link, middle-clicking it, or playing its video) records when you
@@ -557,15 +507,7 @@ All scoring terms add their configured signed points; negative values subtract p
 - 0 (off) × the **sum** over everything you opened recently of similarity × the fraction of the 24-hour window remaining since opening; each match contributes on its own, not just the strongest (see below)
 - 0 for its media type: video (YouTube, Jellyfin, NRK TV, pages with a video file), audio (podcast episodes,
   audiobook chapters and other audio files, see Podcasts and audio), image (a link straight to a picture) or article (anything else). Each has its own setting, which may be negative, to favor or hold back that type.
-- 0 per **minute away from the target content length** by default. Content length adds `weight × |estimated minutes − target minutes|`. Set a negative weight to favor content near the target, or a positive weight to favor content farther away. The target defaults to 0 minutes, preserving existing scores; both the weight and target are configurable in Settings. Runtime metadata is used where available; text is estimated at 200 words per minute (at least one minute). Feed text may be only an excerpt, and page estimates can include surrounding text. Unknown lengths have no adjustment. A post whose length or exact publication time is missing stays out of the main feed until its details have been fetched; the server fetches them in the background as soon as it sees the post, and the status line says how many posts are waiting ("3 posts waiting for details"). If the details turn out to be unavailable, the post stays out, and is fetched again every six hours; its subscription's page lists it under "Missing details", and the Subscriptions page counts it. Tasks, Jellyfin and Google Scholar posts, whose details can't be fetched, enter at once. A podcast episode's page isn't fetched, since its text would give a reading time, but an audio file that is a post's own address is (see Podcasts and audio). Fetches wait in a queue per site and run one request at a time per site, so a site with many posts to fetch doesn't hold up others. When a page of the site loads, the posts it shows that are still incomplete (on a subscription's or a post's page) are fetched again if they weren't in the last six hours. YouTube updates fetch runtime and exact publication time together. Unavailable data stays unknown and recent attempts are skipped for six hours.
-- 0 (off) for a **middle author** paper: one in the feed for an author you follow (see Authors) who is
-  neither its first nor its last author, when it has at least 4 authors (a second setting). In many fields the
-  first author did most of the work and the last led it, so a negative value holds back papers the author only
-  helped on. Where several authors you follow wrote it, each must be in the middle. Names are matched by surname and
-  first initial, ignoring case and accents. arXiv lists every author; Google Scholar's profile page shows only
-  the first few, then "...", so any shown author but the first is in the middle, and an author it leaves out
-  isn't counted. Neither is a paper from before this setting existed, until its feed is checked again, nor a
-  field that lists authors alphabetically, where the place says nothing.
+- 0 per **minute away from the target content length** by default. Content length adds `weight × |estimated minutes − target minutes|`. Set a negative weight to favor content near the target, or a positive weight to favor content farther away. The target defaults to 0 minutes, preserving existing scores; both the weight and target are configurable in Settings. Runtime metadata is used where available; text is estimated at 200 words per minute (at least one minute). Feed text may be only an excerpt, and page estimates can include surrounding text. Unknown lengths have no adjustment. A post whose length or exact publication time is missing stays out of the main feed until its details have been fetched; the server fetches them in the background as soon as it sees the post, and the status line says how many posts are waiting ("3 posts waiting for details"). If the details turn out to be unavailable, the post stays out, and is fetched again every six hours; its subscription's page lists it under "Missing details", and the Subscriptions page counts it. Tasks, Jellyfin and Audiobookshelf posts, whose details can't be fetched, enter at once. A podcast episode's page isn't fetched, since its text would give a reading time, but an audio file that is a post's own address is (see Podcasts and audio). Fetches wait in a queue per site and run one request at a time per site, so a site with many posts to fetch doesn't hold up others. When a page of the site loads, the posts it shows that are still incomplete (on a subscription's or a post's page) are fetched again if they weren't in the last six hours. YouTube updates fetch runtime and exact publication time together. Unavailable data stays unknown and recent attempts are skipped for six hours.
 - +1 if tagged "show again soon" (green), −5 if "maybe later" (white), −100 if "don't show again" (red)
 - 0 (off) × the **sum of similarities to posts above it**. At −15, a 100% match contributes −15,
   a 50% match contributes −7.5, and two 50% matches contribute −15 together. It uses the same

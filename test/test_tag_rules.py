@@ -17,9 +17,9 @@ class TagRuleTests(ServerCase):
                           "description": "About tides", "published": now - 3 * YEAR, "estimated_minutes": 90}
         self.new_episode = {"url": "https://example.com/ep.mp3", "title": "New episode", "audio": "https://example.com/ep.mp3",
                             "description": "", "published": now - 86400, "estimated_minutes": 30}
-        self.paper = {"url": "https://arxiv.org/abs/1", "title": "A paper", "description": "Tidal models",
-                      "authors": ["Ada Lovelace", "Alan Turing"], "published": None, "media": None}
-        self.posts = [self.old_video, self.new_episode, self.paper]
+        self.article = {"url": "https://example.com/articles/1", "title": "An article", "description": "Tidal models",
+                        "published": None, "media": None}
+        self.posts = [self.old_video, self.new_episode, self.article]
         server.subscriptions[self.url]["items"] = self.posts
 
     def tag(self, field, op, value, color="red"):
@@ -32,19 +32,17 @@ class TagRuleTests(ServerCase):
 
     def test_each_field_and_comparison(self):
         cases = [
-            ("age", "over", YEAR, [self.old_video]),  # the paper has no date
+            ("age", "over", YEAR, [self.old_video]),  # the article has no date
             ("age", "under", YEAR, [self.new_episode]),
-            ("length", "over", 60, [self.old_video]),  # the paper's length isn't known
+            ("length", "over", 60, [self.old_video]),  # the article's length isn't known
             ("length", "under", 60, [self.new_episode]),
             ("title", "contains", "old", [self.old_video]),  # ignoring case
-            ("title", "lacks", "OLD", [self.new_episode, self.paper]),
-            ("description", "contains", "tid", [self.old_video, self.paper]),
+            ("title", "lacks", "OLD", [self.new_episode, self.article]),
+            ("description", "contains", "tid", [self.old_video, self.article]),
             ("description", "lacks", "tid", [self.new_episode]),  # an empty description has no text
-            ("author", "contains", "turing", [self.paper]),
-            ("author", "lacks", "turing", []),  # only the paper has an author list
             ("address", "contains", "youtube.com", [self.old_video]),
             ("type", "is", "audio", [self.new_episode]),
-            ("type", "isnt", "video", [self.new_episode, self.paper]),
+            ("type", "isnt", "video", [self.new_episode, self.article]),
         ]
         for field, op, value, expected in cases:
             with self.subTest(field=field, op=op):
@@ -57,13 +55,13 @@ class TagRuleTests(ServerCase):
         self.assertEqual(self.tagged(), {self.old_video["url"]: "white"})
 
     def test_types_are_the_rankings_media_types(self):
-        # Jellyfin, a page's video file and NRK TV are video, as ranking.media_type says; a paper is an article
+        # Jellyfin, a page's video file and NRK TV are video, as ranking.media_type says.
         jellyfin = {"url": "https://jf.example/1", "title": "Film", "jellyfin": {"id": "1"}, "published": None}
         nrk = {"url": "https://tv.nrk.no/serie/x/1", "title": "Episode", "published": None}
         self.posts += [jellyfin, nrk]
         self.assertEqual(self.tag("type", "is", "video"), 3)
         self.assertEqual(self.tag("type", "is", "article", "white"), 1)
-        self.assertEqual(self.tagged()[self.paper["url"]], "white")
+        self.assertEqual(self.tagged()[self.article["url"]], "white")
 
     def test_kind_of_recording_from_the_page_cache(self):
         # A radio programme at the National Library, which the feed links to but doesn't say is audio
@@ -116,12 +114,12 @@ class TagRuleTests(ServerCase):
         return server.untag_posts_api({"url": url or self.url, "posts": posts, "tag": color})
 
     def test_undo_removes_the_tags_it_gave(self):
-        server.colors[self.paper["url"]] = "green"  # tagged before, so the rule leaves it alone
+        server.colors[self.article["url"]] = "green"  # tagged before, so the rule leaves it alone
         body, _ = server.tag_posts_api({"url": self.url, "field": "length", "op": "over", "value": 0, "tag": "red"})
         self.assertEqual(sorted(body["tagged"]), sorted([self.old_video["url"], self.new_episode["url"]]))
         body, status = self.untag(body["tagged"])
         self.assertEqual((status, body["untagged"]), (200, 2))
-        self.assertEqual(self.tagged(), {self.paper["url"]: "green"})
+        self.assertEqual(self.tagged(), {self.article["url"]: "green"})
 
     def test_undo_keeps_tags_changed_since(self):
         body, _ = server.tag_posts_api({"url": self.url, "field": "length", "op": "over", "value": 0, "tag": "red"})

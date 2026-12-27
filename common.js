@@ -77,7 +77,6 @@ const TAG_RULE_FIELDS = {
   length: { label: "length", kind: "number", ops: NUMBER_OPS, unit: "minutes" },
   title: { label: "title", kind: "text", ops: TEXT_OPS },
   description: { label: "description", kind: "text", ops: TEXT_OPS },
-  author: { label: "author", kind: "text", ops: TEXT_OPS },
   address: { label: "address", kind: "text", ops: TEXT_OPS },
   type: { label: "type", kind: "type", ops: { is: "is", isnt: "isn't" } },
 };
