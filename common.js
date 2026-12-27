@@ -80,7 +80,7 @@ const TAG_RULE_FIELDS = {
   address: { label: "address", kind: "text", ops: TEXT_OPS },
   type: { label: "type", kind: "type", ops: { is: "is", isnt: "isn't" } },
 };
-const POST_TYPES = { video: "video", audio: "audio", image: "image", article: "article" };  // as server.POST_TYPES
+const POST_TYPES = { video: "video", audio: "audio", article: "article" };  // as server.POST_TYPES
 const TAG_NAMES = { green: "show again soon", white: "maybe later", red: "don't show again" };
 
 // A length in minutes as "5 min" or "2 h 5 min", or null when it isn't known.

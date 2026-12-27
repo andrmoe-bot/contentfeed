@@ -15,7 +15,6 @@ class MediaTypeReasonTest(unittest.TestCase):
             ({"url": "https://pod.example/1", "audio": "https://pod.example/1.mp3"}, "audio", "audio file"),
             ({"url": "https://nb.no/items/2", "media": "audio"}, "audio", "audio recording"),
             ({"url": "https://tv.nrk.no/serie/x"}, "video", "NRK TV"),
-            ({"url": "https://a.example/p.jpg", "image": "https://a.example/p.jpg"}, "image", "picture"),
             ({"url": "https://a.example/post", "media": None}, "article", "checked"),
             ({"url": "https://a.example/post"}, None, "nothing has checked"),
         ]
@@ -59,6 +58,12 @@ class SubPostTest(unittest.TestCase):
         post = server.sub_post({"source": "feed"}, {"url": self.URL, "title": "From the feed"})
         self.assertEqual(ranking.media_type(post), "audio")
         self.assertEqual(post["title"], "From the feed")  # what the feed says wins
+
+    def test_cached_direct_image_is_no_longer_a_preview_or_media_type(self):
+        server.cache[self.URL] = {"url": self.URL, "image": self.URL, "media": None}
+        post = server.sub_post({"source": "feed"}, {"url": self.URL})
+        self.assertNotIn("image", post)
+        self.assertEqual(ranking.media_type(post), "article")
 
     def test_what_the_feed_says_wins(self):
         server.cache[self.URL] = {"url": self.URL, "media": "audio"}
