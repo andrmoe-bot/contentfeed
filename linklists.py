@@ -6,7 +6,7 @@ either:
 
 - a plain list: one link per line, optionally followed by its title (`https://example.com/a  Some title`),
   with lines starting with # as comments. A post's other details (description, picture, date and length)
-  are read from its page, the way a link in links.txt is; or
+  are read from its page; or
 - an RSS or Atom file, for a list that carries each link's details itself: its title, date, description
   and length (itunes:duration), as in a podcast's feed.
 

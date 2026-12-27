@@ -47,7 +47,7 @@ def greedy_reference(items, terms):
             total = sum(similarities)
             adjustment = round(Fraction(str(amount)) * total) / 100
             score = ranking.points(it['score'] + adjustment)
-            key = (score, it['last_viewed'] is None, it['date'], it['position'], -positions[it['url']])
+            key = (score, it['last_viewed'] is None, it['date'], -positions[it['url']])
             candidates.append((key, it, total, sum(percent > 0 for percent in similarities), adjustment))
         _, chosen, total, matches, adjustment = max(candidates, key=lambda entry: entry[0])
         remaining.remove(chosen)
@@ -102,9 +102,8 @@ class AboveSimilarityTests(unittest.TestCase):
         self.assertEqual(result[-1]['score'], -7.5)
         self.assertEqual(result, greedy_reference(posts, self.terms(similar_length_weight=20)))
 
-    def test_different_subscriptions_and_independent_links_do_not_match(self):
-        posts = [dict(item('a', 'a'), estimated_minutes=10), dict(item('b', 'b'), estimated_minutes=10),
-                 dict(item('link-a'), estimated_minutes=10), dict(item('link-b'), estimated_minutes=10)]
+    def test_different_subscriptions_do_not_match(self):
+        posts = [dict(item('a', 'a'), estimated_minutes=10), dict(item('b', 'b'), estimated_minutes=10)]
         result = ranking.rank('score', posts, NOW, self.terms(similar_length_weight=1))
         self.assertTrue(all(it['score'] == 0 and not it['reasons'] for it in result))
 
@@ -155,7 +154,7 @@ class AboveSimilarityTests(unittest.TestCase):
                 it = item(str(i), rng.choice([None, 'a', 'b', 'c']),
                           age=rng.choice([None, 0, 12, 50]), date=NOW - rng.randrange(60) * 86400)
                 it.update(estimated_minutes=rng.choice([None, 0, 5, 10, 20, 40]),
-                          color=rng.choice(['white', 'green', 'red']), position=rng.randrange(4))
+                          color=rng.choice(['white', 'green', 'red']))
                 if rng.random() < 0.2:
                     it['next_after'] = 'previous'
                 posts.append(it)

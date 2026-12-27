@@ -12,8 +12,7 @@ A page listing audio files, such as an archive's table of recordings, has them a
 more of them than to any folder of pages: each one plays in its card, titled and dated from the text around
 its link (its table row or list item), since such links are usually just "Download".
 
-Each new post's own page is read once, for its title, description, picture, video and date, the way a link in
-links.txt is. Where several posts' pages have the same title, such as a series' name, they keep the title
+Each new post's own page is read once, for its title, description, picture, video and date. Where several posts' pages have the same title, such as a series' name, they keep the title
 from the list instead, and a description several share, such as the site's, is left out. A post whose
 page has a <video> plays in its card. The date is the first of: the one in the page's metadata, the one
 by its link in the list, and the first date written in the post. A post with none is dated by when the

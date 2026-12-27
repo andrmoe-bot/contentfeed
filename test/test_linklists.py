@@ -66,29 +66,25 @@ class UploadTests(ServerCase):
         error, url = server.upload_list("My links.txt", b"https://a.example/1 One\nhttps://a.example/2 Two\n")
         self.assertIsNone(error)
         self.assertEqual(url, "list:My-links.txt")
-        self.assertIn(url, server.read_entries(server.FEEDS_FILE))
+        self.assertIn(url, server.read_entries())
         self.assertEqual({p["url"] for p in server.subscriptions[url]["items"]}, {"https://a.example/1", "https://a.example/2"})
         status = next(s for s in server.subscription_status() if s["url"] == url)
         self.assertEqual((status["href"], status["source"]), ("/lists/My-links.txt", "list"))
 
         self.assertIsNone(server.upload_list("My links.txt", b"https://a.example/2 Two\n")[0])
         self.assertEqual([p["url"] for p in server.subscriptions[url]["items"]], ["https://a.example/2"])
-        self.assertEqual(server.read_entries(server.FEEDS_FILE).count(url), 1)
+        self.assertEqual(server.read_entries().count(url), 1)
 
     def test_a_file_that_isnt_a_list_is_not_kept(self):
         error, _ = server.upload_list("notes.txt", b"nothing here")
         self.assertIn("no links", error)
         self.assertFalse((server.LISTS_DIR / "notes.txt").exists())
-        self.assertNotIn("list:notes.txt", server.read_entries(server.FEEDS_FILE))
+        self.assertNotIn("list:notes.txt", server.read_entries())
 
     def test_unsubscribing_removes_the_file(self):
         _, url = server.upload_list("radio.xml", RSS.encode())
         self.assertTrue(server.unsubscribe(url))
         self.assertFalse((server.LISTS_DIR / "radio.xml").exists())
-
-    def test_a_list_in_links_txt_is_ignored(self):
-        server.LINKS_FILE.write_text("list:radio.xml\nhttps://a.example/\n")
-        self.assertEqual(server.read_entries(), ["https://a.example/"])
 
     def test_plain_list_posts_get_their_pages_details(self):
         _, url = server.upload_list("l.txt", b"https://a.example/1\nhttps://a.example/2 My title\n")

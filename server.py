@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Content feed: turns a plain list of links and subscriptions into a browsable feed, served on the LAN.
+"""Content feed: turns a plain list of subscriptions into a browsable feed, served on the LAN.
 
 All personal data lives in the data directory (--data-dir, default ./data), never in the code:
-links.txt holds single links and feeds.txt holds subscriptions (RSS/Atom feeds, or pages that have
-one, such as YouTube channels, or blogs without a feed). Both have one URL per line; lines
-starting with "#" are comments. They are created with instructions on first run.
+feeds.txt holds subscriptions, one URL per line, with comments starting with "#".
+The file is created with instructions on first run.
 
-For each link the server fetches the page once and extracts title, description, image and site
+For posts that need details, the server fetches the page and extracts title, description, image and site
 name from OpenGraph / HTML metadata (cached in cache.json). Subscriptions are re-checked on a timer
 and their posts are kept in feeds.json, including posts that have since left the feed. For YouTube
 channels and playlists, older videos than the feed lists are loaded once (see feeds.older_videos).
@@ -78,21 +77,17 @@ def version_label() -> str:
 DEFAULT_DATA_DIR = ROOT / "data"
 # Data files; set_data_dir() points these into the data directory at startup.
 DATA_FILES = {
-    "LINKS_FILE": "links.txt", "FEEDS_FILE": "feeds.txt", "CACHE_FILE": "cache.json", "FEED_CACHE_FILE": "feeds.json",
+    "FEEDS_FILE": "feeds.txt", "CACHE_FILE": "cache.json", "FEED_CACHE_FILE": "feeds.json",
     "STATE_FILE": "state.json", "SETTINGS_FILE": "settings.json", "JELLYFIN_FILE": "jellyfin.json",
     "AUDIOBOOKSHELF_FILE": "audiobookshelf.json", "CALDAV_FILE": "caldav.json", "LISTS_DIR": "lists",
     "LIMIT_FILE": "daily_limit.json",
 }
-LINKS_FILE = FEEDS_FILE = CACHE_FILE = FEED_CACHE_FILE = STATE_FILE = SETTINGS_FILE = JELLYFIN_FILE = AUDIOBOOKSHELF_FILE = CALDAV_FILE = Path()
+FEEDS_FILE = CACHE_FILE = FEED_CACHE_FILE = STATE_FILE = SETTINGS_FILE = JELLYFIN_FILE = AUDIOBOOKSHELF_FILE = CALDAV_FILE = Path()
 LIMIT_FILE = Path()
 LISTS_DIR = Path()  # uploaded files of links, each a subscription (see linklists.py)
 # Before state.json, each of its fields had a file of its own, {url: value}.
-OLD_STATE_FILES = {"added": "added.json", "viewed": "viewed.json", "skipped": "skipped.json", "color": "colors.json"}
+OLD_STATE_FILES = {"viewed": "viewed.json", "skipped": "skipped.json", "color": "colors.json"}
 TEMPLATES = {
-    "links.txt": """\
-# One link per line. Lines starting with # are ignored.
-# Newest links go at the bottom; they show up first in the feed.
-""",
     "feeds.txt": """\
 # Subscriptions: one per line.
 # A line like [Space] starts a folder: the subscriptions below it, up to the next one, are in it, and
@@ -130,7 +125,6 @@ OLDER_RETRY = 6 * 3600  # seconds before trying again to load a channel's older 
 lock = threading.Lock()
 cache: dict[str, dict] = {}
 # What you did with each item, saved together in state.json (see save_state):
-added: dict[str, float] = {}  # url -> unix time the server first saw the link
 viewed: dict[str, float] = {}  # url -> unix time you last opened it
 colors: dict[str, str] = {}  # url -> the tag you gave it (see ranking.TAGS); most items have none
 not_next_up: dict[str, float] = {}  # url -> unix time you said it isn't next up (see sequence_state)
@@ -166,11 +160,9 @@ def set_data_dir(path: Path):
 _entries_read: dict[Path, tuple[tuple, list[str]]] = {}  # path -> (file stamp, entries)
 
 
-def read_entries(path: Path | None = None) -> list[str]:
-    """The URLs, each once, in file order (links.txt by default). A line's first word is its URL; any
-    words after it, such as the tags older versions had, are ignored. The lists are read on almost every
-    request, so they're parsed again only when the file changes."""
-    path = path or LINKS_FILE
+def read_entries() -> list[str]:
+    """The subscriptions, each once in file order. Only reparse the file when it changes."""
+    path = FEEDS_FILE
     try:
         info = path.stat()
     except FileNotFoundError:
@@ -179,13 +171,13 @@ def read_entries(path: Path | None = None) -> list[str]:
     known = _entries_read.get(path)
     if known is None or known[0] != stamp:
         urls = (line_url(line) for line in path.read_text(encoding="utf-8").splitlines())
-        urls = (url for url in urls if url and (path == FEEDS_FILE or not linklists.name_of(url)))  # lists are subscriptions
+        urls = (url for url in urls if url)
         known = _entries_read[path] = (stamp, list(dict.fromkeys(urls)))
     return list(known[1])
 
 
 def line_url(line: str) -> str | None:
-    """The web address a line of links.txt or feeds.txt starts with, or an uploaded list (list:<name>), or
+    """The web address a line of feeds.txt starts with, or an uploaded list (list:<name>), or
     None for comments and other lines."""
     url = (line.split() or [""])[0]
     return url if urlparse(url).scheme in ("http", "https") or linklists.name_of(url) else None
@@ -396,11 +388,11 @@ def load_json(path: Path) -> dict:
 
 def save_state(*, affects_feed: bool = True):
     """Save what you did with each item to state.json, as
-    {"version": 1, "items": {url: {"added": time, "viewed": time, "color": tag, "not_next_up": time}}},
+    {"version": 1, "items": {url: {"viewed": time, "color": tag, "not_next_up": time}}},
     each field only when it has a value."""
     with lock:
         items: dict[str, dict] = {}
-        for field, values in (("added", added), ("viewed", viewed), ("color", colors), ("not_next_up", not_next_up)):
+        for field, values in (("viewed", viewed), ("color", colors), ("not_next_up", not_next_up)):
             for url, value in values.items():
                 items.setdefault(url, {})[field] = value
     save_json(STATE_FILE, {"version": 1, "items": items}, affects_feed=affects_feed)
@@ -409,7 +401,7 @@ def save_state(*, affects_feed: bool = True):
 def load_state():
     """Read state.json, or the files it replaced, which are kept as .bak once it's written."""
     skipped: dict[str, float] = {}
-    maps = {"added": added, "viewed": viewed, "skipped": skipped, "color": colors, "not_next_up": not_next_up}
+    maps = {"viewed": viewed, "skipped": skipped, "color": colors, "not_next_up": not_next_up}
     if STATE_FILE.exists():
         for url, fields in load_json(STATE_FILE).get("items", {}).items():
             for field, value in fields.items():
@@ -428,7 +420,7 @@ def load_state():
         for path in old.values():
             if path.exists():
                 path.replace(path.with_name(path.name + ".bak"))
-        print(f"Moved added.json, viewed.json, skipped.json and colors.json into {STATE_FILE}.")
+        print(f"Moved viewed.json, skipped.json and colors.json into {STATE_FILE}.")
 
 
 def tag_skipped(skipped: dict[str, float]):
@@ -705,7 +697,7 @@ def allow_paused() -> bool:
         paused = daily_limit.get("paused")
         if not paused:
             return False
-        subscribed = set(read_entries(FEEDS_FILE))
+        subscribed = set(read_entries())
         urls = [u for u in paused["subscriptions"] if u in subscribed]
         allowances = daily_limit.setdefault("allowance", {})
         for url in urls:  # not one you unsubscribed from meanwhile
@@ -996,7 +988,7 @@ def subscribe(line: str) -> str | None:
         return "That isn't a web address."
     if urlparse(url).username is not None or urlparse(url).password is not None:
         return "Don't put credentials in a subscription URL. For CalDAV, store them in caldav.json."
-    if url in read_entries(FEEDS_FILE):
+    if url in read_entries():
         return "Already subscribed."
     run_now(refresh_subscription, url, True)
     with lock:
@@ -1033,7 +1025,7 @@ def upload_list(name: str, data: bytes) -> tuple[str | None, str | None]:
     tmp = LISTS_DIR / (kept + ".tmp")
     tmp.write_bytes(data)
     tmp.replace(LISTS_DIR / kept)
-    if url in read_entries(FEEDS_FILE):
+    if url in read_entries():
         run_now(refresh_subscription, url, True)
         return None, url
     error = subscribe(url)
@@ -1065,7 +1057,7 @@ def media_type_counts(posts: list[dict]) -> list[dict]:
 def subscription_status() -> list[dict]:
     status = []
     with lock:
-        subs = read_entries(FEEDS_FILE)
+        subs = read_entries()
         folder_of = read_folders()[1]
         next_up_map, _ = sequence_state(subs)
         for url in subs:
@@ -1102,23 +1094,6 @@ def subscription_status() -> list[dict]:
                 "full_refresh": full_refresh_status(url),
             })
     return status
-
-
-def replace_line(path: Path, url: str, new_line: str | None) -> bool:
-    """Replace (or with None, delete) the line for url, leaving comments and other lines as they are."""
-    with lock:
-        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-        for i, line in enumerate(lines):
-            if (line.split() or [""])[0] == url:
-                if new_line is None:
-                    del lines[i]
-                else:
-                    lines[i] = new_line
-                path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-                if path == FEEDS_FILE:
-                    forget_feeds_read()
-                return True
-    return False
 
 
 # Folders are sections of feeds.txt: a line like [Space] starts one, and the subscriptions below it, up
@@ -1293,8 +1268,15 @@ def set_subscription_folder(url: str, name: str | None) -> str | None:
 
 def unsubscribe(url: str) -> bool:
     """Remove the subscription, with its posts and when you opened or tagged them, so subscribing
-    again starts afresh. Posts that are also in links.txt or another subscription keep theirs."""
-    if not replace_line(FEEDS_FILE, url, None):
+    again starts afresh. Posts that are also in another subscription keep theirs."""
+    def remove(lines):
+        for i, line in enumerate(lines):
+            if (line.split() or [""])[0] == url:
+                del lines[i]
+                return None
+        return "Subscription not found."
+
+    if write_feeds(remove):
         return False
     if linklists.name_of(url):  # the uploaded file goes with it; upload it again to subscribe again
         list_file(url).unlink(missing_ok=True)
@@ -1316,7 +1298,7 @@ def unsubscribe(url: str) -> bool:
 
 def check_subscription(url: str) -> bool:
     """Check one subscription now and wait for the result."""
-    if url not in read_entries(FEEDS_FILE):
+    if url not in read_entries():
         return False
     run_now(refresh_subscription, url, True)
     return True
@@ -1389,7 +1371,7 @@ def full_refresh_subscription(url: str):
             keys = list(dict.fromkeys(
                 k for p in s.get("items", [])
                 # A post known only by its address needs its page, a video's too, for its title.
-                if (k := details_key({**p, "kind": "subscription"}) if post_key(p) in listed else p["url"]) is not None))
+                if (k := details_key(p) if post_key(p) in listed else p["url"]) is not None))
             run["phase"] = "details"
         for key in keys:  # a cancelled batch takes no more (see cancel_full_refresh)
             schedule_details(key, force=True, batch=run["batch"])
@@ -1469,7 +1451,7 @@ def new_full_refresh(url: str) -> dict:
 def start_full_refresh(url: str) -> bool:
     """Start a subscription's full refresh (see full_refresh_subscription) unless one is under way. It's
     recorded before this returns, so the page that asked shows it under way at once."""
-    if url not in read_entries(FEEDS_FILE):
+    if url not in read_entries():
         return False
     with lock:
         if url in full_refreshes and full_refreshes[url]["phase"] != "done":
@@ -1481,7 +1463,7 @@ def start_full_refresh(url: str) -> bool:
 
 def poll_subscriptions():
     while True:
-        for url in read_entries(FEEDS_FILE):
+        for url in read_entries():
             schedule_subscription(url)
             schedule_older(url)
         time.sleep(60)
@@ -1501,8 +1483,8 @@ def being_viewed(items: list[dict]) -> dict | None:
 
 
 def known_urls() -> set[str]:
-    urls = set(read_entries())
-    subs = read_entries(FEEDS_FILE)
+    urls = set()
+    subs = read_entries()
     with lock:
         for sub_url in subs:
             urls.update(post["url"] for post in subscriptions.get(sub_url, {}).get("items", []))
@@ -1510,10 +1492,8 @@ def known_urls() -> set[str]:
 
 
 def is_known(url: str) -> bool:
-    """Whether url is a link or a subscription's post: an item in the feed."""
-    if url in read_entries():
-        return True
-    subs = read_entries(FEEDS_FILE)
+    """Whether url belongs to a current subscription."""
+    subs = read_entries()
     with lock:
         return any(post["url"] == url for sub_url in subs for post in subscriptions.get(sub_url, {}).get("items", []))
 
@@ -1654,7 +1634,7 @@ def tag_matching(url: str, rule: dict, color: str) -> list[str] | None:
     (see untag_posts), or None if it isn't subscribed."""
     if color not in ranking.TAGS:
         raise ValueError(f"unknown tag {color!r}")
-    if url not in read_entries(FEEDS_FILE):
+    if url not in read_entries():
         return None
     now = time.time()
     with lock:
@@ -1671,7 +1651,7 @@ def untag_posts(url: str, posts: list[str], color: str) -> int | None:
     """Undo tag_matching: remove the tag from those of the subscription's posts that still have color,
     so a post you've tagged differently since keeps its tag. Returns how many were untagged, or None if
     it isn't subscribed."""
-    if url not in read_entries(FEEDS_FILE):
+    if url not in read_entries():
         return None
     with lock:
         own = {p["url"] for p in subscriptions.get(url, {}).get("items", [])}
@@ -2184,7 +2164,7 @@ def details_key(post: dict) -> str | None:
         return None
     if post.get("audio") and post["audio"] != post["url"]:
         return None
-    video = post.get("youtube") if post.get("kind") == "subscription" else None
+    video = post.get("youtube")
     return "video:" + video if video else post["url"]
 
 
@@ -2275,17 +2255,10 @@ def sub_post(s: dict, post: dict) -> dict:
     return resolve(s, post, cache.get(post["url"], {}))
 
 
-def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[dict], list[str]]:
-    """The links and subscriptions' posts as feed items (see ranking.py for their fields), each url once,
-    and the links seen for the first time. Call with lock held."""
-    new = [url for url in entries if url not in added]
-    added.update({url: now for url in new})
-    items = [
-        {**cache.get(url, {"url": url, "loading": True}), "kind": "link",
-         "added": added[url], "date": added[url], "position": i, "sub": None}
-        for i, url in enumerate(entries)
-    ]
-    seen = set(entries)
+def build_items(subs: list[str]) -> list[dict]:
+    """The subscriptions' posts as feed items, each URL once. Call with lock held."""
+    items = []
+    seen = set()
     next_after, sequence_first = sequence_state(subs)
     sub_opened = last_opened(subs)
     folder_of = read_folders()[1]
@@ -2299,10 +2272,10 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
             post = sub_post(s, post)
             items.append({
                 **post,
-                "kind": "subscription", "folder": folder_of.get(sub_url),
+                "folder": folder_of.get(sub_url),
                 "feed": s["title"], "icon": s.get("icon"),
                 "domain": domain(post["url"]),
-                "date": post_date(post), "position": -1,
+                "date": post_date(post),
                 "sub_last_viewed": sub_opened.get(sub_url), "sub": sub_url,
                 "sequence_ids": [entry["id"] for entry in in_sequence.get(post["url"], [])],
                 "sequence_list": [{k: entry[k] for k in ("title", "url", "first")} for entry in in_sequence.get(post["url"], [])],
@@ -2310,7 +2283,7 @@ def build_items(entries: list[str], subs: list[str], now: float) -> tuple[list[d
     for item in items:
         item.update(view_state(item["url"]), next_after=next_after.get(item["url"]),
                     sequence_first=sequence_first.get(item["url"]))
-    return items, new
+    return items
 
 
 def mark_past_mode_change(items: list[dict], change: float | None, now: float, post_url: str | None) -> list[dict]:
@@ -2327,7 +2300,7 @@ def mark_past_mode_change(items: list[dict], change: float | None, now: float, p
     return items
 
 
-def ranking_for(ranker: str, terms: dict, entries: dict, subs: dict, search: str, post_url: str | None,
+def ranking_for(ranker: str, terms: dict, subs: list[str], search: str, post_url: str | None,
                 change: float | None, now: float, complete_only: bool = False) -> tuple[ranking.RankedItems, list[dict]]:
     """The ranked feed and the posts left out of it, from the cache when it's recent and was marked for
     the same next mode change (see mark_past_mode_change), which changes with time alone. With
@@ -2336,14 +2309,12 @@ def ranking_for(ranker: str, terms: dict, entries: dict, subs: dict, search: str
     with lock:
         # Folders are part of it: moving or renaming one can leave the subscriptions as they were.
         key = (ranker, json.dumps(terms, sort_keys=True),
-               json.dumps([entries, subs, read_folders()[1], search, post_url, complete_only]))
+               json.dumps([subs, read_folders()[1], search, post_url, complete_only]))
         hit = ranked_cache.get(key)
         if hit and now - hit.built < RANKED_TTL and hit.change == change and hit.state_version == state_version:
             return hit.ranked, hit.waiting
         version = state_version
-        items, new = build_items(entries, subs, now)
-    if new:
-        save_state(affects_feed=False)
+        items = build_items(subs)
     waiting = [p for p in items if missing_details(p)] if complete_only else []
     if waiting:
         left_out = {id(p) for p in waiting}
@@ -2367,15 +2338,11 @@ def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict | None = None, *
     """The ranked feed: everything, or a subscription's posts (with its next up), or a post's page
     (see post_details). It uses the active mode's settings (see active_mode, with the page's choice);
     terms other than the saved ones preview them, such as while you move a slider."""
-    entries = read_entries()
-    subs = all_subs = read_entries(FEEDS_FILE)
+    subs = all_subs = read_entries()
     if subscription_url is not None:
         if subscription_url not in subs:
             return {"error": "Subscription not found"}
-        entries = []
         subs = [subscription_url]
-    for url in entries:
-        schedule(url)
     for url in subs:
         schedule_subscription(url)
     sync_calendars(all_subs)
@@ -2396,7 +2363,7 @@ def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict | None = None, *
         paused = limit_paused()
     context = {"mode": mode, "calendars_unreachable": unreachable_calendars(all_subs), "paused": paused}
     main = post_url is None and subscription_url is None
-    ranked, waiting = ranking_for(ranker, terms, entries, subs, search, post_url, mode["until"], now, complete_only=main)
+    ranked, waiting = ranking_for(ranker, terms, subs, search, post_url, mode["until"], now, complete_only=main)
     # Posts left out of the main feed are fetched on every request, not only on page load, so they
     # enter it as soon as they can; enrich_posts skips those already queued.
     if waiting:
@@ -2451,7 +2418,7 @@ def post_details(source: list[dict], url: str, ranker: str, limit: int, terms: d
 
     sequence_feeds = []
     with lock:
-        memberships = [(sub, dict(subscriptions.get(sub, {}))) for sub in read_entries(FEEDS_FILE)]
+        memberships = [(sub, dict(subscriptions.get(sub, {}))) for sub in read_entries()]
     for sub, subscription in memberships:
         for group in sequences.of_post(subscription, url):
             ordered = list({p["url"]: by_url[p["url"]] for p in group["posts"] if p["url"] in by_url}.values())
@@ -2460,7 +2427,7 @@ def post_details(source: list[dict], url: str, ranker: str, limit: int, terms: d
                                     "items": cards(ordered[:limit]), "total": len(ordered)})
     matches = []
     for p in source:
-        if matches_search(p, search) and p["url"] != url and target.get("sub") and p.get("sub") == target["sub"]:
+        if matches_search(p, search) and p["url"] != url and p["sub"] == target["sub"]:
             percent, _ = ranking.similarity(target, p, terms, now)
             if percent:
                 matches.append((percent, p))
@@ -2473,24 +2440,6 @@ def post_details(source: list[dict], url: str, ranker: str, limit: int, terms: d
         enrich_posts([item, *(p for group in sequence_feeds for p in group["items"]), *similar])
     return {"item": item, "sequences": sequence_feeds, "similar": {"items": similar, "total": len(matches)},
             "pending": pending_count(), "ranker": ranker}
-
-
-def append_line(path: Path, line: str):
-    with lock:
-        text = path.read_text(encoding="utf-8") if path.exists() else ""
-        if text and not text.endswith("\n"):
-            text += "\n"
-        path.write_text(text + line + "\n", encoding="utf-8")
-
-
-def add_link(line: str) -> bool:
-    """Add a URL to the end of links.txt."""
-    url = (line.split() or [""])[0]
-    if urlparse(url).scheme not in ("http", "https") or url in read_entries():
-        return False
-    append_line(LINKS_FILE, url)
-    schedule(url)
-    return True
 
 
 # Playing Jellyfin videos in the feed: the browser asks the feed server, which relays from Jellyfin with its
@@ -2810,7 +2759,7 @@ class Handler(BaseHTTPRequestHandler):
     def _list_file(self, name: str):
         """An uploaded list of links, as it was uploaded, for "Visit source"."""
         url = linklists.PREFIX + name
-        if not linklists.name_of(url) or url not in read_entries(FEEDS_FILE) or not list_file(url).exists():
+        if not linklists.name_of(url) or url not in read_entries() or not list_file(url).exists():
             return self._not_found()
         body = list_file(url).read_bytes()
         self._send(200, body, "application/xml" if linklists.is_feed(body[:1000].decode("utf-8", "replace"))
@@ -3052,8 +3001,6 @@ def modes_api(body):
 
 def refresh_api(body):
     for u in read_entries():
-        schedule(u, force=True)
-    for u in read_entries(FEEDS_FILE):
         schedule_subscription(u, force=True)
     return {"ok": True}, 200
 
@@ -3071,7 +3018,6 @@ GET_APIS = {
     "/api/jellyfin/play": jellyfin_play_api,
 }
 POST_APIS = {
-    "/api/links": lambda body: ok(add_link(str(body.get("url", ""))), 400),
     "/api/subscriptions": subscribe_api,
     "/api/subscriptions/folder": subscription_folder_api,
     "/api/folders": folders_api,
@@ -3112,7 +3058,7 @@ def main():
     ap.add_argument("--ranker", default=ranking.DEFAULT, choices=sorted(ranking.RANKERS))
     ap.add_argument("--feed-interval", type=float, default=30, help="minutes between subscription checks")
     ap.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR,
-                    help="where links.txt, feeds.txt and the caches are kept (default: ./data)")
+                    help="where feeds.txt and the caches are kept (default: ./data)")
     args = ap.parse_args()
 
     global feed_interval
@@ -3145,7 +3091,7 @@ def main():
     threading.Thread(target=poll_subscriptions, daemon=True).start()
 
     suffix = "" if args.port == 80 else f":{args.port}"
-    print(f"Content feed using data in {LINKS_FILE.parent}, serving on:")
+    print(f"Content feed using data in {FEEDS_FILE.parent}, serving on:")
     print(f"  http://localhost{suffix}")
     for ip in lan_addresses():
         print(f"  http://{ip}{suffix}")

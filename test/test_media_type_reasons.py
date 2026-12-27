@@ -37,7 +37,7 @@ class MediaTypeReasonTest(unittest.TestCase):
 
     def test_no_points_for_a_type_not_known_yet(self):
         terms = {**ranking.DEFAULT_TERMS, "article_bonus": 5, "audio_bonus": 5}
-        item = {"url": "https://a.example/x", "kind": "link", "last_viewed": None,
+        item = {"url": "https://a.example/x", "sub": "https://a.example/feed", "last_viewed": None,
                 "date": 0, "estimated_minutes": 10}
         labels = [label for label, _ in ranking.score(item, 0, terms)]
         self.assertNotIn("article", labels)
