@@ -9,8 +9,9 @@ import server
 
 @contextmanager
 def temporary_data_dir():
-    """Use normal data-directory setup and restore the previous paths on exit."""
-    previous = {name: getattr(server, name) for name in server.DATA_FILES}
+    """Use normal data-directory setup and restore the previous configuration on exit."""
+    names = (*server.DATA_FILES, "SOURCE_TABLE", "SOURCE_BY_NAME")
+    previous = {name: getattr(server, name) for name in names}
     with TemporaryDirectory() as directory:
         try:
             server.set_data_dir(Path(directory))

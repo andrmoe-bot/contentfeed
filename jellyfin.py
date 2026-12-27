@@ -308,7 +308,7 @@ class JellyfinSource(Source):
     pages = False
 
     def read(self, url: str, prior: dict | None, force: bool) -> dict:
-        path = self.data_path("JELLYFIN_FILE")
+        path = self.data_files["JELLYFIN_FILE"]
         logins, problem = read_logins(path)
         login = login_for(url, logins)
         if login is None:
@@ -316,7 +316,7 @@ class JellyfinSource(Source):
         return fetch(url, login)
 
     def claims(self, url: str) -> bool:
-        logins, _ = read_logins(self.data_path("JELLYFIN_FILE"))
+        logins, _ = read_logins(self.data_files["JELLYFIN_FILE"])
         return login_for(url, logins) is not None
 
     def saved_as(self, old: dict) -> bool:

@@ -2,15 +2,22 @@
 from scratch with nothing."""
 
 import unittest
+from contextlib import ExitStack
 from unittest.mock import patch
 
 import server
+from .support import temporary_data_dir
 
 PRIOR = {"feed_url": "https://blog.example/feed.xml", "etag": "e1", "modified": "m1",
          "items": [{"url": "https://blog.example/1", "published": 5}]}
 
 
 class SourceTableTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(temporary_data_dir())
+
     def test_every_saved_kind_has_an_entry(self):
         self.assertEqual(set(server.SOURCE_BY_NAME), {"list", "nrk", "hbomax", "jellyfin",
                                                "audiobookshelf", "caldav", "feed", "page"})

@@ -148,13 +148,33 @@ feed_interval = 30 * 60  # seconds between checks of each subscription; set by -
 executor = ThreadPoolExecutor(max_workers=8)
 
 
+SOURCE_TABLE: tuple[Source, ...] = ()
+SOURCE_BY_NAME: dict[str, Source] = {}
+
+
 def set_data_dir(path: Path):
-    """Use path for all data files, creating it and the starter lists if they don't exist yet."""
+    """Configure data files and subscription sources at startup."""
+    global SOURCE_TABLE, SOURCE_BY_NAME
     path.mkdir(parents=True, exist_ok=True)
-    globals().update({name: path / file for name, file in DATA_FILES.items()})
-    for name, text in TEMPLATES.items():
-        if not (path / name).exists():
-            (path / name).write_text(text, encoding="utf-8")
+    for name, template in TEMPLATES.items():
+        file = path / name
+        if not file.exists():
+            file.write_text(template, encoding="utf-8")
+
+    data_files = {name: path / filename for name, filename in DATA_FILES.items()}
+    globals().update(data_files)
+    # New subscription addresses are tried in this order (see detect_source).
+    SOURCE_TABLE = (
+        linklists.LinkListSource(data_files),
+        nrk.NRKSource(data_files),
+        hbomax.HBOMaxSource(data_files),
+        jellyfin.JellyfinSource(data_files),
+        audiobookshelf.AudiobookshelfSource(data_files),
+        pages.PageSource(data_files),
+        feeds.FeedSource(data_files),
+        caldav.CalDAVSource(data_files),
+    )
+    SOURCE_BY_NAME = {source.name: source for source in SOURCE_TABLE}
 
 
 _entries_read: dict[Path, tuple[tuple, list[str]]] = {}  # path -> (file stamp, entries)
@@ -618,26 +638,6 @@ def merge_posts(old: list[dict], new: list[dict], now: float) -> list[dict]:
             p = {**p, "video_metadata_checked": merged[post_key(p)]["video_metadata_checked"]}
         merged[post_key(p)] = p
     return newest_first(list(merged.values()))
-
-
-def data_path(name: str) -> Path:
-    """Resolve a configured data file against the current server data directory."""
-    return globals()[name]
-
-
-# The kinds of subscription, in the order a new one's address is tried (see detect_source). A
-# subscription's kind is saved as its "source" once found.
-SOURCE_TABLE: tuple[Source, ...] = (
-    linklists.LinkListSource(DATA_FILES, resolve_path=data_path),
-    nrk.NRKSource(DATA_FILES, resolve_path=data_path),
-    hbomax.HBOMaxSource(DATA_FILES, resolve_path=data_path),
-    jellyfin.JellyfinSource(DATA_FILES, resolve_path=data_path),
-    audiobookshelf.AudiobookshelfSource(DATA_FILES, resolve_path=data_path),
-    pages.PageSource(DATA_FILES, resolve_path=data_path),
-    feeds.FeedSource(DATA_FILES, resolve_path=data_path),
-    caldav.CalDAVSource(DATA_FILES, resolve_path=data_path),
-)
-SOURCE_BY_NAME = {source.name: source for source in SOURCE_TABLE}
 
 
 def known_source(url: str, old: dict) -> str | None:

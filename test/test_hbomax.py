@@ -1,10 +1,12 @@
 import json
 import unittest
+from contextlib import ExitStack
 from urllib.error import HTTPError
 from unittest.mock import patch
 
 import hbomax
 import server
+from .support import temporary_data_dir
 
 
 URL = "https://www.hbomax.com/no/en/show/e6e7bad9-d48d-4434-b334-7c651ffc4bdf"
@@ -31,6 +33,11 @@ def page():
 
 
 class HboMaxTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(temporary_data_dir())
+
     def test_recognizes_show_and_episode_addresses(self):
         self.assertEqual(hbomax.show_id(URL), "e6e7bad9-d48d-4434-b334-7c651ffc4bdf")
         self.assertEqual(hbomax.show_id("https://www.hbomax.com/show/abc"), "abc")

@@ -264,7 +264,7 @@ class CalDAVSource(Source):
     pages = False
 
     def read(self, url: str, prior: dict | None, force: bool) -> dict:
-        path = self.data_path("CALDAV_FILE")
+        path = self.data_files["CALDAV_FILE"]
         logins, problem = read_logins(path)
         try:
             return fetch(url, login_for(url, logins))

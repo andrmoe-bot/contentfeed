@@ -1,10 +1,12 @@
 import unittest
+from contextlib import ExitStack
 from unittest.mock import patch
 
 import audiobookshelf as abs_
 import ranking
 import sequences
 import server
+from .support import temporary_data_dir
 
 SERVER = "https://abs.example/audiobookshelf"
 KEY = abs_.relay_key(SERVER)
@@ -151,6 +153,9 @@ class FetchTests(unittest.TestCase):
 
 class RelayTests(unittest.TestCase):
     def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(temporary_data_dir())
         posts = abs_.posts(SERVER, book("b1", "First", [(0, 60, "All")], files=((7, 60.0),)))
         patches = [patch.object(server, "subscriptions", {"sub": {"items": posts}}),
                    patch.object(server.audiobookshelf, "read_logins", return_value=({SERVER: {"token": "t"}}, None))]
