@@ -12,6 +12,8 @@ The server's address includes its base path, if it has one, such as https://exam
 """
 
 import base64
+from collections.abc import Callable
+from typing import Any, TypeVar
 import calendar
 import hashlib
 import html
@@ -54,7 +56,7 @@ def relay_key(server: str) -> str:
     return hashlib.sha256(server.encode()).hexdigest()[:12]
 
 
-def login_for(url: str, logins: dict) -> dict | None:
+def login_for(url: str, logins: dict[str, Any]) -> dict[str, Any] | None:
     """The login from audiobookshelf.json for the server url is on, or None."""
     server = server_of(url)
     if server is None:
@@ -62,7 +64,7 @@ def login_for(url: str, logins: dict) -> dict | None:
     return next((v for k, v in logins.items() if k.rstrip("/").lower() == server and isinstance(v, dict)), None)
 
 
-def read_logins(path: Path) -> tuple[dict, str | None]:
+def read_logins(path: Path) -> tuple[dict[str, Any], str | None]:
     """The logins in audiobookshelf.json, and what's wrong with the file if it can't be used."""
     try:
         text = path.read_text(encoding="utf-8")
@@ -79,7 +81,7 @@ def read_logins(path: Path) -> tuple[dict, str | None]:
     return logins, None if logins else f"{path} has no logins"
 
 
-def missing_login(url: str, logins: dict, problem: str | None, path: Path) -> str:
+def missing_login(url: str, logins: dict[str, Any], problem: str | None, path: Path) -> str:
     server = server_of(url) or url
     example = json.dumps({server: {"username": "…", "password": "…"}}, ensure_ascii=False)
     why = problem or f"{path} has logins only for {', '.join(sorted(logins))}"
@@ -87,8 +89,8 @@ def missing_login(url: str, logins: dict, problem: str | None, path: Path) -> st
             'or {"token": "…"} with an API key')
 
 
-def open_url(server: str, path: str, token: str | None = None, body: dict | None = None,
-             headers: dict | None = None, timeout: float = FETCH_TIMEOUT):
+def open_url(server: str, path: str, token: str | None = None, body: dict[str, Any] | None = None,
+             headers: dict[str, str] | None = None, timeout: float = FETCH_TIMEOUT) -> outbound.Response:
     h = {"User-Agent": USER_AGENT, "Accept": "application/json", **(headers or {})}
     if token:
         h["Authorization"] = f"Bearer {token}"
@@ -98,21 +100,23 @@ def open_url(server: str, path: str, token: str | None = None, body: dict | None
     return outbound.urlopen(req, timeout=timeout)
 
 
-def request(server: str, path: str, token: str | None = None, body: dict | None = None):
+def request(server: str, path: str, token: str | None = None,
+            body: dict[str, Any] | None = None) -> dict[str, Any]:
     with open_url(server, path, token, body) as r:
-        return json.loads(r.read(MAX_BYTES))
+        data: dict[str, Any] = json.loads(r.read(MAX_BYTES))
+        return data
 
 
 def is_audiobookshelf(url: str) -> bool:
     """Whether url is a book or series page on an Audiobookshelf server, for a helpful error without a login."""
     server = server_of(url)
     try:
-        return bool(server) and request(server, "/status").get("app") == "audiobookshelf"
+        return server is not None and bool(server) and request(server, "/status").get("app") == "audiobookshelf"
     except (OSError, ValueError, AttributeError):
         return False
 
 
-def log_in(server: str, login: dict) -> str:
+def log_in(server: str, login: dict[str, Any]) -> str:
     if login.get("token"):
         tokens[server] = login["token"]
         return tokens[server]
@@ -128,7 +132,10 @@ def log_in(server: str, login: dict) -> str:
     return tokens[server]
 
 
-def as_user(server: str, login: dict, call):
+_Result = TypeVar("_Result")
+
+
+def as_user(server: str, login: dict[str, Any], call: Callable[[str], _Result]) -> _Result:
     """call(token), logging in first, and again if the token has expired."""
     for attempt in range(2):
         token = tokens.get(server) or log_in(server, login)
@@ -138,18 +145,19 @@ def as_user(server: str, login: dict, call):
             if e.code != 401 or attempt or login.get("token"):
                 raise
             tokens.pop(server, None)
+    raise AssertionError("authentication retry loop exited unexpectedly")
 
 
-def get(server: str, login: dict, path: str, body: dict | None = None):
+def get(server: str, login: dict[str, Any], path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
     return as_user(server, login, lambda token: request(server, path, token, body))
 
 
-def stream(server: str, login: dict, path: str, headers: dict):
+def stream(server: str, login: dict[str, Any], path: str, headers: dict[str, str]) -> outbound.Response:
     """Open an audio file or cover as the user; the caller closes it."""
     return as_user(server, login, lambda token: open_url(server, path, token, headers=headers, timeout=STREAM_TIMEOUT))
 
 
-def number(value) -> float:
+def number(value: Any) -> float:
     """A series sequence, such as "2" or "1.5", as a number; 0 if it isn't one."""
     try:
         n = float(value)
@@ -195,10 +203,10 @@ def year_of(text: str) -> tuple[int, bool] | None:
     first = bc(m["first"], m["era1"] or (era2 if m["last"] and not m["first"].startswith("-") else None))
     if first is None or (m["last"] and (last is None or first > last)):
         return None
-    return (last if m["last"] else first), bool(m["circa"] or m["last"])
+    return (last if last is not None else first), bool(m["circa"] or m["last"])
 
 
-def published(book: dict) -> tuple[float | None, bool]:
+def published(book: dict[str, Any]) -> tuple[float | None, bool]:
     """When the book came out: its date, or its year, or only if neither is known, when it was added; and
     whether that is approximate, as a year such as "c. 375 BC" or "475–221 BC" is (see year_of)."""
     meta = book.get("media", {}).get("metadata", {})
@@ -212,7 +220,7 @@ def published(book: dict) -> tuple[float | None, bool]:
     return (book["addedAt"] / 1000 if book.get("addedAt") else None), False
 
 
-def tracks(book: dict) -> list[dict]:
+def tracks(book: dict[str, Any]) -> list[dict[str, Any]]:
     """The book's audio files in playing order, each with "ino", "start" and "end" in seconds of the book."""
     files = sorted((f for f in book.get("media", {}).get("audioFiles", []) if not f.get("exclude") and not f.get("invalid")),
                    key=lambda f: f.get("index") or 0)
@@ -225,7 +233,7 @@ def tracks(book: dict) -> list[dict]:
     return out
 
 
-def chapters(book: dict, files: list[dict]) -> list[dict]:
+def chapters(book: dict[str, Any], files: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """{"title", "start", "end"} for each chapter, or for each audio file of a book without chapters."""
     marked = [{"title": c.get("title") or f"Chapter {i + 1}", "start": c.get("start") or 0, "end": c.get("end") or 0}
               for i, c in enumerate(book.get("media", {}).get("chapters") or [])]
@@ -234,7 +242,7 @@ def chapters(book: dict, files: list[dict]) -> list[dict]:
     return [{"title": f["title"] or f"Part {i + 1}", "start": f["start"], "end": f["end"]} for i, f in enumerate(files)]
 
 
-def audio(server: str, book_id: str, files: list[dict], start: float, end: float) -> str | None:
+def audio(server: str, book_id: str, files: list[dict[str, Any]], start: float, end: float) -> str | None:
     """Where the browser plays a chapter: the relayed file it starts in, from its start to its end
     there. A chapter that runs on into the next file stops at the end of the first."""
     f = next((f for f in files if f["start"] <= start < f["end"]), None)
@@ -249,7 +257,7 @@ def plain(text: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text or ""))).strip()
 
 
-def posts(server: str, book: dict, series_id: str | None = None) -> list[dict]:
+def posts(server: str, book: dict[str, Any], series_id: str | None = None) -> list[dict[str, Any]]:
     """A post for each chapter of the book; in a series' subscription, ordered by the book's place in it."""
     meta = book.get("media", {}).get("metadata", {})
     title = meta.get("title") or "Book"
@@ -281,24 +289,30 @@ def posts(server: str, book: dict, series_id: str | None = None) -> list[dict]:
     return out
 
 
-def books(server: str, login: dict, library: str, series_id: str) -> list[dict]:
+def books(server: str, login: dict[str, Any], library: str, series_id: str) -> list[dict[str, Any]]:
     """Every book in the series, with its chapters and audio files."""
     found = get(server, login, f"/api/libraries/{quote(library)}/items?" + urlencode({
         "filter": "series." + base64.b64encode(series_id.encode()).decode(), "sort": "sequence", "limit": MAX_BOOKS}))
     ids = [b["id"] for b in found.get("results", [])]
     if not ids:
         return []
-    return get(server, login, "/api/items/batch/get", {"libraryItemIds": ids}).get("libraryItems", [])
+    items: list[dict[str, Any]] = get(server, login, "/api/items/batch/get", {"libraryItemIds": ids}).get("libraryItems", [])
+    return items
 
 
-def fetch(url: str, login: dict) -> dict:
+def fetch(url: str, login: dict[str, Any]) -> dict[str, Any]:
     """The chapters of the book, or of every book in the series, url is the page of, like feeds.fetch()."""
-    server, book_id, library, series_id = parse(url)
+    target = parse(url)
+    if target is None:
+        raise FeedError(f"invalid Audiobookshelf URL: {url}")
+    server, book_id, library, series_id = target
     try:
         if book_id:
             found = [get(server, login, f"/api/items/{quote(book_id)}?expanded=1")]
             name = found[0].get("media", {}).get("metadata", {}).get("title") or "Book"
         else:
+            if library is None or series_id is None:
+                raise FeedError(f"Audiobookshelf URL has no series ID: {url}")
             found = books(server, login, library, series_id)
             name = next((s.get("name") for b in found for s in b.get("media", {}).get("metadata", {}).get("series") or []
                          if s.get("id") == series_id and s.get("name")), "Series")
@@ -324,7 +338,7 @@ class AudiobookshelfSource(Source):
     name = "audiobookshelf"
     pages = False
 
-    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+    def read(self, url: str, prior: dict[str, Any] | None, force: bool) -> dict[str, Any]:
         path = self.data_files["AUDIOBOOKSHELF_FILE"]
         logins, problem = read_logins(path)
         login = login_for(url, logins)
@@ -336,5 +350,5 @@ class AudiobookshelfSource(Source):
         logins, _ = read_logins(self.data_files["AUDIOBOOKSHELF_FILE"])
         return login_for(url, logins) is not None
 
-    def saved_as(self, old: dict) -> bool:
+    def saved_as(self, old: dict[str, Any]) -> bool:
         return any(p.get("audiobookshelf") for p in old.get("items", []))

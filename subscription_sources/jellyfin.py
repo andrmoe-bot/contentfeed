@@ -8,6 +8,8 @@ The login for each server is kept in jellyfin.json in the data directory, never 
 """
 
 import calendar
+from collections.abc import Callable
+from typing import Any, TypeVar
 import hashlib
 import json
 import re
@@ -64,13 +66,13 @@ def item_id(url: str) -> str | None:
     return parse_qs(query).get("id", [None])[0]
 
 
-def login_for(url: str, logins: dict) -> dict | None:
+def login_for(url: str, logins: dict[str, Any]) -> dict[str, Any] | None:
     """The login from jellyfin.json for the server url is on, or None if it isn't a Jellyfin server listed there."""
     server = server_of(url)
     return next((v for k, v in logins.items() if server_of(k) == server and isinstance(v, dict)), None)
 
 
-def read_logins(path: Path) -> tuple[dict, str | None]:
+def read_logins(path: Path) -> tuple[dict[str, Any], str | None]:
     """The logins in jellyfin.json, and what's wrong with the file if it can't be used."""
     try:
         text = path.read_text(encoding="utf-8")
@@ -89,7 +91,7 @@ def read_logins(path: Path) -> tuple[dict, str | None]:
     return logins, None
 
 
-def missing_login(url: str, logins: dict, problem: str | None, path: Path) -> str:
+def missing_login(url: str, logins: dict[str, Any], problem: str | None, path: Path) -> str:
     """Why there's no usable login for the server url is on, and what to add."""
     server = server_of(url)
     example = json.dumps({server: {"username": "…", "password": "…"}}, ensure_ascii=False)
@@ -118,8 +120,8 @@ def is_jellyfin(url: str) -> bool:
         return False
 
 
-def open_url(server: str, path: str, token: str | None = None, body: dict | None = None, headers: dict | None = None,
-             timeout: float = FETCH_TIMEOUT):
+def open_url(server: str, path: str, token: str | None = None, body: dict[str, Any] | None = None, headers: dict[str, str] | None = None,
+             timeout: float = FETCH_TIMEOUT) -> outbound.Response:
     auth = CLIENT + (f', Token="{token}"' if token else "")
     h = {"User-Agent": USER_AGENT, "Accept": "application/json", "Authorization": auth, **(headers or {})}
     if body is not None:
@@ -128,12 +130,14 @@ def open_url(server: str, path: str, token: str | None = None, body: dict | None
     return outbound.urlopen(req, timeout=timeout)
 
 
-def request(server: str, path: str, token: str | None = None, body: dict | None = None):
+def request(server: str, path: str, token: str | None = None,
+            body: dict[str, Any] | None = None) -> dict[str, Any]:
     with open_url(server, path, token, body) as r:
-        return json.loads(r.read(MAX_BYTES))
+        data: dict[str, Any] = json.loads(r.read(MAX_BYTES))
+        return data
 
 
-def log_in(server: str, login: dict) -> tuple[str, str]:
+def log_in(server: str, login: dict[str, Any]) -> tuple[str, str]:
     try:
         data = request(server, "/Users/AuthenticateByName", body={
             "Username": login.get("username", ""), "Pw": login.get("password", "")})
@@ -146,7 +150,10 @@ def log_in(server: str, login: dict) -> tuple[str, str]:
     return tokens[server]
 
 
-def as_user(server: str, login: dict, call):
+_Result = TypeVar("_Result")
+
+
+def as_user(server: str, login: dict[str, Any], call: Callable[[str, str], _Result]) -> _Result:
     """call(token, user id), logging in first, and again if the server has forgotten the token."""
     for attempt in range(2):
         token, user = tokens.get(server) or log_in(server, login)
@@ -156,15 +163,16 @@ def as_user(server: str, login: dict, call):
             if e.code != 401 or attempt:
                 raise
             tokens.pop(server, None)
+    raise AssertionError("authentication retry loop exited unexpectedly")
 
 
-def get(server: str, login: dict, path: str, params: dict, body: dict | None = None):
+def get(server: str, login: dict[str, Any], path: str, params: dict[str, Any], body: dict[str, Any] | None = None) -> dict[str, Any]:
     """Call the API as the user: GET, or POST with a body."""
     return as_user(server, login, lambda token, user: request(
         server, f"{path}?{urlencode({**params, 'userId': user})}", token, body))
 
 
-def image(server: str, item: dict) -> str | None:
+def image(server: str, item: dict[str, Any]) -> str | None:
     """A wide picture for the card: the item's thumbnail or backdrop, or its poster, or its series' backdrop or poster."""
     tags = item.get("ImageTags", {})
     for kind in ("Thumb", "Primary") if item["Type"] == "Episode" else ("Thumb", "Backdrop", "Primary"):
@@ -179,14 +187,14 @@ def image(server: str, item: dict) -> str | None:
     return None
 
 
-def title(item: dict) -> str:
+def title(item: dict[str, Any]) -> str:
     if item["Type"] == "Episode":
         number = f"S{item.get('ParentIndexNumber') or 0}E{item['IndexNumber']}" if item.get("IndexNumber") is not None else ""
         return " · ".join(x for x in (item.get("SeriesName"), number, item["Name"]) if x)
     return f"{item['Name']} ({item['ProductionYear']})" if item.get("ProductionYear") else item["Name"]
 
 
-def post(server: str, item: dict) -> dict:
+def post(server: str, item: dict[str, Any]) -> dict[str, Any]:
     # When it came out: its air or release date, or its year, and only when neither is known, when it was added.
     year = item.get("ProductionYear")
     published = (parse_date(item.get("PremiereDate")) or (calendar.timegm((year, 1, 1, 0, 0, 0)) if year else None)
@@ -237,7 +245,7 @@ def icon(server: str) -> str | None:
     return urljoin(server + "/web/", m.group(1)) if m else None
 
 
-def fetch(url: str, login: dict) -> dict:
+def fetch(url: str, login: dict[str, Any]) -> dict[str, Any]:
     """The movies and episodes on the server, or in the page url points at, newest added first, like feeds.fetch()."""
     server = server_of(url)
     parent = item_id(url)
@@ -282,9 +290,11 @@ def normal_id(item: str) -> str:
     return item.replace("-", "").lower()
 
 
-def playback(url: str, login: dict) -> tuple[str, bool]:
+def playback(url: str, login: dict[str, Any]) -> tuple[str, bool]:
     """How a browser can play the item at url: (path on its server, without the token; whether it's HLS)."""
     server, item = server_of(url), item_id(url)
+    if item is None:
+        raise FeedError("Jellyfin URL has no item ID")
     info = get(server, login, f"/Items/{quote(item)}/PlaybackInfo", {}, {"DeviceProfile": BROWSER})
     sources = info.get("MediaSources") or []
     if not sources:
@@ -298,7 +308,7 @@ def playback(url: str, login: dict) -> tuple[str, bool]:
     return without_token(source["TranscodingUrl"]), True
 
 
-def stream(server: str, login: dict, path: str, headers: dict):
+def stream(server: str, login: dict[str, Any], path: str, headers: dict[str, str]) -> outbound.Response:
     """Open a video, playlist or segment as the user; the caller closes it."""
     return as_user(server, login, lambda token, user: open_url(server, path, token, headers=headers, timeout=STREAM_TIMEOUT))
 
@@ -307,7 +317,7 @@ class JellyfinSource(Source):
     name = "jellyfin"
     pages = False
 
-    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+    def read(self, url: str, prior: dict[str, Any] | None, force: bool) -> dict[str, Any]:
         path = self.data_files["JELLYFIN_FILE"]
         logins, problem = read_logins(path)
         login = login_for(url, logins)
@@ -319,5 +329,5 @@ class JellyfinSource(Source):
         logins, _ = read_logins(self.data_files["JELLYFIN_FILE"])
         return login_for(url, logins) is not None
 
-    def saved_as(self, old: dict) -> bool:
+    def saved_as(self, old: dict[str, Any]) -> bool:
         return any(p.get("jellyfin") for p in old.get("items", []))

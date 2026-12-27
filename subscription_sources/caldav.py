@@ -8,7 +8,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from email.message import Message
+from http.client import HTTPMessage
 from pathlib import Path
+from typing import Any, IO
 
 import outbound
 from .feeds import FeedError
@@ -35,20 +38,21 @@ class CredentialsInURL(CalDAVError):
     pass
 
 
-def _origin(url):
+def _origin(url: str) -> tuple[str, str, int | None]:
     parsed = urllib.parse.urlsplit(url)
     return parsed.scheme.lower(), (parsed.hostname or "").lower(), parsed.port
 
 
 class _SameOriginRedirect(urllib.request.HTTPRedirectHandler):
     """Keep Basic credentials on redirects only when scheme, host and port stay the same."""
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(self, req: urllib.request.Request, fp: IO[bytes], code: int, msg: str,
+                         headers: HTTPMessage, newurl: str) -> urllib.request.Request | None:
         if _origin(req.full_url) != _origin(newurl):
             return None
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _url_and_auth(url, login=None):
+def _url_and_auth(url: str, login: object = None) -> tuple[str, str | None]:
     p = urllib.parse.urlsplit(url)
     if p.scheme not in ("http", "https") or not p.hostname:
         raise CalDAVError("That isn't a valid CalDAV web address.")
@@ -68,7 +72,7 @@ def _url_and_auth(url, login=None):
     return url, auth
 
 
-def _credential_key(url):
+def _credential_key(url: str) -> str | None:
     """A credential is scoped to this exact collection address, ignoring fragments and host casing."""
     parsed = urllib.parse.urlsplit(url)
     if parsed.username is not None or parsed.password is not None:
@@ -84,7 +88,7 @@ def _credential_key(url):
     return urllib.parse.urlunsplit((parsed.scheme.lower(), netloc.lower(), parsed.path, parsed.query, ""))
 
 
-def _normalized_path(path):
+def _normalized_path(path: str) -> str | None:
     """Normalize decoded path segments before applying collection credential scopes."""
     path = urllib.parse.unquote(path)
     if "\\" in path:
@@ -92,7 +96,7 @@ def _normalized_path(path):
     return posixpath.normpath("/" + path.lstrip("/"))
 
 
-def extract_url_login(url):
+def extract_url_login(url: str) -> tuple[str, dict[str, str] | None]:
     """For migration only: separate credentials from a legacy credential-bearing subscription URL."""
     parsed = urllib.parse.urlsplit(url)
     if parsed.username is None and parsed.password is None:
@@ -111,7 +115,7 @@ def extract_url_login(url):
     return clean, login
 
 
-def login_for(url, logins):
+def login_for(url: str, logins: dict[str, Any]) -> dict[str, Any] | None:
     target = _credential_key(url)
     if target is None or not isinstance(logins, dict):
         return None
@@ -135,7 +139,7 @@ def login_for(url, logins):
     return max(matches, key=lambda match: match[0])[1] if matches else None
 
 
-def read_logins(path: Path):
+def read_logins(path: Path) -> tuple[dict[str, Any], str | None]:
     """Read service-side CalDAV credentials without exposing them through feed status."""
     try:
         text = path.read_text(encoding="utf-8")
@@ -156,7 +160,8 @@ def read_logins(path: Path):
     return logins, None
 
 
-def _request(url, method="GET", body=None, headers=None, auth=None, *, timeout=TIMEOUT, paced=True):
+def _request(url: str, method: str = "GET", body: bytes | None = None, headers: dict[str, str] | None = None,
+             auth: str | None = None, *, timeout: float = TIMEOUT, paced: bool = True) -> tuple[bytes, str, Message]:
     if method not in READ_ONLY_METHODS:
         raise CalDAVError(f"CalDAV method {method} is not allowed; calendars are read-only.")
     h = {"User-Agent": USER_AGENT, **(headers or {})}
@@ -176,7 +181,7 @@ def _request(url, method="GET", body=None, headers=None, auth=None, *, timeout=T
         raise CalDAVError(f"couldn't fetch calendar {url}: {e}") from e
 
 
-def fetch(url, login=None):
+def fetch(url: str, login: object = None) -> dict[str, Any]:
     """Fetch an .ics URL or calendar collection using optional service-side Basic credentials."""
     clean_url, auth = _url_and_auth(url, login)
     path = urllib.parse.urlsplit(clean_url).path
@@ -227,17 +232,18 @@ def fetch(url, login=None):
     return {**calendar_result(items, title, clean_url), "version": version}
 
 
-def _propfind(url, props, auth, **options):
+def _propfind(url: str, props: str, auth: str | None, *, timeout: float = TIMEOUT,
+              paced: bool = True) -> ET.Element:
     body, _, _ = _request(url, "PROPFIND", f'''<?xml version="1.0" encoding="utf-8"?>
 <D:propfind xmlns:D="{DAV}" xmlns:CS="{CS}"><D:prop>{props}</D:prop></D:propfind>'''.encode(),
-        {"Depth": "0", "Content-Type": "application/xml; charset=utf-8", "Accept": "application/xml"}, auth, **options)
+        {"Depth": "0", "Content-Type": "application/xml; charset=utf-8", "Accept": "application/xml"}, auth, timeout=timeout, paced=paced)
     try:
         return ET.fromstring(body)
     except ET.ParseError as e:
         raise CalDAVError("The CalDAV server returned invalid XML.") from e
 
 
-def _version_of(root) -> str | None:
+def _version_of(root: ET.Element) -> str | None:
     for name in (f"{{{DAV}}}sync-token", f"{{{CS}}}getctag"):
         found = root.find(f".//{name}")
         if found is not None and found.text and found.text.strip():
@@ -245,14 +251,14 @@ def _version_of(root) -> str | None:
     return None
 
 
-def version(url, login=None) -> str | None:
+def version(url: str, login: object = None) -> str | None:
     """The calendar collection's current version, which changes whenever anything in it does, or None if
     the server doesn't report one. A quick request that answers within CHECK_TIMEOUT or fails."""
     clean_url, auth = _url_and_auth(url, login)
     return _version_of(_propfind(clean_url, VERSION_PROPS, auth, timeout=CHECK_TIMEOUT, paced=False))
 
 
-def _parse_calendar_data(body, resource_url):
+def _parse_calendar_data(body: bytes, resource_url: str) -> dict[str, Any]:
     try:
         return parse_calendar_data(body, resource_url)
     except ICalendarError as e:
@@ -263,7 +269,7 @@ class CalDAVSource(Source):
     name = "caldav"
     pages = False
 
-    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+    def read(self, url: str, prior: dict[str, Any] | None, force: bool) -> dict[str, Any]:
         path = self.data_files["CALDAV_FILE"]
         logins, problem = read_logins(path)
         try:
@@ -276,5 +282,5 @@ class CalDAVSource(Source):
                 raise FeedError(f"CalDAV requires a login: {detail}") from e
             raise
 
-    def saved_as(self, old: dict) -> bool:
+    def saved_as(self, old: dict[str, Any]) -> bool:
         return bool(old.get("events")) or any(p.get("calendar_kind") for p in old.get("items", []))

@@ -10,6 +10,7 @@ import time
 import urllib.error
 from datetime import datetime, timezone
 from html.parser import HTMLParser
+from typing import Any
 from urllib.parse import urljoin, urlparse
 
 from content_length import duration_minutes
@@ -47,17 +48,17 @@ def content_route(url: str) -> str | None:
 
 
 class PageData(HTMLParser):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.in_data = False
-        self.parts = []
-        self.data = None
+        self.parts: list[str] = []
+        self.data: dict[str, Any] | None = None
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "script" and dict(attrs).get("id") == "__NEXT_DATA__":
             self.in_data = True
 
-    def handle_endtag(self, tag):
+    def handle_endtag(self, tag: str) -> None:
         if tag == "script" and self.in_data:
             self.in_data = False
             try:
@@ -65,12 +66,12 @@ class PageData(HTMLParser):
             except ValueError:
                 self.data = None
 
-    def handle_data(self, data):
+    def handle_data(self, data: str) -> None:
         if self.in_data:
             self.parts.append(data)
 
 
-def catalog(body: bytes, url: str) -> tuple[dict, list[dict]]:
+def catalog(body: bytes, url: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     parser = PageData()
     parser.feed(body.decode("utf-8", "replace"))
     page = (parser.data or {}).get("props", {}).get("pageProps", {})
@@ -167,7 +168,7 @@ def read_show_page(url: str) -> tuple[str, bytes]:
         return read_page(f"{SITE}/no/en{path}")
 
 
-def fetch(url: str) -> dict:
+def fetch(url: str) -> dict[str, Any]:
     sid = show_id(url)
     if movie_id(url):
         return fetch_movie(url)
@@ -210,7 +211,7 @@ def fetch(url: str) -> dict:
     }
 
 
-def fetch_movie(url: str) -> dict:
+def fetch_movie(url: str) -> dict[str, Any]:
     mid = movie_id(url)
     try:
         final_url, body = read_page(url)
@@ -228,7 +229,7 @@ def fetch_movie(url: str) -> dict:
         now = datetime.now(timezone.utc)
         items = []
         if not (start and start > now or end and end <= now):
-            title = (movie.get("title") or {}).get("full") or (movie.get("title") or {}).get("short") or mid
+            title = (movie.get("title") or {}).get("full") or (movie.get("title") or {}).get("short") or mid or url
             images = movie.get("images") or {}
             summary = movie.get("summary") or {}
             items.append({
@@ -252,11 +253,11 @@ def fetch_movie(url: str) -> dict:
 class HBOMaxSource(Source):
     name = "hbomax"
 
-    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+    def read(self, url: str, prior: dict[str, Any] | None, force: bool) -> dict[str, Any]:
         return fetch(url)
 
     def claims(self, url: str) -> bool:
         return bool(content_route(url))
 
-    def saved_as(self, old: dict) -> bool:
+    def saved_as(self, old: dict[str, Any]) -> bool:
         return any(p.get("hbomax") for p in old.get("items", []))

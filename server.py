@@ -24,14 +24,17 @@ import threading
 import tempfile
 import urllib.error
 import time
+from collections.abc import Callable, Iterable, Set
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any, Protocol, TypeVar, cast, overload
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
 import icalendar_parser
 import nb
+import outbound
 from content_length import page_minutes
 from subscription_sources import audiobookshelf, caldav, feeds, hbomax, jellyfin, linklists, nrk, pages
 from subscription_sources.source import Source
@@ -116,27 +119,27 @@ DAILY_CHANGE_LIMIT = 1000
 OLDER_RETRY = 6 * 3600  # seconds before trying again to load a channel's older videos after a failure
 
 lock = threading.Lock()
-cache: dict[str, dict] = {}
+cache: dict[str, dict[str, Any]] = {}
 # What you did with each item, saved together in state.json (see save_state):
 viewed: dict[str, float] = {}  # url -> unix time you last opened it
 colors: dict[str, str] = {}  # url -> the tag you gave it (see ranking.TAGS); most items have none
 not_next_up: dict[str, float] = {}  # url -> unix time you said it isn't next up (see sequence_state)
 # Modes, each with its own settings, saved in settings.json. With no mode on, the feed is empty.
-def starting_modes() -> list[dict]:
+def starting_modes() -> list[dict[str, Any]]:
     """The modes before you change any: Normal, with the default settings, on in free time."""
     return [{"name": "Normal", "when": {"busy": False, "not_busy": False, "free_time": True},
              "terms": dict(ranking.DEFAULT_TERMS)}]
 
 
-modes: list[dict] = starting_modes()  # [{"name", "when": {situation: bool}, "terms": the mode's own}], highest priority first
-subscriptions: dict[str, dict] = {}  # feeds.txt url -> resolved feed, its posts and fetch status
+modes: list[dict[str, Any]] = starting_modes()  # [{"name", "when": {situation: bool}, "terms": the mode's own}], highest priority first
+subscriptions: dict[str, dict[str, Any]] = {}  # feeds.txt url -> resolved feed, its posts and fetch status
 pending: set[str] = set()
 # The day's count against DAILY_CHANGE_LIMIT, saved in daily_limit.json (see admit_change): {"day": its
 # date, "added", "removed": posts gained and lost so far that day, "allowance": {url: {"added", "removed"}}:
 # what you allowed a subscription past the limit and it hasn't used yet, "paused": None, or once a change
 # went past the limit, {"since": time, "subscriptions": {url: {"title", "added", "removed"}}}: the changes
 # not saved}.
-daily_limit: dict = {}
+daily_limit: dict[str, Any] = {}
 feed_interval = 30 * 60  # seconds between checks of each subscription; set by --feed-interval
 executor = ThreadPoolExecutor(max_workers=8)
 
@@ -145,7 +148,7 @@ SOURCE_TABLE: tuple[Source, ...] = ()
 SOURCE_BY_NAME: dict[str, Source] = {}
 
 
-def set_data_dir(path: Path):
+def set_data_dir(path: Path) -> None:
     """Configure data files and subscription sources at startup."""
     global SOURCE_TABLE, SOURCE_BY_NAME
     path.mkdir(parents=True, exist_ok=True)
@@ -170,7 +173,7 @@ def set_data_dir(path: Path):
     SOURCE_BY_NAME = {source.name: source for source in SOURCE_TABLE}
 
 
-_entries_read: dict[Path, tuple[tuple, list[str]]] = {}  # path -> (file stamp, entries)
+_entries_read: dict[Path, tuple[tuple[int, int, int], list[str]]] = {}  # path -> (file stamp, entries)
 
 
 def read_entries() -> list[str]:
@@ -200,8 +203,8 @@ def line_url(line: str) -> str | None:
 GONE_STATUSES = (404, 410)
 
 
-def fetch_metadata(url: str) -> dict:
-    item = {"url": url, "domain": urlparse(url).netloc.removeprefix("www."), "fetched": time.time(), "length_version": 1}
+def fetch_metadata(url: str) -> dict[str, Any]:
+    item: dict[str, Any] = {"url": url, "domain": urlparse(url).netloc.removeprefix("www."), "fetched": time.time(), "length_version": 1}
     if (details := nb.fetch_metadata(url)) is not None:
         item.update(details)
     else:
@@ -211,7 +214,7 @@ def fetch_metadata(url: str) -> dict:
     return item
 
 
-def fetch_page_metadata(url: str, item: dict) -> None:
+def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
     watch_page = feeds.watch_page_defaults(url)
     item.update(watch_page)
     try:
@@ -275,7 +278,7 @@ state_version = 0
 save_lock = threading.Lock()
 
 
-def save_json(path: Path, obj: dict, *, affects_feed: bool = True):
+def save_json(path: Path, obj: dict[str, Any], *, affects_feed: bool = True) -> None:
     global state_version
     with save_lock:
         with lock:
@@ -287,29 +290,30 @@ def save_json(path: Path, obj: dict, *, affects_feed: bool = True):
         tmp.replace(path)
 
 
-def load_json(path: Path) -> dict:
+def load_json(path: Path) -> dict[str, Any]:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+        return data
     except (FileNotFoundError, json.JSONDecodeError):
         return {}
 
 
-def save_state(*, affects_feed: bool = True):
+def save_state(*, affects_feed: bool = True) -> None:
     """Save what you did with each item to state.json, as
     {"version": 1, "items": {url: {"viewed": time, "color": tag, "not_next_up": time}}},
     each field only when it has a value."""
     with lock:
-        items: dict[str, dict] = {}
+        items: dict[str, dict[str, Any]] = {}
         for field, values in (("viewed", viewed), ("color", colors), ("not_next_up", not_next_up)):
             for url, value in values.items():
                 items.setdefault(url, {})[field] = value
     save_json(STATE_FILE, {"version": 1, "items": items}, affects_feed=affects_feed)
 
 
-def load_state():
+def load_state() -> None:
     """Read state.json, or the files it replaced, which are kept as .bak once it's written."""
     skipped: dict[str, float] = {}
-    maps = {"viewed": viewed, "skipped": skipped, "color": colors, "not_next_up": not_next_up}
+    maps: dict[str, dict[str, Any]] = {"viewed": viewed, "skipped": skipped, "color": colors, "not_next_up": not_next_up}
     if STATE_FILE.exists():
         for url, fields in load_json(STATE_FILE).get("items", {}).items():
             for field, value in fields.items():
@@ -331,7 +335,7 @@ def load_state():
         print(f"Moved viewed.json, skipped.json and colors.json into {STATE_FILE}.")
 
 
-def tag_skipped(skipped: dict[str, float]):
+def tag_skipped(skipped: dict[str, float]) -> None:
     """Skipping (the old white dot) counted as viewing an item. Tags no longer do, so an untagged item
     whose last skip came after you last opened it is tagged white ("maybe later") instead."""
     for url, at in skipped.items():
@@ -382,11 +386,19 @@ def migrate_caldav_url_credentials() -> int:
 # Background jobs. Each job has a pending key, its prefix and argument, such as "feed:<url>": while
 # it's queued or running the key is in pending, so it isn't started twice, and the page can say how
 # many fetches are under way.
-def job(prefix: str):
+_Result = TypeVar("_Result", covariant=True)
+
+
+class Job(Protocol[_Result]):
+    def __call__(self, arg: str, /, *args: Any, **kwargs: Any) -> _Result: ...
+    def key(self, arg: str, /) -> str: ...
+
+
+def job(prefix: str) -> Callable[[Callable[..., _Result]], Job[_Result]]:
     """Make fn a job whose pending key is prefix + its first argument, released however it ends."""
-    def wrap(fn):
+    def wrap(fn: Callable[..., _Result]) -> Job[_Result]:
         @functools.wraps(fn)
-        def run(arg, *args, **kwargs):
+        def run(arg: str, *args: Any, **kwargs: Any) -> _Result:
             try:
                 return fn(arg, *args, **kwargs)
             finally:
@@ -395,8 +407,8 @@ def job(prefix: str):
                     ended = [b for b in batches if b.ended()]
                 for batch in ended:
                     batch.finish()
-        run.key = lambda arg: prefix + arg
-        return run
+        setattr(run, "key", lambda arg: prefix + arg)
+        return cast(Job[_Result], run)
     return wrap
 
 
@@ -408,7 +420,7 @@ class Batch:
     Submit its jobs, then seal it: on_done(batch) runs once, in the thread that ends its last job (or
     in the one that seals or cancels it, if none is left then)."""
 
-    def __init__(self, on_done=None):
+    def __init__(self, on_done: Callable[["Batch"], None] | None = None) -> None:
         self.keys: set[str] = set()  # every job it waits for
         self.own: set[str] = set()  # those it queued, which cancel drops while they wait
         self.dropped: set[str] = set()
@@ -424,7 +436,7 @@ class Batch:
         """Whether it's sealed, none of its jobs is left and on_done hasn't run. Call with lock held."""
         return self.sealed and not self.finished and not any(k in pending for k in self.keys)
 
-    def seal(self):
+    def seal(self) -> None:
         """No more jobs: on_done runs once those submitted are done."""
         with lock:
             self.sealed = True
@@ -433,7 +445,7 @@ class Batch:
         if ended:
             self.finish()
 
-    def cancel(self):
+    def cancel(self) -> None:
         """Drop its jobs still waiting in the site queues; those already done or running stay so."""
         with lock:
             self.cancelled = True
@@ -448,7 +460,7 @@ class Batch:
         if ended:
             self.finish()
 
-    def finish(self):
+    def finish(self) -> None:
         with lock:
             if self.finished:
                 return
@@ -468,7 +480,7 @@ class Batch:
 batches: list[Batch] = []  # sealed batches whose on_done hasn't run
 
 
-def submit_once(work, arg, *args, unless=None, site: str | None = None, batch: Batch | None = None) -> bool:
+def submit_once(work: Job[object], arg: str, *args: object, unless: Callable[[], object] | None = None, site: str | None = None, batch: Batch | None = None) -> bool:
     """Queue a job unless it's already pending or unless() (called with lock held) is true. With a
     site, the job waits in that site's queue (see site_queues) instead of the shared executor. With a
     batch, the batch waits for it, even if it was already pending; a cancelled batch takes no more jobs."""
@@ -486,7 +498,7 @@ def submit_once(work, arg, *args, unless=None, site: str | None = None, batch: B
         if site is not None:
             queue = site_queues.get(site)
             start = queue is None
-            if start:
+            if queue is None:
                 queue = site_queues[site] = collections.deque()
             queue.append((work, arg, args))
     if site is None:
@@ -499,10 +511,10 @@ def submit_once(work, arg, *args, unless=None, site: str | None = None, batch: B
 # Fetches of a post's details wait in a queue per site, each worked through by a thread of its own
 # while it has jobs. outbound paces requests to a site one at a time anyway, so a site with hundreds
 # of posts to fetch, such as YouTube, only delays its own fetches, not other sites' or the executor's.
-site_queues: dict[str, collections.deque] = {}
+site_queues: dict[str, collections.deque[tuple[Job[object], str, tuple[object, ...]]]] = {}
 
 
-def work_through(site: str):
+def work_through(site: str) -> None:
     while True:
         with lock:
             queue = site_queues[site]
@@ -516,7 +528,7 @@ def work_through(site: str):
             print(f"Fetching details from {site} failed: {e}")
 
 
-def run_now(work, arg, *args):
+def run_now(work: Job[_Result], arg: str, *args: object) -> _Result:
     """Run a job here and wait for it, marking it pending meanwhile."""
     with lock:
         pending.add(work.key(arg))
@@ -524,27 +536,28 @@ def run_now(work, arg, *args):
 
 
 @job("")
-def refresh(url: str):
+def refresh(url: str) -> None:
     item = fetch_metadata(url)
     with lock:
         cache[url] = item
     save_json(CACHE_FILE, cache)
 
 
-def schedule(url: str, force: bool = False, batch: Batch | None = None):
+def schedule(url: str, force: bool = False, batch: Batch | None = None) -> None:
     submit_once(refresh, url, unless=lambda: url in cache and not force, site=urlparse(url).netloc.lower(), batch=batch)
 
 
-def post_key(post: dict) -> str:
-    return post.get("youtube") or post["url"]  # a YouTube short has two urls: /shorts/ID and /watch?v=ID
+def post_key(post: dict[str, Any]) -> str:
+    key: str = post.get("youtube") or post["url"]
+    return key  # a YouTube short has two urls: /shorts/ID and /watch?v=ID
 
 
-def post_date(post: dict) -> float | None:
+def post_date(post: dict[str, Any]) -> float | None:
     """When a post was published, or None if neither its source nor its page says (see missing_details)."""
     return post.get("published")
 
 
-def newest_first(posts: list[dict]) -> list[dict]:
+def newest_first(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Posts by date, newest first, undated ones last."""
     return sorted(posts, key=lambda p: post_date(p) or 0, reverse=True)
 
@@ -575,13 +588,13 @@ def admit_change(url: str, title: str, added: int, removed: int) -> bool:
     return True
 
 
-def save_daily_limit():
+def save_daily_limit() -> None:
     with lock:
         snapshot = json.loads(json.dumps(daily_limit))
     save_json(LIMIT_FILE, snapshot)  # a pause shows in the feed, so it changes it
 
 
-def limit_paused() -> dict | None:
+def limit_paused() -> dict[str, Any] | None:
     """The pause the daily limit is in, for the banner: since when, and the changes not saved, largest
     first. None if it isn't paused. Call with lock held."""
     paused = daily_limit.get("paused")
@@ -592,7 +605,7 @@ def limit_paused() -> dict | None:
     return {"since": paused["since"], "limit": DAILY_CHANGE_LIMIT, "subscriptions": subs}
 
 
-def paused_now() -> dict | None:
+def paused_now() -> dict[str, Any] | None:
     with lock:
         return limit_paused()
 
@@ -619,7 +632,7 @@ def allow_paused() -> bool:
     return True
 
 
-def merge_posts(old: list[dict], new: list[dict], now: float) -> list[dict]:
+def merge_posts(old: list[dict[str, Any]], new: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
     """Old and new posts together, newest first. New posts replace old copies."""
     merged = {post_key(p): p for p in old}
     for p in new:
@@ -631,10 +644,11 @@ def merge_posts(old: list[dict], new: list[dict], now: float) -> list[dict]:
     return newest_first(list(merged.values()))
 
 
-def known_source(url: str, old: dict) -> str | None:
+def known_source(url: str, old: dict[str, Any]) -> str | None:
     """The subscription's kind, if it has been found before or its address says."""
-    if old.get("source") in SOURCE_BY_NAME:
-        return old["source"]
+    name: str | None = old.get("source")
+    if name is not None and name in SOURCE_BY_NAME:
+        return name
     for source in SOURCE_TABLE:
         # A login says it only for a new subscription: a saved one's posts say it (saved_as).
         if (source.claims(url) and source.name not in ("jellyfin", "audiobookshelf")) or source.saved_as(old):
@@ -642,7 +656,7 @@ def known_source(url: str, old: dict) -> str | None:
     return None
 
 
-def fetch_source(source: str, url: str, old: dict, force: bool) -> tuple[str, dict | None]:
+def fetch_source(source: str, url: str, old: dict[str, Any], force: bool) -> tuple[str, dict[str, Any] | None]:
     """(source, posts) from a known source; posts are None when it's unchanged since last time."""
     try:
         return source, SOURCE_BY_NAME[source].read(url, old, force)
@@ -652,18 +666,25 @@ def fetch_source(source: str, url: str, old: dict, force: bool) -> tuple[str, di
         return "page", SOURCE_BY_NAME["page"].read(url, None, force)  # the feed is gone, so read the page
 
 
-def detect_source(url: str) -> tuple[str, dict]:
+def read_initial(source: Source, url: str) -> dict[str, Any]:
+    initial = source.read(url, None, True)
+    if initial is None:
+        raise feeds.FeedError(f"{source.name} returned no initial data for {url}")
+    return initial
+
+
+def detect_source(url: str) -> tuple[str, dict[str, Any]]:
     """(source, posts) for a new subscription, or one read from scratch: the first kind whose address
     it is (see Source.claims), else a calendar, a feed, or a page without one, read with no prior."""
     for source in SOURCE_TABLE:
         if source.claims(url):
-            return source.name, source.read(url, None, True)
+            return source.name, read_initial(source, url)
     try:
         try:
-            return "caldav", SOURCE_BY_NAME["caldav"].read(url, None, True)
+            return "caldav", read_initial(SOURCE_BY_NAME["caldav"], url)
         except caldav.CalDAVError:
             pass  # not a calendar
-        return "feed", SOURCE_BY_NAME["feed"].read(url, None, True)
+        return "feed", read_initial(SOURCE_BY_NAME["feed"], url)
     except feeds.FeedError as e:
         if jellyfin.is_jellyfin(url):
             logins, problem = jellyfin.read_logins(JELLYFIN_FILE)
@@ -673,14 +694,22 @@ def detect_source(url: str) -> tuple[str, dict]:
             raise feeds.FeedError(audiobookshelf.missing_login(url, abs_logins, abs_problem, AUDIOBOOKSHELF_FILE)) from e
         if not isinstance(e, feeds.NoFeed):
             raise
-        return "page", SOURCE_BY_NAME["page"].read(url, None, True)  # no feed, so read the posts from the page
+        return "page", read_initial(SOURCE_BY_NAME["page"], url)  # no feed, so read the posts from the page
 
 
-def read_source(url: str, prior: dict | None, force: bool) -> tuple[str, dict | None]:
+@overload
+def read_source(url: str, prior: None, force: bool) -> tuple[str, dict[str, Any]]: ...
+
+
+@overload
+def read_source(url: str, prior: dict[str, Any] | None, force: bool) -> tuple[str, dict[str, Any] | None]: ...
+
+
+def read_source(url: str, prior: dict[str, Any] | None, force: bool) -> tuple[str, dict[str, Any] | None]:
     """(source, posts) of a subscription: from the kind it's known to be, with what was saved about it
     (prior), or, with no prior, found again and read from scratch (see detect_source)."""
     source = known_source(url, prior) if prior is not None else None
-    return fetch_source(source, url, prior, force) if source else detect_source(url)
+    return fetch_source(source, url, prior, force) if source and prior is not None else detect_source(url)
 
 
 # A subscription's saved fields that the feed shows or ranks by (see build_items, resolve
@@ -688,7 +717,7 @@ def read_source(url: str, prior: dict | None, force: bool) -> tuple[str, dict | 
 FEED_FIELDS = ("items", "events", "title", "icon", "youtube_playlists", "source", "page", "feed_url")
 
 
-def apply_change(url: str, change) -> bool:
+def apply_change(url: str, change: Callable[[dict[str, Any]], dict[str, Any] | None]) -> bool:
     """The one way a subscription's saved entry changes. change(current) gives its new entry without
     changing current, or None to leave it; it's called with lock held, with {} for a subscription not
     saved yet. Posts the change adds or removes count against the daily limit (see admit_change): past
@@ -712,7 +741,7 @@ def apply_change(url: str, change) -> bool:
 
 
 @job("feed:")
-def refresh_subscription(url: str, force: bool = False):
+def refresh_subscription(url: str, force: bool = False) -> None:
     """Check one subscription and merge its posts, keeping posts that have left the feed. Not while the
     daily limit is paused, and its posts aren't saved if they would go past it (see apply_change)."""
     with lock:
@@ -727,7 +756,7 @@ def refresh_subscription(url: str, force: bool = False):
         return
     now = time.time()
 
-    def change(current):
+    def change(current: dict[str, Any]) -> dict[str, Any] | None:
         if fresh is None:  # not modified since last check
             entry = {**current, "fetched": now, "source": source}
         else:
@@ -741,13 +770,13 @@ def refresh_subscription(url: str, force: bool = False):
     apply_change(url, change)
 
 
-def schedule_subscription(url: str, force: bool = False):
+def schedule_subscription(url: str, force: bool = False) -> None:
     submit_once(refresh_subscription, url, force, unless=lambda: not force and
                 time.time() - subscriptions.get(url, {}).get("fetched", 0) < feed_interval)
 
 
 @job("older:")
-def load_older(url: str):
+def load_older(url: str) -> None:
     """Import video history and playlists independently, retaining completed work on retry."""
     with lock:
         original = subscriptions.get(url, {})
@@ -771,7 +800,7 @@ def load_older(url: str):
             return
         now = time.time()
 
-        def change(s):
+        def change(s: dict[str, Any]) -> dict[str, Any] | None:
             if s.get("feed_url") != feed_url:  # unsubscribed, or its feed changed meanwhile
                 return None
             entry = {key: value for key, value in s.items() if key != "older_error"}
@@ -790,10 +819,10 @@ def load_older(url: str):
             return
 
 
-def schedule_older(url: str, batch: Batch | None = None):
+def schedule_older(url: str, batch: Batch | None = None) -> None:
     """Load a YouTube subscription's older videos once, after its feed has been read. With a batch, as
     one of its jobs (see Batch)."""
-    def done_or_failed_lately():
+    def done_or_failed_lately() -> bool:
         s = subscriptions.get(url, {})
         return ((s.get("older_loaded") and s.get("playlists_loaded")) or not feeds.youtube_playlist_id(s.get("feed_url") or "")
                 or time.time() - s.get("older_error", {}).get("time", 0) < OLDER_RETRY or bool(daily_limit.get("paused")))
@@ -811,7 +840,7 @@ def subscribe(line: str) -> str | None:
         return "Already subscribed."
     run_now(refresh_subscription, url, True)
     with lock:
-        error = subscriptions.get(url, {}).get("error")
+        error: str | None = subscriptions.get(url, {}).get("error")
         if error:
             subscriptions.pop(url, None)
     if error:
@@ -824,7 +853,10 @@ def subscribe(line: str) -> str | None:
 
 def list_file(url: str) -> Path:
     """Where an uploaded list (list:<name>) is kept."""
-    return LISTS_DIR / linklists.name_of(url)
+    name = linklists.name_of(url)
+    if name is None:
+        raise ValueError(f"invalid link list URL: {url}")
+    return LISTS_DIR / name
 
 
 def upload_list(name: str, data: bytes) -> tuple[str | None, str | None]:
@@ -853,12 +885,12 @@ def upload_list(name: str, data: bytes) -> tuple[str | None, str | None]:
     return error, url
 
 
-def media_type_counts(posts: list[dict]) -> list[dict]:
+def media_type_counts(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """How a subscription's posts got their media types (see ranking.media_type_reason): for each type,
     most posts first and the posts whose type isn't known yet (type None) last, {"type", "count",
     "reasons": [{"reason", "count", "example"}, ...]}, an example being the title of one post the rule
     applied to."""
-    types: dict[str, dict] = {}
+    types: dict[str | None, dict[str, Any]] = {}
     for post in posts:
         if post.get("calendar_kind"):  # an event or a task has no media type
             continue
@@ -873,7 +905,7 @@ def media_type_counts(posts: list[dict]) -> list[dict]:
     return out
 
 
-def subscription_status() -> list[dict]:
+def subscription_status() -> list[dict[str, Any]]:
     status = []
     with lock:
         subs = read_entries()
@@ -919,7 +951,7 @@ def subscription_status() -> list[dict]:
 # to the next, are in it. Subscriptions above the first are in no folder. So each subscription is in at
 # most one, a folder can be empty, and folders are listed in file order. Lines of the same name are one folder.
 FOLDER_LINE = re.compile(r"\s*\[([^\]]*\S[^\]]*)\]\s*")
-_folders_read: tuple[tuple, tuple[list[str], dict[str, str]]] | None = None
+_folders_read: tuple[tuple[str, int, int, int], tuple[list[str], dict[str, str]]] | None = None
 
 
 def folder_heading(line: str) -> str | None:
@@ -981,7 +1013,7 @@ def section_end(lines: list[str], folder: str | None) -> int | None:
     return end
 
 
-def write_feeds(change) -> str | None:
+def write_feeds(change: Callable[[list[str]], str | None]) -> str | None:
     """Change feeds.txt's lines in place with change(lines), which returns an error message or None."""
     with lock:
         lines = FEEDS_FILE.read_text(encoding="utf-8").splitlines() if FEEDS_FILE.exists() else []
@@ -992,7 +1024,7 @@ def write_feeds(change) -> str | None:
     return None
 
 
-def forget_feeds_read():
+def forget_feeds_read() -> None:
     """Read feeds.txt again next time, after writing it: moving a line keeps its size, and a quick
     rewrite can keep its time, so the file can look unchanged."""
     global _folders_read
@@ -1000,7 +1032,7 @@ def forget_feeds_read():
     _entries_read.pop(FEEDS_FILE, None)
 
 
-def insert_line(lines: list[str], line: str, folder: str | None):
+def insert_line(lines: list[str], line: str, folder: str | None) -> None:
     """Put a line at the end of a folder, making the folder if it isn't there, or above the first folder."""
     at = section_end(lines, folder)
     if at is None:
@@ -1011,7 +1043,7 @@ def insert_line(lines: list[str], line: str, folder: str | None):
     lines.insert(at, line)
 
 
-def insert_subscription(line: str, folder: str | None):
+def insert_subscription(line: str, folder: str | None) -> None:
     write_feeds(lambda lines: insert_line(lines, line, folder))
 
 
@@ -1021,12 +1053,13 @@ def add_folder(name: str) -> str | None:
     if not folder:
         return "A folder needs a name."
 
-    def change(lines):
+    def change(lines: list[str]) -> str | None:
         if any(f.casefold() == folder.casefold() for f in parse_folders(lines)[0]):
             return f"There's already a folder called {folder}."
         while lines and not lines[-1].strip():
             lines.pop()
         lines.extend(["", f"[{folder}]"] if lines else [f"[{folder}]"])
+        return None
     return write_feeds(change)
 
 
@@ -1036,7 +1069,7 @@ def rename_folder(old: str, new: str) -> str | None:
     if not folder:
         return "A folder needs a name."
 
-    def change(lines):
+    def change(lines: list[str]) -> str | None:
         folders = parse_folders(lines)[0]
         if old not in folders:
             return f"There's no folder called {old}."
@@ -1045,15 +1078,18 @@ def rename_folder(old: str, new: str) -> str | None:
         for i, line in enumerate(lines):
             if folder_heading(line) == old:
                 lines[i] = f"[{folder}]"
+        return None
     return write_feeds(change)
 
 
 def remove_folder(name: str) -> str | None:
     """Remove a folder. Its subscriptions, and comments, move above the first folder, in no folder."""
-    def change(lines):
+    def change(lines: list[str]) -> str | None:
         if name not in parse_folders(lines)[0]:
             return f"There's no folder called {name}."
-        kept, moved, inside = [], [], False
+        kept: list[str] = []
+        moved: list[str] = []
+        inside = False
         for line in lines:
             if (heading := folder_heading(line)) is not None:
                 inside = heading == name
@@ -1065,6 +1101,7 @@ def remove_folder(name: str) -> str | None:
         lines[:] = kept
         at = section_end(lines, None)
         lines[at:at] = moved
+        return None
     return write_feeds(change)
 
 
@@ -1073,7 +1110,7 @@ def set_subscription_folder(url: str, name: str | None) -> str | None:
     name above the first folder. Returns an error message, or None."""
     folder = folder_name(name) if name else None
 
-    def change(lines):
+    def change(lines: list[str]) -> str | None:
         at = next((i for i, line in enumerate(lines) if (line.split() or [""])[0] == url), None)
         if at is None:
             return "That subscription is no longer in feeds.txt."
@@ -1082,13 +1119,14 @@ def set_subscription_folder(url: str, name: str | None) -> str | None:
         line = lines.pop(at)
         existing = next((f for f in parse_folders(lines)[0] if folder and f.casefold() == folder.casefold()), folder)
         insert_line(lines, line, existing)
+        return None
     return write_feeds(change)
 
 
 def unsubscribe(url: str) -> bool:
     """Remove the subscription, with its posts and when you opened or tagged them, so subscribing
     again starts afresh. Posts that are also in another subscription keep theirs."""
-    def remove(lines):
+    def remove(lines: list[str]) -> str | None:
         for i, line in enumerate(lines):
             if (line.split() or [""])[0] == url:
                 del lines[i]
@@ -1126,10 +1164,10 @@ def check_subscription(url: str) -> bool:
 # Full refreshes of subscriptions, by their url, while under way and after (until the next one or a restart):
 # {"started", "phase": "feed", "details" or "done", "keys": the details' fetches, "before": each post's
 # details before, "summary" once done (see refresh_summary)}.
-full_refreshes: dict[str, dict] = {}
+full_refreshes: dict[str, dict[str, Any]] = {}
 
 
-def shown_details(s: dict, post: dict) -> dict:
+def shown_details(s: dict[str, Any], post: dict[str, Any]) -> dict[str, Any]:
     """A subscription's post's length and media type as the feed has them (see build_items), to compare
     before and after a full refresh. Call with lock held."""
     item = sub_post(s, post)
@@ -1137,14 +1175,14 @@ def shown_details(s: dict, post: dict) -> dict:
             "missing": missing_details(item)}
 
 
-def address_only(post: dict) -> dict:
+def address_only(post: dict[str, Any]) -> dict[str, Any]:
     """What a full refresh keeps of a post its source no longer lists: its identity alone, the rest to
     come from its own page (see resolve)."""
     return {"url": post["url"], "title": None, "published": None,
             **({"youtube": post["youtube"]} if post.get("youtube") else {})}
 
 
-def rebuilt(source: str, fresh: dict, old: dict, now: float) -> dict:
+def rebuilt(source: str, fresh: dict[str, Any], old: dict[str, Any], now: float) -> dict[str, Any]:
     """A subscription's entry rebuilt from scratch: what its source says now, and nothing else saved
     about it but the addresses of posts the source no longer lists, where they can be rebuilt from their
     own pages (see Source.pages). A source that lists all it has (complete) keeps none."""
@@ -1155,7 +1193,7 @@ def rebuilt(source: str, fresh: dict, old: dict, now: float) -> dict:
 
 
 @job("full:")
-def full_refresh_subscription(url: str):
+def full_refresh_subscription(url: str) -> None:
     """Rebuild a subscription from scratch. Kept: each post's address and what you did with it (opened,
     tagged, not next up, saved apart from it), and the subscription's address, folder and logins. All
     else is read again:
@@ -1201,7 +1239,7 @@ def full_refresh_subscription(url: str):
             run.update(phase="done", finished=time.time(), error=str(e)[:300])
 
 
-def finish_full_refresh(url: str, run: dict):
+def finish_full_refresh(url: str, run: dict[str, Any]) -> None:
     """Once a full refresh's fetches are done: drop the posts whose page said it's gone (see
     fetch_metadata) when this refresh fetched it, and say what changed (see refresh_summary)."""
     with lock:
@@ -1226,7 +1264,7 @@ def cancel_full_refresh(url: str) -> bool:
     return True
 
 
-def full_refresh_status(url: str) -> dict | None:
+def full_refresh_status(url: str) -> dict[str, Any] | None:
     """A subscription's full refresh as the page shows it: its phase, how many of its posts' fetches are
     done, and once all are, what changed (see refresh_summary). None if there hasn't been one. Call with
     lock held."""
@@ -1239,7 +1277,7 @@ def full_refresh_status(url: str) -> dict | None:
             "cancelled": run["batch"].cancelled}
 
 
-def refresh_summary(s: dict, before: dict) -> dict:
+def refresh_summary(s: dict[str, Any], before: dict[str, Any]) -> dict[str, Any]:
     """What a full refresh changed: the posts that are new, those whose length or media type changed (each
     with its title and details before and after), and how many still miss details or failed to fetch.
     Call with lock held."""
@@ -1257,7 +1295,7 @@ def refresh_summary(s: dict, before: dict) -> dict:
             "missing": sum(shown_details(s, p)["missing"] for p in s.get("items", []))}
 
 
-def new_full_refresh(url: str) -> dict:
+def new_full_refresh(url: str) -> dict[str, Any]:
     """A full refresh of the subscription, queued: what its posts show now, to compare once it's done,
     and the Batch of its fetches. Call with lock held."""
     s = subscriptions.get(url, {})
@@ -1280,7 +1318,7 @@ def start_full_refresh(url: str) -> bool:
     return True
 
 
-def poll_subscriptions():
+def poll_subscriptions() -> None:
     while True:
         for url in read_entries():
             schedule_subscription(url)
@@ -1288,13 +1326,13 @@ def poll_subscriptions():
         time.sleep(60)
 
 
-def view_state(url: str) -> dict:
+def view_state(url: str) -> dict[str, Any]:
     """The item's tag (None if it has none) and when you last opened it. Tags don't count as opening
     it. Call with lock held."""
     return {"color": colors.get(url), "last_viewed": viewed.get(url)}
 
 
-def being_viewed(items: list[dict]) -> dict | None:
+def being_viewed(items: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The item you opened most recently: the one you're viewing now, if any. Items carry last_viewed
     from view_state."""
     opened = [it for it in items if it.get("last_viewed")]
@@ -1302,7 +1340,7 @@ def being_viewed(items: list[dict]) -> dict | None:
 
 
 def known_urls() -> set[str]:
-    urls = set()
+    urls: set[str] = set()
     subs = read_entries()
     with lock:
         for sub_url in subs:
@@ -1333,12 +1371,12 @@ def set_viewed(url: str) -> bool:
 
 
 @job("video:")
-def update_video_metadata(video: str):
+def update_video_metadata(video: str) -> None:
     """Enrich every copy of a video with its exact date and runtime in one fetch."""
     metadata = feeds.video_metadata(video)
     now = time.time()
 
-    def change(s):
+    def change(s: dict[str, Any]) -> dict[str, Any] | None:
         items, changed_date = [], False
         for post in s.get("items", []):
             if post.get("youtube") == video:
@@ -1357,7 +1395,7 @@ def update_video_metadata(video: str):
         apply_change(url, change)
 
 
-def schedule_video_metadata(video: str, batch: Batch | None = None):
+def schedule_video_metadata(video: str, batch: Batch | None = None) -> None:
     submit_once(update_video_metadata, video, site="www.youtube.com", batch=batch)
 
 
@@ -1395,7 +1433,7 @@ TAG_RULE_OPS = {"number": ("over", "under"), "text": ("contains", "lacks"), "typ
 POST_TYPES = ("video", "audio", "article")  # as ranking.media_type gives them
 
 
-def tag_rule(body: dict) -> dict | str:
+def tag_rule(body: dict[str, Any]) -> dict[str, Any] | str:
     """The rule {"field", "op", "value"} in a request, checked (see TAG_RULE_FIELDS), or what's wrong with it."""
     field, op, value = body.get("field"), body.get("op"), body.get("value")
     kind = TAG_RULE_FIELDS.get(field) if isinstance(field, str) else None
@@ -1405,7 +1443,7 @@ def tag_rule(body: dict) -> dict | str:
         return f"op for {field} must be one of {', '.join(TAG_RULE_OPS[kind])}"
     if kind == "number":
         try:
-            value = float(value)
+            value = float(value) if value is not None else -1
         except (TypeError, ValueError):
             value = -1
         if not 0 <= value < float("inf"):
@@ -1420,34 +1458,42 @@ def tag_rule(body: dict) -> dict | str:
     return {"field": field, "op": op, "value": value}
 
 
-def post_field(post: dict, field: str, now: float):
+def post_field(post: dict[str, Any], field: str, now: float) -> str | float | None:
     """A post's value for a rule's field, or None when the post doesn't have it: posts without a date
     have no age and ones whose length or media type isn't known yet have no length or type. Call with lock held."""
     if field == "age":
-        return now - post["published"] if post.get("published") else None
+        published: float | None = post.get("published")
+        return now - published if published else None
     if field == "length":
-        return post.get("estimated_minutes") or cache.get(post["url"], {}).get("estimated_minutes")
+        minutes: float | None = post.get("estimated_minutes") or cache.get(post["url"], {}).get("estimated_minutes")
+        return minutes
     if field == "address":
-        return post["url"]
+        url: str = post["url"]
+        return url
     if field == "type":
         return ranking.media_type(post)
-    return post.get(field) or ""
+    text: str = post.get(field) or ""
+    return text
 
 
-def rule_matches(rule: dict, post: dict, now: float) -> bool:
+def rule_matches(rule: dict[str, Any], post: dict[str, Any], now: float) -> bool:
     """Whether a post meets a rule (see tag_rule). A post without the field never does. Call with lock held."""
     have = post_field(post, rule["field"], now)
     if have is None:
         return False
-    op, value = rule["op"], rule["value"]
+    op: str = rule["op"]
+    value: object = rule["value"]
     if op in ("over", "under"):
+        if not isinstance(have, (float, int)) or not isinstance(value, (float, int)):
+            return False
         return have > value if op == "over" else have < value
     if op in ("is", "isnt"):
-        return (have == value) == (op == "is")
-    return (value.casefold() in have.casefold()) == (op == "contains")
+        return bool(have == value) == (op == "is")
+    return (isinstance(have, str) and isinstance(value, str)
+            and (value.casefold() in have.casefold()) == (op == "contains"))
 
 
-def tag_matching(url: str, rule: dict, color: str) -> list[str] | None:
+def tag_matching(url: str, rule: dict[str, Any], color: str) -> list[str] | None:
     """Tag the subscription's posts that meet the rule (see tag_rule) with color (see ranking.TAGS),
     except ones you've already tagged, which keep their tag. Returns the posts it tagged, for undoing
     (see untag_posts), or None if it isn't subscribed."""
@@ -1481,7 +1527,7 @@ def untag_posts(url: str, posts: list[str], color: str) -> int | None:
     return len(undone)
 
 
-def settings(choice: tuple[str, float] | None = None) -> dict:
+def settings(choice: tuple[str, float] | None = None) -> dict[str, Any]:
     """The settings panel's data: the modes with their settings, the active mode and how it was chosen
     (see active_mode, with the page's choice), and the defaults and limits."""
     with lock:
@@ -1493,18 +1539,18 @@ def settings(choice: tuple[str, float] | None = None) -> dict:
 MODE_NAME_MAX = 40
 
 
-def find_mode(name: str) -> dict | None:
+def find_mode(name: str) -> dict[str, Any] | None:
     """The mode with this name, ignoring case, or None. Call with lock held."""
     return next((m for m in modes if m["name"].casefold() == name.casefold()), None)
 
 
-def mode_terms(name: str | None) -> dict | None:
+def mode_terms(name: str | None) -> dict[str, Any] | None:
     """A copy of a mode's settings, or None if there's no such mode. Call with lock held."""
     mode = find_mode(name) if name else None
     return dict(mode["terms"]) if mode else None
 
 
-def terms_for(name: str | None) -> dict:
+def terms_for(name: str | None) -> dict[str, Any]:
     """The terms in effect in a mode: its own. With no such mode, as when none is on, the defaults.
     Call with lock held."""
     return {**ranking.DEFAULT_TERMS, **(mode_terms(name) or {})}
@@ -1516,12 +1562,12 @@ def terms_for(name: str | None) -> dict:
 SITUATIONS = ("busy", "not_busy", "free_time")
 
 
-def mode_data(mode: dict) -> dict:
+def mode_data(mode: dict[str, Any]) -> dict[str, Any]:
     """A mode as saved and sent to the panel."""
     return {"name": mode["name"], "when": dict(mode["when"]), "terms": dict(mode["terms"])}
 
 
-def when_error(when) -> str | None:
+def when_error(when: object) -> str | None:
     """Why this can't change a mode's toggles ({situation: bool}, some or all), or None if it can."""
     if not isinstance(when, dict) or not when:
         return "expected the situations to turn on or off"
@@ -1533,19 +1579,20 @@ def when_error(when) -> str | None:
     return None
 
 
-def is_timed(event: dict) -> bool:
+def is_timed(event: dict[str, Any]) -> bool:
     """Whether a calendar item is an event at a time of day, with a start and an end: the events that
     turn modes on. All-day events, such as birthdays, and tasks don't."""
     return (event.get("calendar_kind") == "event" and not event.get("all_day")
             and event.get("calendar_start") is not None and event.get("deadline") is not None)
 
 
-def begins(event: dict) -> float:
+def begins(event: dict[str, Any]) -> float:
     """When an event begins: its start, or earlier by a mode's lead time (see with_leads)."""
-    return event.get("begins", event["calendar_start"])
+    start: float = event.get("begins", event["calendar_start"])
+    return start
 
 
-def event_lead(event: dict, preview: tuple[str, dict] | None = None) -> float:
+def event_lead(event: dict[str, Any], preview: tuple[str, dict[str, Any]] | None = None) -> float:
     """An event's lead time, in seconds: that of the first mode in the list on during events of its
     kind, busy or free (not busy), which the event turns on; 0 if no mode is. With preview, (a mode's
     name, terms to use for it instead of its own), such as while you move a slider. Call with lock held."""
@@ -1554,17 +1601,18 @@ def event_lead(event: dict, preview: tuple[str, dict] | None = None) -> float:
     if mode is None:
         return 0
     terms = preview[1] if preview and preview[0] == mode["name"] else mode["terms"]
-    return terms.get("event_lead_minutes", ranking.DEFAULT_TERMS["event_lead_minutes"]) * 60
+    minutes: float = terms.get("event_lead_minutes", ranking.DEFAULT_TERMS["event_lead_minutes"])
+    return minutes * 60
 
 
-def with_leads(events: list[dict], preview: tuple[str, dict] | None = None) -> list[dict]:
+def with_leads(events: list[dict[str, Any]], preview: tuple[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """The events, with each timed one (see is_timed) beginning its lead time early (see event_lead):
     a copy with "begins", its start minus the lead. The mode it turns on is on from then, and free
     time ends then. Call with lock held."""
     return [dict(e, begins=e["calendar_start"] - event_lead(e, preview)) if is_timed(e) else e for e in events]
 
 
-def calendar_situations(events: list[dict], now: float) -> dict:
+def calendar_situations(events: list[dict[str, Any]], now: float) -> dict[str, Any]:
     """What takes place now: {situation: (event title or None, until) or None} for each of SITUATIONS.
     An event takes place from when it begins (see begins, with_leads) until its end. For an event, until
     is its end (of several, the one ending first); for free time, when the next event begins, or None if
@@ -1581,7 +1629,7 @@ def calendar_situations(events: list[dict], now: float) -> dict:
     return out
 
 
-def situation_event(events: list[dict], now: float, situation: str) -> dict | None:
+def situation_event(events: list[dict[str, Any]], now: float, situation: str) -> dict[str, Any] | None:
     """The event behind a situation at now: for busy or not_busy, the event of that kind taking place
     (of several, the one ending first); for free_time, the next event to begin, which ends it. None if
     there's no such event. Only timed events count (see is_timed)."""
@@ -1594,7 +1642,7 @@ def situation_event(events: list[dict], now: float, situation: str) -> dict | No
     return min(ongoing, key=lambda e: e["deadline"]) if ongoing else None
 
 
-def mode_trigger(events: list[dict], now: float, situation: str | None) -> dict | None:
+def mode_trigger(events: list[dict[str, Any]], now: float, situation: str | None) -> dict[str, Any] | None:
     """What turned the calendar's mode on, for the status line to show: the event behind the situation
     (see situation_event) with its calendar's name, title, start, end, description and link; for free
     time, the event that ends it, or None. Call with lock held."""
@@ -1607,7 +1655,7 @@ def mode_trigger(events: list[dict], now: float, situation: str | None) -> dict 
             "calendar": calendar}
 
 
-def calendar_mode(events: list[dict], now: float) -> tuple[dict | None, str | None, tuple | None]:
+def calendar_mode(events: list[dict[str, Any]], now: float) -> tuple[dict[str, Any] | None, str | None, tuple[str | None, float | None] | None]:
     """The mode the calendar turns on at now, ignoring the mode you chose: (the first mode in the list,
     the highest priority, turned on for a situation taking place then, the situation, and (the event's
     title or None, when the situation ends)), or (None, None, None). Call with lock held."""
@@ -1622,7 +1670,7 @@ def calendar_mode(events: list[dict], now: float) -> tuple[dict | None, str | No
 MODE_LOOKAHEAD = 7 * 86400  # how far ahead to look for the next mode change, in seconds
 
 
-def next_mode_change(events: list[dict], now: float, name: str | None,
+def next_mode_change(events: list[dict[str, Any]], now: float, name: str | None,
                      ahead: float = MODE_LOOKAHEAD) -> tuple[float | None, str | None]:
     """When the calendar next turns on a mode other than name (None: no mode), and which (None: none),
     within ahead seconds; (None, None) if it doesn't. The mode can only change when an event begins
@@ -1631,12 +1679,13 @@ def next_mode_change(events: list[dict], now: float, name: str | None,
                     for t in (begins(e), e["deadline"]) if now < t <= now + ahead})
     for t in times:
         mode = calendar_mode(events, t)[0]
-        if (mode and mode["name"]) != name:
-            return t, mode and mode["name"]
+        mode_name: str | None = mode["name"] if mode is not None else None
+        if mode_name != name:
+            return t, mode_name
     return None, None
 
 
-def active_mode(events: list[dict], now: float, choice: tuple[str, float] | None = None) -> dict:
+def active_mode(events: list[dict[str, Any]], now: float, choice: tuple[str, float] | None = None) -> dict[str, Any]:
     """The mode in effect: {"name", "source", "situation", "event", "trigger", "until", "next",
     "calendar", "since"}. The calendar turns modes on (see calendar_mode): "source" is "calendar", with
     the situation, the event's title, if any, and the event in full as trigger (see mode_trigger); or,
@@ -1651,7 +1700,7 @@ def active_mode(events: list[dict], now: float, choice: tuple[str, float] | None
     name = mode["name"] if mode else None
     until, following = next_mode_change(events, now, name)
     chosen = find_mode(choice[0]) if choice else None
-    if chosen and choice_holds(events, choice[1], now):
+    if choice is not None and chosen and choice_holds(events, choice[1], now):
         return {"name": chosen["name"], "source": "chosen", "situation": None, "event": None, "trigger": None,
                 "until": until, "next": following, "calendar": name, "since": choice[1]}
     return {"name": name, "source": "calendar" if mode else "none", "situation": situation,
@@ -1659,16 +1708,16 @@ def active_mode(events: list[dict], now: float, choice: tuple[str, float] | None
             "until": until, "next": following, "calendar": name, "since": None}
 
 
-def choice_holds(events: list[dict], since: float, now: float) -> bool:
+def choice_holds(events: list[dict[str, Any]], since: float, now: float) -> bool:
     """Whether a mode chosen at since is still on at now: the calendar hasn't changed the mode in
     between. Events must have their lead times (see with_leads). Call with lock held."""
     if since >= now:
         return True
     then = calendar_mode(events, since)[0]
-    return next_mode_change(events, since, then and then["name"], now - since)[0] is None
+    return next_mode_change(events, since, then["name"] if then is not None else None, now - since)[0] is None
 
 
-def mode_choice(name, since) -> tuple[str, float] | None:
+def mode_choice(name: object, since: Any) -> tuple[str, float] | None:
     """A page's chosen mode, from its request (see active_mode): (the name, when it was chosen, at the
     latest now, and now when not given), or None for none, as when the page follows the calendar."""
     if not isinstance(name, str) or not name:
@@ -1683,14 +1732,14 @@ def mode_choice(name, since) -> tuple[str, float] | None:
     return (name, min(since, now)) if math.isfinite(since) else None
 
 
-def write_settings():
+def write_settings() -> None:
     """Save the modes to settings.json. The mode a page chose stays in that page (see active_mode)."""
     with lock:
         data = {"version": SETTINGS_VERSION, "modes": [mode_data(m) for m in modes]}
     save_json(SETTINGS_FILE, data)
 
 
-def save_settings(terms, mode: str | None = None) -> str | None:
+def save_settings(terms: object, mode: str | None = None) -> str | None:
     """Set a mode's terms from the feed's settings panel: all of them, for the mode in effect by default.
     Returns an error message, or None."""
     try:
@@ -1710,7 +1759,7 @@ def save_settings(terms, mode: str | None = None) -> str | None:
     return None
 
 
-def mode_name_error(name) -> str | None:
+def mode_name_error(name: object) -> str | None:
     """Why a new mode can't have this name, or None if it can. Call with lock held."""
     if not isinstance(name, str) or not name.strip():
         return "a mode needs a name"
@@ -1723,7 +1772,7 @@ def mode_name_error(name) -> str | None:
     return None
 
 
-def add_mode(name, copy_from: str | None = None) -> str | None:
+def add_mode(name: object, copy_from: str | None = None) -> str | None:
     """Add a mode whose settings start as a copy of another mode's, or the defaults. The page that
     added it chooses it (see modes_api), so the panel shows its settings to change. The calendar doesn't
     turn it on until you turn on a situation (see set_mode_when). Returns an error message, or None."""
@@ -1731,13 +1780,14 @@ def add_mode(name, copy_from: str | None = None) -> str | None:
         error = mode_name_error(name)
         if error:
             return error
+        assert isinstance(name, str)  # checked by mode_name_error above
         name = name.strip()
         modes.append({"name": name, "when": dict.fromkeys(SITUATIONS, False), "terms": mode_terms(copy_from) or dict(ranking.DEFAULT_TERMS)})
     write_settings()
     return None
 
 
-def set_mode_when(name, when) -> str | None:
+def set_mode_when(name: object, when: object) -> str | None:
     """Turn the calendar situations in which a mode is on on or off ({situation: bool}, see SITUATIONS).
     Returns an error, or None."""
     error = when_error(when)
@@ -1752,7 +1802,7 @@ def set_mode_when(name, when) -> str | None:
     return None
 
 
-def move_mode(name, to) -> str | None:
+def move_mode(name: object, to: object) -> str | None:
     """Move a mode to position to in the list (0 is the top). When several modes could be on, the
     highest wins (see active_mode). Returns an error, or None."""
     with lock:
@@ -1767,7 +1817,7 @@ def move_mode(name, to) -> str | None:
     return None
 
 
-def remove_mode(name) -> str | None:
+def remove_mode(name: object) -> str | None:
     """Remove a mode and its settings. Pages that had chosen it follow the calendar again."""
     with lock:
         mode = find_mode(name) if isinstance(name, str) else None
@@ -1781,7 +1831,7 @@ def remove_mode(name) -> str | None:
 SETTINGS_VERSION = 6  # 3: the normal settings are the Normal mode's; 4: global settings; 5: past the mode change; 6: no global settings
 
 
-def migrate_terms(data: dict) -> dict | None:
+def migrate_terms(data: dict[str, Any]) -> dict[str, Any] | None:
     """The saved terms in the current format, or None if there are none."""
     terms = data.get("terms")
     if terms is None:
@@ -1809,14 +1859,14 @@ def migrate_terms(data: dict) -> dict | None:
     return terms
 
 
-def complete_terms(terms: dict) -> dict:
+def complete_terms(terms: dict[str, Any]) -> dict[str, Any]:
     """Saved terms, checked. Settings saved by another version may lack newer terms, which keep their
     defaults, or have ones that no longer exist, which are dropped. ValueError if a value is wrong."""
     terms = {k: v for k, v in ranking.migrate_sequence_terms(terms).items() if k in ranking.DEFAULT_TERMS}
     return ranking.check_terms({**ranking.DEFAULT_TERMS, **terms})
 
 
-def saved_when(mode: dict) -> dict:
+def saved_when(mode: dict[str, Any]) -> dict[str, Any]:
     """A saved mode's toggles (see SITUATIONS). Modes saved with a title pattern instead, which matched
     free events, are on during free events, unless the pattern was empty (never on)."""
     when = mode.get("when")
@@ -1826,14 +1876,15 @@ def saved_when(mode: dict) -> dict:
     return dict(dict.fromkeys(SITUATIONS, False), not_busy=bool(pattern))
 
 
-def load_settings():
+def load_settings() -> None:
     """Load the modes from settings.json. Without saved settings, the modes are
     the starting ones (see starting_modes). Settings saved before version 3 had normal settings, used
     whenever no mode was on; they become the Normal mode, at the bottom of the list, on in free time.
     Versions 4 and 5 also saved global settings, which are ignored, as is the mode you chose, which
     settings once saved too."""
     data = load_json(SETTINGS_FILE)
-    saved_modes = data.get("modes") if isinstance(data.get("modes"), list) else []
+    stored_modes = data.get("modes")
+    saved_modes = stored_modes if isinstance(stored_modes, list) else []
     with lock:
         modes.clear()
         for mode in saved_modes:
@@ -1864,7 +1915,8 @@ def sequence_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
       post after you said so that makes it next up again.
     - later parts of a sequence none of whose earlier parts you've opened, as {url: the first part's title}.
     See sequences.py for what makes a sequence."""
-    next_up, unstarted = {}, {}
+    next_up: dict[str, str] = {}
+    unstarted: dict[str, str] = {}
     started = set()
     for sub_url in subs:
         for group in sequences.groups(subscriptions.get(sub_url, {})):
@@ -1877,7 +1929,7 @@ def sequence_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
                 if nxt and not_next_up.get(nxt["url"], 0) <= t:
                     next_up.setdefault(nxt["url"], posts[i]["title"] or posts[i]["url"])
             # For each part: (the sequence's first part, whether it or anything before it was opened)
-            state = {}
+            state: dict[str, tuple[dict[str, Any], bool]] = {}
             for p in posts:
                 chain = [p]
                 while chain[-1]["url"] in prev and prev[chain[-1]["url"]]["url"] not in state:
@@ -1893,7 +1945,7 @@ def sequence_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
     return next_up, {url: title for url, title in unstarted.items() if url not in started}
 
 
-def sequence_summary(sub_url: str) -> list[dict]:
+def sequence_summary(sub_url: str) -> list[dict[str, Any]]:
     """The subscription's sequences, for its Sequences view: each {"id", "title", "url", "first", "image", "posts",
     "opened", "minutes", "next_up"}: its page, if it has one, its first part's url, a picture (its first part's,
     or another part's if that has none), how many parts it has and
@@ -1905,12 +1957,12 @@ def sequence_summary(sub_url: str) -> list[dict]:
         opened = {p["url"] for p in s.get("items", []) if p["url"] in viewed}
     by_url = {p["url"]: p for p in s.get("items", [])}
     playlist_order = {f"playlist:{pl['id']}": i for i, pl in enumerate(s.get("youtube_playlists", []))}
-    found = {}
+    found: dict[str, dict[str, Any]] = {}
     for url, entries in sequences.listing(s).items():
         for entry in entries:
             found.setdefault(entry["id"], {**entry, "parts": []})["parts"].append(by_url[url])
 
-    def order(group):
+    def order(group: dict[str, Any]) -> tuple[int, list[float], float]:
         first = by_url[group["first"]]
         if group["id"] in playlist_order:
             return 0, [playlist_order[group["id"]]], 0
@@ -1930,7 +1982,7 @@ def sequence_summary(sub_url: str) -> list[dict]:
     return out
 
 
-def last_opened(subs) -> dict[str, float]:
+def last_opened(subs: Iterable[str]) -> dict[str, float]:
     """For each subscription you've opened a post of, when you last did. Call with lock held."""
     out = {}
     for sub_url in subs:
@@ -1957,13 +2009,13 @@ class CachedRanking:
     ranked: ranking.RankedItems
     change: float | None  # the next mode change it was marked for; see ranking_for
     state_version: int
-    waiting: list[dict]  # the posts left out until they have their details; see ranking_for
+    waiting: list[dict[str, Any]]  # the posts left out until they have their details; see ranking_for
 
 
-ranked_cache: dict[tuple, CachedRanking] = {}
+ranked_cache: dict[tuple[object, ...], CachedRanking] = {}
 
 
-def missing_details(post: dict) -> bool:
+def missing_details(post: dict[str, Any]) -> bool:
     """Whether a post lacks its title, length, date (none, or only an approximate one) or media type (see
     ranking.media_type), which keeps it out of the main feed: a date is never guessed, such as from when the
     app first saw the post. Tasks, Jellyfin and Audiobookshelf posts never count as missing
@@ -1974,7 +2026,7 @@ def missing_details(post: dict) -> bool:
             or bool(post.get("date_approx")) or ranking.media_type(post) is None)
 
 
-def details_key(post: dict) -> str | None:
+def details_key(post: dict[str, Any]) -> str | None:
     """The job key that fetches a post's details: its video's for a subscription's YouTube video, else its
     page's. None if its details can't be fetched: Tasks, Jellyfin and Audiobookshelf posts
     (see missing_details), and a podcast episode, whose page's text would give a reading time; an audio file
@@ -1984,10 +2036,11 @@ def details_key(post: dict) -> str | None:
     if post.get("audio") and post["audio"] != post["url"]:
         return None
     video = post.get("youtube")
-    return "video:" + video if video else post["url"]
+    key: str = "video:" + video if video else post["url"]
+    return key
 
 
-def details_job(post: dict, cached: dict) -> tuple[str, float] | None:
+def details_job(post: dict[str, Any], cached: dict[str, Any]) -> tuple[str, float] | None:
     """For a post whose length, exact date or media type is missing and can be fetched: (the fetch's job
     key, when it was last fetched, or 0 if never). None for a complete post, or one whose details can't be
     fetched (see details_key)."""
@@ -2000,7 +2053,7 @@ def details_job(post: dict, cached: dict) -> tuple[str, float] | None:
     return key, checked
 
 
-def schedule_details(key: str, force: bool = False, batch: Batch | None = None):
+def schedule_details(key: str, force: bool = False, batch: Batch | None = None) -> None:
     """Queue the fetch of a post's details by its job key (see details_key); with force, even if fetched.
     With a batch, as one of its jobs (see Batch)."""
     extra = {"batch": batch} if batch is not None else {}
@@ -2010,7 +2063,7 @@ def schedule_details(key: str, force: bool = False, batch: Batch | None = None):
         schedule(key, force=force, **extra)
 
 
-def enrichment_key(post: dict, cached: dict, pending_keys: set, now: float) -> str | None:
+def enrichment_key(post: dict[str, Any], cached: dict[str, Any], pending_keys: Set[str], now: float) -> str | None:
     """The job key to fetch an incomplete post's details: never fetched, or not for six hours. None if
     it's complete, can't be fetched, or is being fetched."""
     job = details_job(post, cached)
@@ -2022,7 +2075,7 @@ def enrichment_key(post: dict, cached: dict, pending_keys: set, now: float) -> s
     return key
 
 
-def enrich_posts(ranked: list[dict]):
+def enrich_posts(ranked: list[dict[str, Any]]) -> None:
     """Fetch the details of incomplete posts (see enrichment_key), in their sites' queues (see
     site_queues)."""
     with lock:
@@ -2037,7 +2090,7 @@ def enrich_posts(ranked: list[dict]):
         schedule_details(key, force=True)
 
 
-def resolve(s: dict, post: dict, page: dict) -> dict:
+def resolve(s: dict[str, Any], post: dict[str, Any], page: dict[str, Any]) -> dict[str, Any]:
     """A subscription's post as the feed shows it: what its source said (post) and what its own page said
     (page, as fetch_metadata saves it), combined by one rule for each field. The source's word wins
     where it says something; the page fills in what it doesn't:
@@ -2070,13 +2123,13 @@ def resolve(s: dict, post: dict, page: dict) -> dict:
     return out
 
 
-def sub_post(s: dict, post: dict) -> dict:
+def sub_post(s: dict[str, Any], post: dict[str, Any]) -> dict[str, Any]:
     """A subscription's post as the feed shows it, with what was fetched about its page (see resolve).
     Call with lock held."""
     return resolve(s, post, cache.get(post["url"], {}))
 
 
-def build_items(subs: list[str]) -> list[dict]:
+def build_items(subs: list[str]) -> list[dict[str, Any]]:
     """The subscriptions' posts as feed items, each URL once. Call with lock held."""
     items = []
     seen = set()
@@ -2107,7 +2160,7 @@ def build_items(subs: list[str]) -> list[dict]:
     return items
 
 
-def mark_past_mode_change(items: list[dict], change: float | None, now: float, post_url: str | None) -> list[dict]:
+def mark_past_mode_change(items: list[dict[str, Any]], change: float | None, now: float, post_url: str | None) -> list[dict[str, Any]]:
     """While the calendar is set to change the mode (change, when it next does; see active_mode), give
     each post past_mode_change: how many minutes it would run past then, for the ranker's points. A
     mode you chose ends then too. The post whose page is open and the one you're viewing are left
@@ -2121,8 +2174,8 @@ def mark_past_mode_change(items: list[dict], change: float | None, now: float, p
     return items
 
 
-def ranking_for(ranker: str, terms: dict, subs: list[str], search: str, post_url: str | None,
-                change: float | None, now: float, complete_only: bool = False) -> tuple[ranking.RankedItems, list[dict]]:
+def ranking_for(ranker: str, terms: dict[str, Any], subs: list[str], search: str, post_url: str | None,
+                change: float | None, now: float, complete_only: bool = False) -> tuple[ranking.RankedItems, list[dict[str, Any]]]:
     """The ranked feed and the posts left out of it, from the cache when it's recent and was marked for
     the same next mode change (see mark_past_mode_change), which changes with time alone. With
     complete_only, as for the main feed, posts missing their length, exact date or type are left out (see
@@ -2153,9 +2206,9 @@ def ranking_for(ranker: str, terms: dict, subs: list[str], search: str, post_url
     return ranked, waiting
 
 
-def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict | None = None, *, enrich: bool = False,
+def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict[str, Any] | None = None, *, enrich: bool = False,
          search: str = "", post_url: str | None = None, subscription_url: str | None = None,
-         choice: tuple[str, float] | None = None) -> dict:
+         choice: tuple[str, float] | None = None) -> dict[str, Any]:
     """The ranked feed: everything, or a subscription's posts (with its next up), or a post's page
     (see post_details). It uses the active mode's settings (see active_mode, with the page's choice);
     terms other than the saved ones preview them, such as while you move a slider."""
@@ -2217,27 +2270,27 @@ def pending_count() -> int:
         return len(pending)
 
 
-def matches_search(post: dict, search: str) -> bool:
+def matches_search(post: dict[str, Any], search: str) -> bool:
     text = " ".join(str(post.get(k) or "") for k in ("title", "description", "url", "feed", "site")).casefold()
     return all(word in text for word in search.casefold().split())
 
 
-def post_details(source: list[dict], url: str, ranker: str, limit: int, terms: dict,
-                 now: float, *, enrich: bool = False, search: str = "") -> dict:
+def post_details(source: list[dict[str, Any]], url: str, ranker: str, limit: int, terms: dict[str, Any],
+                 now: float, *, enrich: bool = False, search: str = "") -> dict[str, Any]:
     """Related feeds use base scores: their order is sequence order or similarity, not feed spreading."""
     by_url = {p["url"]: p for p in source}
     target = by_url.get(url)
     if target is None:
         return {"error": "Post not found"}
 
-    def cards(posts):
+    def cards(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
         scored = []
         for p in posts:
-            reasons = [{"label": label, "points": value} for label, value in ranking.RANKERS[ranker](p, now, terms)]
+            reasons: list[ranking.Reason] = [{"label": label, "points": value} for label, value in ranking.RANKERS[ranker](p, now, terms)]
             scored.append({**p, "reasons": reasons, "score": ranking.points(sum(r["points"] for r in reasons))})
         return ranking.explain_similarities(scored, source, terms, now)
 
-    sequence_feeds = []
+    sequence_feeds: list[dict[str, Any]] = []
     with lock:
         memberships = [(sub, dict(subscriptions.get(sub, {}))) for sub in read_entries()]
     for sub, subscription in memberships:
@@ -2274,7 +2327,7 @@ def relay_key(server: str) -> str:
     return hashlib.sha256(server.encode()).hexdigest()[:12]
 
 
-def jellyfin_post(url: str) -> tuple[str, dict] | None:
+def jellyfin_post(url: str) -> tuple[str, dict[str, Any]] | None:
     """(server, login) for a Jellyfin post in the feed, or None."""
     with lock:
         known = any(p["url"] == url and p.get("jellyfin") for s in subscriptions.values() for p in s.get("items", []))
@@ -2282,7 +2335,7 @@ def jellyfin_post(url: str) -> tuple[str, dict] | None:
     return (jellyfin.server_of(url), login) if login is not None else None
 
 
-def jellyfin_posts(key: str, item: str) -> list[tuple[dict, str, dict]]:
+def jellyfin_posts(key: str, item: str) -> list[tuple[dict[str, Any], str, dict[str, Any]]]:
     """(post, server, login) for each post in the feed of the Jellyfin item on the server with that relay key."""
     item = jellyfin.normal_id(item)
     with lock:
@@ -2299,12 +2352,12 @@ def jellyfin_posts(key: str, item: str) -> list[tuple[dict, str, dict]]:
     return found
 
 
-def jellyfin_relay_target(key: str, item: str) -> tuple[str, dict] | None:
+def jellyfin_relay_target(key: str, item: str) -> tuple[str, dict[str, Any]] | None:
     """(server, login) for a relay request, if item is a post in the feed on the server with that key."""
     return next(((server, login) for _, server, login in jellyfin_posts(key, item)), None)
 
 
-def jellyfin_image_target(key: str, item: str) -> tuple[tuple[str, dict], str] | None:
+def jellyfin_image_target(key: str, item: str) -> tuple[tuple[str, dict[str, Any]], str] | None:
     """The authenticated Jellyfin image URL for a pictured post in the feed."""
     for post, server, login in jellyfin_posts(key, item):
         # The source address came from Jellyfin metadata; relay only its path and query.
@@ -2319,7 +2372,7 @@ def jellyfin_image_target(key: str, item: str) -> tuple[tuple[str, dict], str] |
 ABS_RELAY = re.compile(r"^/audiobookshelf/([0-9a-f]{12})/([\w-]+)/(\d+|cover)$", re.I)
 
 
-def audiobookshelf_relay_target(key: str, book: str, part: str) -> tuple[str, dict, str] | None:
+def audiobookshelf_relay_target(key: str, book: str, part: str) -> tuple[str, dict[str, Any], str] | None:
     """(server, login, path on it) for a book's audio file or cover, if a post in the feed plays or shows it."""
     prefix = f"/audiobookshelf/{key.lower()}/{book}/"
     wanted = prefix + "cover" if part == "cover" else prefix + part + "#"
@@ -2331,7 +2384,7 @@ def audiobookshelf_relay_target(key: str, book: str, part: str) -> tuple[str, di
         return None
     server = audiobookshelf.server_of(post["url"])
     login = audiobookshelf.login_for(post["url"], audiobookshelf.read_logins(AUDIOBOOKSHELF_FILE)[0])
-    if login is None or audiobookshelf.relay_key(server) != key.lower():
+    if server is None or login is None or audiobookshelf.relay_key(server) != key.lower():
         return None
     path = f"/api/items/{book}/cover?width=640" if part == "cover" else f"/api/items/{book}/file/{part}"
     return server, login, path
@@ -2351,7 +2404,7 @@ def migrate_calendar_events() -> bool:
     return changed
 
 
-def calendar_events(subs) -> list[dict]:
+def calendar_events(subs: Iterable[str]) -> list[dict[str, Any]]:
     """The subscriptions' calendar events. Call with lock held."""
     return [event for url in subs for event in subscriptions.get(url, {}).get("events", [])]
 
@@ -2364,18 +2417,18 @@ def calendar_events(subs) -> list[dict]:
 CALENDAR_CHECK_GAP = 2  # seconds: requests within this long of a check reuse it
 CALENDAR_RETRY = 30  # seconds between checks while a calendar doesn't answer
 CALENDAR_UNVERSIONED = 60  # seconds between reads of a calendar whose server reports no version
-calendar_checks: dict[str, dict] = {}  # url -> {"lock", "checked" (monotonic time), "unreachable" (unix time or None)}
+calendar_checks: dict[str, dict[str, Any]] = {}  # url -> {"lock", "checked" (monotonic time), "unreachable" (unix time or None)}
 calendar_checker = ThreadPoolExecutor(max_workers=4)  # apart from executor, so fetches don't delay checks
 
 
-def checked_calendars(subs) -> list[str]:
+def checked_calendars(subs: Iterable[str]) -> list[str]:
     """The CalDAV collections among the subscriptions: those whose last read reported a version (or None)."""
     with lock:
         return [url for url in subs if subscriptions.get(url, {}).get("source") == "caldav"
                 and "version" in subscriptions[url]]
 
 
-def check_calendar(url: str):
+def check_calendar(url: str) -> None:
     """Read the calendar again if it has changed since it was last read."""
     state = calendar_checks.setdefault(url, {"lock": threading.Lock(), "checked": float("-inf"), "unreachable": None})
     with state["lock"]:  # requests arriving during a check wait for it, and then use it
@@ -2410,13 +2463,13 @@ def reread_outdated_calendars() -> int:
     return len(outdated)
 
 
-def sync_calendars(subs):
+def sync_calendars(subs: Iterable[str]) -> None:
     """Bring every CalDAV calendar among the subscriptions up to date, checking them side by side."""
     for future in [calendar_checker.submit(check_calendar, url) for url in checked_calendars(subs)]:
         future.result()
 
 
-def unreachable_calendars(subs) -> list[dict]:
+def unreachable_calendars(subs: Iterable[str]) -> list[dict[str, Any]]:
     """The calendars whose server didn't answer the last check, with when their events were last read."""
     out = []
     with lock:
@@ -2500,7 +2553,7 @@ def migrate_jellyfin_images() -> bool:
     return changed
 
 
-def jellyfin_play(url: str) -> dict:
+def jellyfin_play(url: str) -> dict[str, Any]:
     """Where the browser can play a Jellyfin post: {"src": relay address, "hls": bool}, or {"error": …}."""
     target = jellyfin_post(url)
     if target is None:
@@ -2515,13 +2568,19 @@ def jellyfin_play(url: str) -> dict:
     return {"src": f"/jellyfin/{relay_key(server)}{path}", "hls": hls}
 
 
-def query_limit(query: dict) -> int:
+def query_limit(query: dict[str, Any]) -> int:
     limit = query.get("limit", [""])[0]
     return max(int(limit), 1) if limit.isdigit() else MAX_ITEMS_SHOWN
 
 
+class FeedHTTPServer(ThreadingHTTPServer):
+    ranker: str
+
+
 class Handler(BaseHTTPRequestHandler):
-    def _send(self, code: int, body: bytes, ctype: str):
+    server: FeedHTTPServer
+
+    def _send(self, code: int, body: bytes, ctype: str) -> None:
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -2529,13 +2588,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _json(self, obj, code=200):
+    def _json(self, obj: object, code: int = 200) -> None:
         self._send(code, json.dumps(obj).encode(), "application/json")
 
-    def _not_found(self):
+    def _not_found(self) -> None:
         self._send(404, b"Not found", "text/plain")
 
-    def _feed_json(self, obj):
+    def _feed_json(self, obj: object) -> None:
         """Send the feed compressed, and with an ETag, so the page's checks for changes get a short
         "not modified" when nothing has changed."""
         body = json.dumps(obj).encode()
@@ -2558,7 +2617,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path, query = parsed.path, parse_qs(parsed.query)
         if path in PAGES:
@@ -2577,7 +2636,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._relay_audiobookshelf(m)
         self._not_found()
 
-    def _list_file(self, name: str):
+    def _list_file(self, name: str) -> None:
         """An uploaded list of links, as it was uploaded, for "Visit source"."""
         url = linklists.PREFIX + name
         if not linklists.name_of(url) or url not in read_entries() or not list_file(url).exists():
@@ -2586,7 +2645,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, body, "application/xml" if linklists.is_feed(body[:1000].decode("utf-8", "replace"))
                    else "text/plain; charset=utf-8")
 
-    def _upload_list(self, query: dict):
+    def _upload_list(self, query: dict[str, Any]) -> None:
         """POST /api/lists?name=<file name>, with the file as the body (see upload_list)."""
         length = int(self.headers.get("Content-Length") or 0)
         if length > linklists.MAX_BYTES:
@@ -2595,13 +2654,13 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"ok": not error, "error": error, "url": url, "subscriptions": subscription_status(),
                     "folders": read_folders()[0], "paused": paused_now()}, 400 if error else 200)
 
-    def _page(self, name: str):
+    def _page(self, name: str) -> None:
         body = (ROOT / name).read_bytes()
         if name.endswith(".html"):
             body = body.replace(b"{{VERSION}}", version_label().encode("ascii"))
         self._send(200, body, CONTENT_TYPES[Path(name).suffix])
 
-    def _feed(self, path: str, query: dict):
+    def _feed(self, path: str, query: dict[str, Any]) -> None:
         """/api/feed, or with url, /api/post (a post's page) or /api/subscription (one subscription, with
         its next up and the posts missing details; view=next-up for its next up only)."""
         ranker = query.get("ranker", [self.server.ranker])[0]
@@ -2632,7 +2691,7 @@ class Handler(BaseHTTPRequestHandler):
                 result["total"] = len(result["items"])
         self._feed_json(result)
 
-    def _stream(self, r, headers: tuple[str, ...], extra: dict | None = None):
+    def _stream(self, r: outbound.Response, headers: tuple[str, ...], extra: dict[str, Any] | None = None) -> None:
         """Pass on an upstream response's status, the named headers and its body."""
         self.send_response(r.status)
         for name in headers:
@@ -2647,7 +2706,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):  # the player stopped or seeked elsewhere
             pass
 
-    def _open_jellyfin(self, server: str, login: dict, path: str, headers: dict):
+    def _open_jellyfin(self, server: str, login: dict[str, Any], path: str, headers: dict[str, Any]) -> outbound.Response | None:
         """The Jellyfin response, or None after sending the error."""
         try:
             return jellyfin.stream(server, login, path, headers)
@@ -2657,7 +2716,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(502, f"couldn't reach Jellyfin: {e}".encode(), "text/plain")
         return None
 
-    def _relay(self, m, query: str):
+    def _relay(self, m: re.Match[str], query: str) -> None:
         """Pass on a Jellyfin video, playlist or segment, with byte ranges so the player can seek."""
         target = jellyfin_relay_target(m.group(1), m.group(3))
         if target is None:
@@ -2673,7 +2732,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, jellyfin.without_token(r.read(jellyfin.MAX_BYTES).decode()).encode(), ctype)
             self._stream(r, ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"))
 
-    def _relay_audiobookshelf(self, m):
+    def _relay_audiobookshelf(self, m: re.Match[str]) -> None:
         """Pass on a book's audio file, with byte ranges so the player can seek, or its cover."""
         target = audiobookshelf_relay_target(*m.groups())
         if target is None:
@@ -2689,7 +2748,7 @@ class Handler(BaseHTTPRequestHandler):
         with r:
             self._stream(r, ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"))
 
-    def _relay_image(self, m):
+    def _relay_image(self, m: re.Match[str]) -> None:
         """Serve a Jellyfin preview through this origin to avoid browser mixed content blocking."""
         result = jellyfin_image_target(m.group(1), m.group(2))
         if result is None:
@@ -2702,7 +2761,7 @@ class Handler(BaseHTTPRequestHandler):
             self._stream(r, ("Content-Length",), {"Content-Type": r.headers.get("Content-Type", "application/octet-stream"),
                                                   "Cache-Control": "no-store"})
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path == "/api/lists":  # a file, not JSON
             return self._upload_list(parse_qs(parsed.query))
@@ -2717,25 +2776,25 @@ class Handler(BaseHTTPRequestHandler):
                               404 if action is None else 400)
         self._json(*action(body))
 
-    def log_message(self, fmt, *args):
+    def log_message(self, fmt: str, *args: object) -> None:
         print(f"{self.address_string()} - {fmt % args}")
 
 
 # The JSON API: each takes the query (GET) or body (POST) and returns (response, status code).
-def ok(done: bool, failed: int = 404, **extra) -> tuple[dict, int]:
+def ok(done: bool, failed: int = 404, **extra: object) -> tuple[dict[str, Any], int]:
     return {"ok": done, **extra}, 200 if done else failed
 
 
-def with_status(done: bool) -> tuple[dict, int]:
+def with_status(done: bool) -> tuple[dict[str, Any], int]:
     return ok(done, subscriptions=subscription_status(), folders=read_folders()[0], paused=paused_now())
 
 
-def folder_result(error: str | None) -> tuple[dict, int]:
+def folder_result(error: str | None) -> tuple[dict[str, Any], int]:
     return {"ok": not error, "error": error, "subscriptions": subscription_status(),
             "folders": read_folders()[0], "paused": paused_now()}, 400 if error else 200
 
 
-def folders_api(body):
+def folders_api(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
     """{"add": name}, {"rename": name, "to": new name} or {"remove": name}."""
     if "add" in body:
         return folder_result(add_folder(str(body["add"])))
@@ -2746,18 +2805,18 @@ def folders_api(body):
     return folder_result("expected add, rename or remove")
 
 
-def subscription_folder_api(body):
+def subscription_folder_api(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
     """{"url": subscription, "folder": name, or "" or null for none}."""
     folder = body.get("folder")
     return folder_result(set_subscription_folder(str(body.get("url", "")), str(folder) if folder else None))
 
 
-def subscribe_api(body):
+def subscribe_api(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
     error = subscribe(str(body.get("url", "")))
     return ok(not error, 400, error=error)
 
 
-def tag_posts_api(body):
+def tag_posts_api(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
     """{"url": subscription, "tag": one of ranking.TAGS, "field", "op", "value"} (see tag_rule)."""
     rule = tag_rule(body)
     if isinstance(rule, str):
@@ -2770,7 +2829,7 @@ def tag_posts_api(body):
               subscriptions=subscription_status())
 
 
-def untag_posts_api(body):
+def untag_posts_api(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
     """{"url": subscription, "tag": one of ranking.TAGS, "posts": [post, ...]}: undo tag_posts_api with
     the posts it tagged (see untag_posts)."""
     color, posts = body.get("tag"), body.get("posts")
@@ -2782,24 +2841,24 @@ def untag_posts_api(body):
     return ok(untagged is not None, untagged=untagged, subscriptions=subscription_status())
 
 
-def query_choice(query: dict) -> tuple[str, float] | None:
+def query_choice(query: dict[str, Any]) -> tuple[str, float] | None:
     """The mode a page chose, from chosen and since in its query (see mode_choice)."""
     return mode_choice(query.get("chosen", [None])[0], query.get("since", [None])[0])
 
 
-def body_choice(body: dict) -> tuple[str, float] | None:
+def body_choice(body: dict[str, Any]) -> tuple[str, float] | None:
     """The mode a page chose, from chosen and since in its request's body (see mode_choice)."""
     return mode_choice(body.get("chosen"), body.get("since"))
 
 
-def settings_api(body):
+def settings_api(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
     """{"terms": the mode's settings, "mode": name}, with the page's choice (see body_choice)."""
     mode = body.get("mode")
     error = save_settings(body.get("terms"), mode if isinstance(mode, str) else None)
     return {"ok": not error, "error": error, **settings(body_choice(body))}, 400 if error else 200
 
 
-def modes_api(body):
+def modes_api(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
     """{"add": name, "copy_from": mode}, {"remove": name}, {"when": {situation: bool}, "mode": name}
     (see set_mode_when) or {"move": name, "to": position} (see move_mode), with the page's choice (see
     body_choice). The page that adds a mode chooses it, from now."""
@@ -2820,25 +2879,25 @@ def modes_api(body):
     return {"ok": not error, "error": error, **settings(choice)}, 400 if error else 200
 
 
-def refresh_api(body):
+def refresh_api(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
     for u in read_entries():
         schedule_subscription(u, force=True)
     return {"ok": True}, 200
 
 
-def jellyfin_play_api(query):
+def jellyfin_play_api(query: dict[str, Any]) -> tuple[dict[str, Any], int]:
     result = jellyfin_play(query.get("url", [""])[0])
     return result, 400 if "error" in result else 200
 
 
 FEED_APIS = ("/api/feed", "/api/post", "/api/subscription")
-GET_APIS = {
+GET_APIS: dict[str, Callable[[dict[str, list[str]]], tuple[dict[str, Any], int]]] = {
     "/api/subscriptions": lambda query: ({"subscriptions": subscription_status(), "folders": read_folders()[0],
                                           "interval_minutes": feed_interval / 60, "paused": paused_now()}, 200),
     "/api/settings": lambda query: (settings(query_choice(query)), 200),
     "/api/jellyfin/play": jellyfin_play_api,
 }
-POST_APIS = {
+POST_APIS: dict[str, Callable[[dict[str, Any]], tuple[dict[str, Any], int]]] = {
     "/api/subscriptions": subscribe_api,
     "/api/subscriptions/folder": subscription_folder_api,
     "/api/folders": folders_api,
@@ -2872,7 +2931,7 @@ def lan_addresses() -> list[str]:
     return sorted(addrs) or ["<this-machine-ip>"]
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--host", default="0.0.0.0", help="bind address (default: all interfaces)")
     ap.add_argument("--port", type=int, default=80, help="default 80; ports below 1024 need extra permission")
@@ -2897,7 +2956,7 @@ def main():
     load_state()
     load_settings()
     try:
-        server = ThreadingHTTPServer((args.host, args.port), Handler)
+        server = FeedHTTPServer((args.host, args.port), Handler)
     except PermissionError:
         raise SystemExit(
             f"Not allowed to use port {args.port}: ports below 1024 need root or CAP_NET_BIND_SERVICE "

@@ -20,6 +20,10 @@ feed first saw it.
 """
 
 import json
+from collections.abc import Set
+from typing import Any
+
+from outbound import Response
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -81,20 +85,20 @@ class Links(HTMLParser):
     picture and <time datetime>, and the table row or list item it's in, as its cells' texts. An <audio>
     file counts as a link too."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.links: list[dict] = []
+        self.links: list[dict[str, Any]] = []
         self.skipping = 0
-        self.open: dict | None = None
+        self.open: dict[str, Any] | None = None
         self.heading = 0
-        self.rows: list[dict] = []  # the rows the parser is in, innermost last
+        self.rows: list[dict[str, Any]] = []  # the rows the parser is in, innermost last
         self.in_audio = False
 
-    def link(self, href: str) -> dict:
+    def link(self, href: str) -> dict[str, Any]:
         row = self.rows[-1] if self.rows else None
         return {"href": href, "text": [], "headings": [], "image": None, "time": None, "row": row}
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = {k.lower(): (v or "") for k, v in attrs}
         if tag in ROWS:
             self.rows.append({"cells": [""]})
@@ -121,7 +125,7 @@ class Links(HTMLParser):
             if tag in ("p", "div", "br", "span", "li", "time") or re.fullmatch(r"h[1-6]", tag):
                 self.open["text"].append(" ")
 
-    def handle_endtag(self, tag):
+    def handle_endtag(self, tag: str) -> None:
         if tag in ROWS and self.rows:
             self.rows.pop()
         elif (tag in CELLS or tag == "a") and self.rows:
@@ -137,7 +141,7 @@ class Links(HTMLParser):
             if self.open:
                 self.open["text"].append(" ")
 
-    def handle_data(self, data):
+    def handle_data(self, data: str) -> None:
         if self.rows and not self.skipping and not self.in_audio:  # not "Your browser can't play this"
             self.rows[-1]["cells"][-1] += data
         if self.open:
@@ -173,10 +177,10 @@ def under(url: str, page_url: str) -> bool:
     return site(url) == site(page_url) and path != "/" and urlparse(url).path.startswith(path)
 
 
-def post_links(links: list[dict], page_url: str) -> dict[str, list[dict]]:
+def post_links(links: list[dict[str, Any]], page_url: str) -> dict[str, list[dict[str, Any]]]:
     """The links to posts, as {post url: every link to it}, in the order they're on the page."""
-    found: dict[str, list[dict]] = {}
-    audio: dict[str, list[dict]] = {}
+    found: dict[str, list[dict[str, Any]]] = {}
+    audio: dict[str, list[dict[str, Any]]] = {}
     for link in links:
         url = urljoin(page_url, link["href"]).split("#")[0]
         if urlparse(url).scheme in ("http", "https") and is_audio_url(url):
@@ -189,8 +193,8 @@ def post_links(links: list[dict], page_url: str) -> dict[str, list[dict]]:
         depths = [depth(u) for u in posts]
         usual = max(set(depths), key=depths.count)
         return {u: ls for u, ls in posts.items() if depth(u) == usual}
-    folders = Counter(folder(u) for u in found if folder(u) != site(u))  # not at the top, like /about
-    if len(audio) >= MIN_POSTS and len(audio) >= max(folders.values(), default=0):
+    folder_counts = Counter(folder(u) for u in found if folder(u) != site(u))  # not at the top, like /about
+    if len(audio) >= MIN_POSTS and len(audio) >= max(folder_counts.values(), default=0):
         return audio
     for same_site in (True, False):
         folders: dict[str, int] = {}
@@ -198,12 +202,12 @@ def post_links(links: list[dict], page_url: str) -> dict[str, list[dict]]:
             if (site(u) == site(page_url)) == same_site and folder(u) != site(u):  # not at the top, like /about
                 folders[folder(u)] = folders.get(folder(u), 0) + 1
         if folders and max(folders.values()) >= MIN_POSTS:
-            top = max(folders, key=folders.get)
+            top = max(folders, key=folders.__getitem__)
             return {u: ls for u, ls in found.items() if folder(u) == top}
     return {}
 
 
-def sitemap_posts(page_url: str) -> dict[str, dict]:
+def sitemap_posts(page_url: str) -> dict[str, dict[str, Any]]:
     """The pages under page_url in the site's sitemap, as {url: {"lastmod": date or None}}."""
     root = urljoin(page_url, "/")
     try:
@@ -290,7 +294,7 @@ def video_file_minutes(url: str) -> float | None:
         return None
 
 
-def file_size(resp) -> int:
+def file_size(resp: Response) -> int:
     """A file's whole size from a response to a range of it, or to all of it: 0 if not given."""
     total = (resp.headers.get("Content-Range") or "").rpartition("/")[2]
     return int(total) if total.isdigit() else int(resp.headers.get("Content-Length") or 0)
@@ -299,15 +303,15 @@ def file_size(resp) -> int:
 def json_ld_audio(blocks: list[str]) -> str | None:
     """The audio file in a page's JSON-LD: an AudioObject's contentUrl, or that of a PodcastEpisode's or
     RadioEpisode's associatedMedia."""
-    def find(obj, of_episode=False):
+    def find(obj: object, of_episode: bool = False) -> str | None:
         if isinstance(obj, list):
             return next(filter(None, (find(value, of_episode) for value in obj)), None)
         if not isinstance(obj, dict):
             return None
         kinds = obj.get("@type")
         kinds = set(kinds) if isinstance(kinds, list) else {kinds}
-        if ("AudioObject" in kinds or of_episode) and isinstance(obj.get("contentUrl"), str):
-            return obj["contentUrl"]
+        if ("AudioObject" in kinds or of_episode) and isinstance(content_url := obj.get("contentUrl"), str):
+            return content_url
         episode = bool(kinds & {"PodcastEpisode", "RadioEpisode"})
         return next(filter(None, (find(value, episode and key == "associatedMedia") for key, value in obj.items())),
                     None)
@@ -359,7 +363,7 @@ def audio_range_headers(url: str) -> dict[str, str] | None:
     return {"Range": f"bytes=0-{AUDIO_HEAD_BYTES - 1}"} if is_audio_url(url) else None
 
 
-def read_audio_metadata(response, url: str, item: dict) -> None:
+def read_audio_metadata(response: Response, url: str, item: dict[str, Any]) -> None:
     """Record a direct audio URL and read the duration when it serves an MP3."""
     item["audio"] = url
     if response.headers.get_content_type() in ("audio/mpeg", "audio/mp3") or MP3_FILE.search(urlparse(url).path):
@@ -384,7 +388,7 @@ def cell_date(text: str) -> float | None:
         return None
 
 
-def audio_card(url: str, links: list[dict], page_url: str) -> dict:
+def audio_card(url: str, links: list[dict[str, Any]], page_url: str) -> dict[str, Any]:
     """An audio file's post, from the row its link is in: titled with the row's longest text, with all of
     that text as the description when the title had to be shortened, dated by a cell that is a date and
     with a length written as "(4 min.)"."""
@@ -412,7 +416,7 @@ def audio_card(url: str, links: list[dict], page_url: str) -> dict:
     }
 
 
-def card(url: str, links: list[dict], page_url: str) -> dict:
+def card(url: str, links: list[dict[str, Any]], page_url: str) -> dict[str, Any]:
     """What the list says about a post, from its links: their title, picture and date."""
     if is_audio_url(url):
         return audio_card(url, links, page_url)
@@ -429,7 +433,7 @@ def card(url: str, links: list[dict], page_url: str) -> dict:
     }
 
 
-def read_post(post: dict) -> dict:
+def read_post(post: dict[str, Any]) -> dict[str, Any]:
     """The post with its own page's title, description, picture and date, where it has them. An audio
     file has no page, so it keeps what the list said."""
     if post.get("audio"):
@@ -465,7 +469,7 @@ def read_post(post: dict) -> dict:
     return item
 
 
-def without_shared(items: list[dict]):
+def without_shared(items: list[dict[str, Any]]) -> None:
     """Posts whose pages share a title, such as each episode's page being titled with the series' name,
     get the title the list gives them instead. A description they share, such as the site's, is dropped."""
     titles = Counter(it["title"] for it in items)
@@ -478,19 +482,19 @@ def without_shared(items: list[dict]):
             it["description"] = ""
 
 
-def without_site_name(items: list[dict]):
+def without_site_name(items: list[dict[str, Any]]) -> None:
     """Remove the site's name from the end of titles, as in "Some post | Example": the og:site_name, or
     an ending that all the posts' titles share."""
     endings = [TITLE_SUFFIX.search(it["title"]) for it in items]
-    shared = {e.group() for e in endings if e}
-    shared = shared.pop() if len(items) >= MIN_POSTS and len(shared) == 1 and all(endings) else None
+    suffixes = {e.group() for e in endings if e}
+    shared = suffixes.pop() if len(items) >= MIN_POSTS and len(suffixes) == 1 and all(endings) else None
     for it, ending in zip(items, endings):
         name = it.pop("site_name", None)
         if ending and (ending.group() == shared or (name and ending.group().split(None, 1)[-1].strip() == name.strip())):
             it["title"] = it["title"][:ending.start()]
 
 
-def fetch(url: str, known: set[str] = frozenset()) -> dict:
+def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:
     """The posts on a page without a feed, like feeds.fetch(). Only posts not in known (urls the feed
     already has) are read from their own pages; the others are left out, and the feed keeps them."""
     try:
@@ -539,8 +543,8 @@ def fetch(url: str, known: set[str] = frozenset()) -> dict:
 class PageSource(Source):
     name = "page"
 
-    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+    def read(self, url: str, prior: dict[str, Any] | None, force: bool) -> dict[str, Any]:
         return fetch(url, saved_urls(prior))
 
-    def saved_as(self, old: dict) -> bool:
+    def saved_as(self, old: dict[str, Any]) -> bool:
         return bool(old.get("page"))

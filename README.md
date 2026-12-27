@@ -55,9 +55,8 @@ Install the development requirements and run mypy:
     .venv/bin/pip install -r requirements-dev.txt
     .venv/bin/python -m mypy
 
-Strict checking currently covers
-`content_length.py` and `subscription_sources/source.py`. Add modules to
-`tool.mypy.files` in `pyproject.toml` as they become ready for strict checking.
+Strict checking covers all top-level Python modules and the `subscription_sources` package.
+The `test/` directory is excluded.
 
 ## Your data
 

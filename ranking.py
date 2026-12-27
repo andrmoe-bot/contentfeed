@@ -57,12 +57,31 @@ import heapq
 import math
 import re
 import threading
-from typing import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from typing import Any, Literal, Protocol, TypeGuard, TypedDict, cast, overload
 from urllib.parse import urlparse
 
 
 Reasons = list[tuple[str, float]]
-Ranker = Callable[[dict, float, dict], Reasons]
+
+
+class Reason(TypedDict):
+    label: str
+    points: float
+
+
+RankFunction = Callable[[dict[str, Any], float, dict[str, Any]], Reasons]
+
+
+class Ranker(Protocol):
+    spread: bool
+
+    def __call__(self, item: dict[str, Any], now: float, terms: dict[str, Any], /) -> Reasons: ...
+
+
+RecentView = tuple[dict[str, Any], int, float, float | None, frozenset[str]]
+RecentIndex = dict[str, list[RecentView]]
+FolderMatch = tuple[float, int, dict[str, Any] | None]
 RANKERS: dict[str, Ranker] = {}
 DEFAULT = "score"
 
@@ -118,7 +137,7 @@ TERM_LIMITS = {key: {"min": -LIMIT if key in SIGNED else 0,
                for key in DEFAULT_TERMS}
 
 
-def migrate_sequence_terms(terms: dict) -> dict:
+def migrate_sequence_terms(terms: dict[str, Any]) -> dict[str, Any]:
     """Accept the previous setting names, preferring the current names when both are present."""
     terms = dict(terms)
     for old, new in (("series_penalty", "sequence_penalty"),
@@ -128,7 +147,7 @@ def migrate_sequence_terms(terms: dict) -> dict:
     return terms
 
 
-def check_terms(terms: dict) -> dict:
+def check_terms(terms: dict[str, Any]) -> dict[str, Any]:
     """The terms as numbers, or ValueError if one is missing, unknown, out of range or not a number."""
     if not isinstance(terms, dict):
         raise ValueError("settings must be an object")
@@ -171,13 +190,13 @@ def hours_since(now: float, then: float) -> int:
     return max(0, int((now - then) // 3600))  # whole hours, so points don't change every second
 
 
-def valid_minutes(value) -> bool:
+def valid_minutes(value: object) -> TypeGuard[float]:
     """Only positive, finite numeric estimates can contribute to length similarity."""
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
             and math.isfinite(value) and value > 0)
 
 
-def minutes_past(item: dict, now: float, at: float | None) -> int | None:
+def minutes_past(item: dict[str, Any], now: float, at: float | None) -> int | None:
     """How many whole minutes the item would run past a time, such as the next mode change, if started
     now (rounded up, so any overrun counts), or None when it can be finished before then or at is
     None. Tasks aren't watched, and items without an estimated length can't be ruled out, so they
@@ -233,12 +252,12 @@ def ratio(first: float, second: float) -> float:
     return min(first, second) / larger if larger else 1.0
 
 
-def age(item: dict, now: float) -> float | None:
+def age(item: dict[str, Any], now: float) -> float | None:
     """Seconds since an item was published, never below 0, for age similarity; None if its date is unknown."""
     return None if item["date"] is None else max(0.0, now - item["date"])
 
 
-def sort_date(item: dict) -> float:
+def sort_date(item: dict[str, Any]) -> float:
     """An item's date for breaking ties, an unknown one as the oldest."""
     return -math.inf if item["date"] is None else item["date"]
 
@@ -249,44 +268,45 @@ def similarity_metric(age_weight: float, length_weight: float,
     return SimilarityMetric(age_weight, length_weight, base_percent, sequence_percent)
 
 
-def metric_for(terms: dict) -> SimilarityMetric:
+def metric_for(terms: dict[str, Any]) -> SimilarityMetric:
     return similarity_metric(terms["similar_age_weight"], terms["similar_length_weight"],
                              terms["similar_base_percent"], terms["similar_sequence_percent"])
 
 
-def sequence_of(item: dict) -> frozenset:
+def sequence_of(item: dict[str, Any]) -> frozenset[str]:
     return frozenset(item.get("sequence_ids") or ())
 
 
-def same_sequence(item: dict, other: dict) -> bool:
+def same_sequence(item: dict[str, Any], other: dict[str, Any]) -> bool:
     """Whether two posts of a subscription share a sequence."""
     return not sequence_of(item).isdisjoint(sequence_of(other))
 
 
-def folder_percent(terms: dict) -> int:
+def folder_percent(terms: dict[str, Any]) -> int:
     """Whole-percent similarity between posts of two subscriptions in the same folder."""
-    return round(terms.get("similar_folder_percent", 0))
+    percent: float = terms.get("similar_folder_percent", 0)
+    return round(percent)
 
 
-def same_folder(item: dict, other: dict) -> str | None:
+def same_folder(item: dict[str, Any], other: dict[str, Any]) -> str | None:
     """The folder two posts of different subscriptions share, or None."""
-    folder = item.get("folder")
+    folder: str | None = item.get("folder")
     if folder and folder == other.get("folder") and item.get("sub") != other.get("sub"):
         return folder
     return None
 
 
-def similarity_enabled(terms: dict) -> bool:
+def similarity_enabled(terms: dict[str, Any]) -> bool:
     return bool(terms["similar_base_percent"] or terms["similar_sequence_percent"] or terms["similar_age_weight"]
                 or terms["similar_length_weight"])
 
 
-def known_minutes(item: dict) -> float | None:
+def known_minutes(item: dict[str, Any]) -> float | None:
     minutes = item.get("estimated_minutes")
     return minutes if valid_minutes(minutes) else None
 
 
-def similarity_percent(item: dict, other: dict, terms: dict, metric: SimilarityMetric, now: float) -> int:
+def similarity_percent(item: dict[str, Any], other: dict[str, Any], terms: dict[str, Any], metric: SimilarityMetric, now: float) -> int:
     """Whole-percent similarity: 100 to itself, the folder percent to posts of another subscription
     in its folder, and 0 to other items of another subscription."""
     if item["url"] == other["url"]:
@@ -300,7 +320,7 @@ def similarity_percent(item: dict, other: dict, terms: dict, metric: SimilarityM
 # Only posts from the same subscription match; an item always matches itself. Posts in the same
 # sequence start from the sequence base instead of the subscription base, when it's higher.
 # Missing lengths are omitted from the normalized weighted average.
-def similarity(item: dict, other: dict, terms: dict, now: float) -> tuple[int, str]:
+def similarity(item: dict[str, Any], other: dict[str, Any], terms: dict[str, Any], now: float) -> tuple[int, str]:
     """Whole-percent similarity, plus the components that explain it."""
     if item["url"] == other["url"]:
         return 100, "itself"
@@ -314,7 +334,7 @@ def similarity(item: dict, other: dict, terms: dict, now: float) -> tuple[int, s
             similarity_reason(item, other, metric, known_minutes(item), known_minutes(other), now))
 
 
-def similarity_breakdown(item: dict, other: dict, terms: dict, now: float) -> dict:
+def similarity_breakdown(item: dict[str, Any], other: dict[str, Any], terms: dict[str, Any], now: float) -> dict[str, Any]:
     """Numeric inputs for a displayed match; uses the ranking metric unchanged."""
     percent = similarity_percent(item, other, terms, metric_for(terms), now)
     folder = same_folder(item, other)
@@ -327,17 +347,16 @@ def similarity_breakdown(item: dict, other: dict, terms: dict, now: float) -> di
     if terms["similar_age_weight"] and (first_age is None or second_age is None):
         components.append({"label": "Age", "percent": None, "weight": terms["similar_age_weight"],
                            "input": "unknown · omitted"})
-    elif terms["similar_age_weight"]:
+    elif terms["similar_age_weight"] and first_age is not None and second_age is not None:
         first_days, second_days = first_age / 86400, second_age / 86400
         components.append({"label": "Age", "percent": points(100 * ratio(first_days, second_days)),
                            "weight": terms["similar_age_weight"],
                            "input": f"{points(min(first_days, second_days))} ÷ {points(max(first_days, second_days))} days old"})
     if terms["similar_length_weight"]:
         first, second = first_minutes, second_minutes
-        known = first is not None and second is not None
-        components.append({"label": "Length", "percent": points(100 * min(first, second) / max(first, second)) if known else None,
+        components.append({"label": "Length", "percent": points(100 * min(first, second) / max(first, second)) if first is not None and second is not None else None,
                            "weight": terms["similar_length_weight"],
-                           "input": f"{points(min(first, second))} ÷ {points(max(first, second))} min" if known else "unknown · omitted"})
+                           "input": f"{points(min(first, second))} ÷ {points(max(first, second))} min" if first is not None and second is not None else "unknown · omitted"})
     title = other.get("title") or "Untitled"
     use_sequence_base = same_sequence(item, other) and terms["similar_sequence_percent"] > terms["similar_base_percent"]
     base = terms["similar_sequence_percent"] if use_sequence_base else terms["similar_base_percent"]
@@ -346,21 +365,21 @@ def similarity_breakdown(item: dict, other: dict, terms: dict, now: float) -> di
             "self": item["url"] == other["url"], "components": components}
 
 
-def similarity_group(item: dict) -> tuple:
+def similarity_group(item: dict[str, Any]) -> tuple[str, str]:
     """Items only match others in their group: a calendar's tasks, or a subscription's other posts."""
     if item.get("calendar_kind"):
         return ("calendar", item["sub"])
     return ("sub", item["sub"])
 
 
-def explain_similarities(visible: list[dict], source: list[dict], terms: dict, now: float) -> list[dict]:
+def explain_similarities(visible: list[dict[str, Any]], source: list[dict[str, Any]], terms: dict[str, Any], now: float) -> list[dict[str, Any]]:
     """Enrich only displayed cards, keeping pair details out of the ranking cache."""
     by_url = {item["url"]: item for item in source}
     window = terms["similar_hours"]
     recent_by_sub = recent_view_index(source, now, window) if window else {}
     recent_by_folder = recent_folder_index(recent_by_sub) if folder_percent(terms) else {}
-    groups = {}
-    folders = {}
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    folders: dict[str, list[dict[str, Any]]] = {}
     explained = []
     for item in visible:
         out = {**item, "score_terms": dict(terms)}
@@ -379,12 +398,12 @@ def explain_similarities(visible: list[dict], source: list[dict], terms: dict, n
             if matches:
                 out["recent_matches"] = [match for _, match in sorted(matches, key=lambda pair: pair[0], reverse=True)]
         if any(r["label"].startswith("similarity to ") for r in item["reasons"]):
-            matches = []
+            above_matches = []
             for other in groups.get(similarity_group(item), []):
                 match = similarity_breakdown(item, other, terms, now)
                 if match["percent"]:
-                    matches.append(match)
-            out["above_matches"] = matches
+                    above_matches.append(match)
+            out["above_matches"] = above_matches
         if item.get("folder") and any(r["label"].startswith("same folder ") for r in item["reasons"]):
             out["above_folder_matches"] = [similarity_breakdown(item, other, terms, now)
                                            for other in folders.get(item["folder"], []) if same_folder(item, other)]
@@ -395,11 +414,12 @@ def explain_similarities(visible: list[dict], source: list[dict], terms: dict, n
     return explained
 
 
-def similarity_reason(item: dict, other: dict, metric: SimilarityMetric, first, second, now: float) -> str:
+def similarity_reason(item: dict[str, Any], other: dict[str, Any], metric: SimilarityMetric,
+                      first: float | None, second: float | None, now: float) -> str:
     """Build text only for a selected match, not every candidate comparison."""
     first_age, second_age = age(item, now), age(other, now)
     dated = first_age is not None and second_age is not None
-    ages = [hours_label(int(seconds / 3600)) for seconds in sorted((first_age, second_age))] if dated else []
+    ages = [hours_label(int(seconds / 3600)) for seconds in sorted((first_age, second_age))] if first_age is not None and second_age is not None else []
     old = ("age unknown" if not dated else f"both {ages[0]} old" if ages[0] == ages[1]
            else f"{ages[0]} and {ages[1]} old")
     use_sequence_base = same_sequence(item, other) and metric.sequence_percent > metric.base_percent
@@ -407,7 +427,7 @@ def similarity_reason(item: dict, other: dict, metric: SimilarityMetric, first, 
     if metric.base(use_sequence_base):
         details.append(f"{points(metric.base(use_sequence_base))}% base")
     if metric.length_weight:
-        if first is not None and second is not None and dated:
+        if first is not None and second is not None and first_age is not None and second_age is not None:
             published = ratio(first_age, second_age)
             length = min(first, second) / max(first, second)
             details.append(f"age {points(100 * published)}% × {points(metric.age_weight)}, "
@@ -420,11 +440,11 @@ def similarity_reason(item: dict, other: dict, metric: SimilarityMetric, first, 
     return ", ".join(details)
 
 
-def recent_view_index(items: list[dict], now: float, window: float) -> dict[str, list[tuple]]:
+def recent_view_index(items: list[dict[str, Any]], now: float, window: float) -> RecentIndex:
     """Recently viewed items inside the window, indexed by subscription, each as
     (other, hours since opened, fraction of the window remaining, minutes, sequence ids).
     Recency is computed once per viewed item, rather than once per comparison."""
-    recent_by_sub: dict[str, list[tuple]] = {}
+    recent_by_sub: RecentIndex = {}
     for other in items:
         if other["last_viewed"] is None:
             continue
@@ -436,15 +456,15 @@ def recent_view_index(items: list[dict], now: float, window: float) -> dict[str,
     return recent_by_sub
 
 
-def recent_candidates(it: dict, recent_by_sub: dict) -> list[tuple]:
+def recent_candidates(it: dict[str, Any], recent_by_sub: RecentIndex) -> list[RecentView]:
     """The indexed items in this post's similarity group."""
     group = similarity_group(it)
     return [entry for entry in recent_by_sub.get(it["sub"], []) if similarity_group(entry[0]) == group]
 
 
-def recent_folder_index(recent_by_sub: dict) -> dict:
+def recent_folder_index(recent_by_sub: RecentIndex) -> RecentIndex:
     """The recent_view_index entries of subscriptions in a folder, by folder."""
-    by_folder: dict[str, list[tuple]] = {}
+    by_folder: RecentIndex = {}
     for entries in recent_by_sub.values():
         for entry in entries:
             if entry[0].get("folder") and not entry[0].get("calendar_kind"):
@@ -452,7 +472,7 @@ def recent_folder_index(recent_by_sub: dict) -> dict:
     return by_folder
 
 
-def recent_folder_candidates(it: dict, recent_by_folder: dict) -> list[tuple]:
+def recent_folder_candidates(it: dict[str, Any], recent_by_folder: RecentIndex) -> list[RecentView]:
     """The indexed items of other subscriptions in the item's folder."""
     folder = recent_by_folder and it.get("folder")
     if not folder or it.get("calendar_kind"):
@@ -460,10 +480,10 @@ def recent_folder_candidates(it: dict, recent_by_folder: dict) -> list[tuple]:
     return [entry for entry in recent_by_folder.get(folder, ()) if entry[0].get("sub") != it.get("sub")]
 
 
-def folder_matches_for(entries, sub: str | None, alike: int) -> tuple:
+def folder_matches_for(entries: Iterable[RecentView], sub: str | None, alike: int) -> FolderMatch:
     """A subscription's matches to recently opened posts of the other subscriptions in its folder:
     (summed strength, count, the strongest as a match for similar_to_recent, or None)."""
-    total = 0
+    total = 0.0
     matches = 0
     best = None
     for other, hours, remaining, second, _ in entries:
@@ -478,7 +498,7 @@ def folder_matches_for(entries, sub: str | None, alike: int) -> tuple:
     return total, matches, best
 
 
-def similar_to_recent(items: list[dict], now: float, terms: dict):
+def similar_to_recent(items: list[dict[str, Any]], now: float, terms: dict[str, Any]) -> None:
     """Set each item's "similar" to the strongest match after linear recency decay, as
     {title, hours (since opened), percent, strength, why, total, matches}, or None if all
     strengths are zero. Strength is similarity percent times the fraction of similar_hours
@@ -497,10 +517,10 @@ def similar_to_recent(items: list[dict], now: float, terms: dict):
     own = similarity_enabled(terms)
     if not own and not recent_by_folder:
         return
-    by_subscription: dict[tuple, tuple] = {}
+    by_subscription: dict[tuple[str, str | None], FolderMatch] = {}
     for it in items:
         best = None
-        total = 0
+        total = 0.0
         matches = 0
         first = known_minutes(it)
         first_age = age(it, now)
@@ -553,7 +573,7 @@ def follows(before: tuple[int, ...], after: tuple[int, ...]) -> bool:
     return len(before) == len(after) and sum(a != b for a, b in zip(before, after)) == 1 and sum(after) == sum(before) + 1
 
 
-def title_sequence(posts: list[dict]) -> dict[str, dict]:
+def title_sequence(posts: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """For a subscription's posts, in feed order: {a post's url: the post it follows}, the nearest one if several."""
     numbers = [title_numbers(p.get("title") or "") for p in posts]
     out = {}
@@ -568,7 +588,7 @@ def title_sequence(posts: list[dict]) -> dict[str, dict]:
     return out
 
 
-def media_type(item: dict) -> str | None:
+def media_type(item: dict[str, Any]) -> str | None:
     """"video" for YouTube, Jellyfin, NRK TV and pages with a video file, "audio" for podcast episodes and
     other audio files, otherwise "article". A recording with no
     file to play here, such as a radio programme at the National Library, says which it is in "media".
@@ -579,7 +599,7 @@ def media_type(item: dict) -> str | None:
     return media_type_reason(item)[0]
 
 
-def media_type_reason(item: dict) -> tuple[str | None, str]:
+def media_type_reason(item: dict[str, Any]) -> tuple[str | None, str]:
     """The item's media type (see media_type) and the rule that gave it, in words, the first that applies;
     for one not known yet, None and why."""
     if item.get("youtube"):
@@ -604,24 +624,25 @@ def media_type_reason(item: dict) -> tuple[str | None, str]:
     return "article", "checked, and it isn't a recording"
 
 
-def ranker(name: str, spread: bool = False):
+def ranker(name: str, spread: bool = False) -> Callable[[RankFunction], Ranker]:
     """Register a ranker. With spread, the feed is built from the top down and each item gains
     above_similarity_penalty times its summed similarity to posts above it (see rank)."""
-    def register(fn: Ranker) -> Ranker:
-        fn.spread = spread
-        RANKERS[name] = fn
-        return fn
+    def register(fn: RankFunction) -> Ranker:
+        setattr(fn, "spread", spread)
+        registered = cast(Ranker, fn)
+        RANKERS[name] = registered
+        return registered
 
     return register
 
 
 @ranker("chronological")
-def chronological(item: dict, now: float, terms: dict) -> Reasons:
+def chronological(item: dict[str, Any], now: float, terms: dict[str, Any]) -> Reasons:
     """No rules: every item scores 0, so the feed is simply newest first."""
     return []
 
 
-def _similarity_reasons(item: dict, terms: dict) -> Reasons:
+def _similarity_reasons(item: dict[str, Any], terms: dict[str, Any]) -> Reasons:
     """Explain the recent-view similarity adjustment shared by posts and tasks: one reason whose
     points are similar_penalty times the summed strength ("total") of all matches, not just the
     strongest one."""
@@ -639,7 +660,7 @@ def _similarity_reasons(item: dict, terms: dict) -> Reasons:
     return [(label, points(terms["similar_penalty"] * like["total"] / 100))]
 
 
-def _task_score(item: dict, now: float, terms: dict) -> Reasons:
+def _task_score(item: dict[str, Any], now: float, terms: dict[str, Any]) -> Reasons:
     """Score calendar tasks under their own rules: deadline urgency, priority, similarity to recently
     opened tasks, the fixed task term and its tag. (Events aren't feed items.)"""
     due = item.get("deadline")
@@ -666,7 +687,7 @@ def _task_score(item: dict, now: float, terms: dict) -> Reasons:
     return reasons + _tag_reasons(item, terms)
 
 
-def _tag_reasons(item: dict, terms: dict) -> Reasons:
+def _tag_reasons(item: dict[str, Any], terms: dict[str, Any]) -> Reasons:
     """The points for the item's tag, if it has one."""
     tag = item.get("color")
     if tag in TAGS and terms[f"{tag}_points"]:
@@ -675,7 +696,7 @@ def _tag_reasons(item: dict, terms: dict) -> Reasons:
 
 
 @ranker("score", spread=True)
-def score(item: dict, now: float, terms: dict) -> Reasons:
+def score(item: dict[str, Any], now: float, terms: dict[str, Any]) -> Reasons:
     """Points for next up, opened before, a new subscription, a later part of a sequence, being like
     something opened recently, its media type, length, age, running past the next mode change, and its tag.
     rank() then penalizes similarity to posts above it."""
@@ -714,7 +735,7 @@ def score(item: dict, now: float, terms: dict) -> Reasons:
     return reasons + _tag_reasons(item, w)
 
 
-def order(item: dict) -> tuple:
+def order(item: dict[str, Any]) -> tuple[float, bool, float]:
     """Sort key for scored items, highest first with reverse=True: on equal scores, things you haven't
     opened first, then newest first."""
     return item["score"], item["last_viewed"] is None, sort_date(item)
@@ -722,14 +743,14 @@ def order(item: dict) -> tuple:
 
 class RankedItems:
     """A resumable exact ranking. Concurrent requests can safely extend its cached prefix."""
-    def __init__(self, source: list[dict], iterator: Iterator[dict]):
+    def __init__(self, source: list[dict[str, Any]], iterator: Iterator[dict[str, Any]]) -> None:
         self.source = source
         self.iterator = iterator
-        self.items = []
+        self.items: list[dict[str, Any]] = []
         self.total = len(source)
         self.lock = threading.Lock()
 
-    def read(self, limit: int) -> list[dict]:
+    def read(self, limit: int) -> list[dict[str, Any]]:
         """The first limit items, extending the cached prefix as needed."""
         with self.lock:
             while len(self.items) < min(limit, self.total):
@@ -737,8 +758,23 @@ class RankedItems:
             return self.items[:limit]
 
 
-def rank(name: str, items: list[dict], now: float, terms: dict | None = None,
-         *, lazy: bool = False) -> list[dict] | RankedItems:
+@overload
+def rank(name: str, items: list[dict[str, Any]], now: float, terms: dict[str, Any] | None = None,
+         *, lazy: Literal[True]) -> RankedItems: ...
+
+
+@overload
+def rank(name: str, items: list[dict[str, Any]], now: float, terms: dict[str, Any] | None = None,
+         *, lazy: Literal[False] = False) -> list[dict[str, Any]]: ...
+
+
+@overload
+def rank(name: str, items: list[dict[str, Any]], now: float, terms: dict[str, Any] | None = None,
+         *, lazy: bool) -> RankedItems | list[dict[str, Any]]: ...
+
+
+def rank(name: str, items: list[dict[str, Any]], now: float, terms: dict[str, Any] | None = None,
+         *, lazy: bool = False) -> list[dict[str, Any]] | RankedItems:
     """Return items sorted by score, each with "score" and "reasons" filled in. Weights other than the
     saved ones are for previewing them, such as while you move a slider.
 
@@ -752,22 +788,22 @@ def rank(name: str, items: list[dict], now: float, terms: dict | None = None,
     terms = terms or TERMS
     items = [dict(it) for it in items]
     similar_to_recent(items, now, terms)
-    scored = []
+    scored: list[dict[str, Any]] = []
     for item in items:
-        reasons = [{"label": label, "points": points} for label, points in fn(item, now, terms)]
+        reasons: list[Reason] = [{"label": label, "points": points} for label, points in fn(item, now, terms)]
         scored.append({**item, "score": points(sum(r["points"] for r in reasons)), "reasons": reasons})
     penalty = terms.get("above_similarity_penalty", 0) if fn.spread else 0
     metric = metric_for(terms)
     folder_alike = folder_percent(terms) if penalty else 0
-    if folder_alike and not metric.enabled and not any(it.get("folder") for it in scored):
+    if folder_alike and not metric.enabled and not any(bool(it.get("folder")) for it in scored):
         folder_alike = 0
     iterator = (iter(sorted(scored, key=order, reverse=True)) if not penalty or not (metric.enabled or folder_alike)
                 else spread_by_similarity(scored, penalty, metric, now, folder_alike))
     return RankedItems(scored, iterator) if lazy else list(iterator)
 
 
-def spread_by_similarity(scored: list[dict], penalty: float, metric: SimilarityMetric, now: float,
-                         folder_alike: int = 0) -> Iterator[dict]:
+def spread_by_similarity(scored: list[dict[str, Any]], penalty: float, metric: SimilarityMetric, now: float,
+                         folder_alike: int = 0) -> Iterator[dict[str, Any]]:
     """Exact greedy ordering with subscription-local heap updates.
 
     Within a subscription, keep only each group's current best item in the global heap. After
@@ -788,7 +824,7 @@ def spread_by_similarity(scored: list[dict], penalty: float, metric: SimilarityM
     base_cents = [round(it["score"] * 100) for it in scored]
     totals = [0] * len(scored)  # sums of whole percentages, avoiding accumulated rounding
     matches = [0] * len(scored)
-    groups = {}
+    groups: dict[tuple[str, str], list[int]] = {}
     for i, it in enumerate(scored):
         groups.setdefault(similarity_group(it), []).append(i)
     queues = []
@@ -807,9 +843,9 @@ def spread_by_similarity(scored: list[dict], penalty: float, metric: SimilarityM
             if folder:
                 members.setdefault(folder, []).append(group)
         members = {folder: shared for folder, shared in members.items() if len(shared) > 1}
-    folder_totals = [0] * len(queues) if members else None
-    folder_matches = [0] * len(queues) if members else None
-    folder_cents = [0] * len(queues) if members else None
+    folder_totals = [0] * len(queues) if members else []
+    folder_matches = [0] * len(queues) if members else []
+    folder_cents = [0] * len(queues) if members else []
     versions = [0] * len(queues)
     heap = [(*queue[0], group, 0) for group, queue in enumerate(queues)]
     heapq.heapify(heap)
@@ -835,7 +871,8 @@ def spread_by_similarity(scored: list[dict], penalty: float, metric: SimilarityM
         if cents or totals[i]:
             it["score"] = points((base_cents[i] + cents) / 100)
         yield it
-        if members and (shared := members.get(folder_of_group[group])):
+        folder = folder_of_group[group] if members else None
+        if folder and (shared := members.get(folder)):
             for other in shared:
                 if other != group and queues[other]:
                     folder_totals[other] += folder_alike
@@ -853,7 +890,7 @@ def spread_by_similarity(scored: list[dict], penalty: float, metric: SimilarityM
         for position, previous in enumerate(queue if within else ()):
             j = previous[-1]
             percent = percent_for(first_age, first_minutes, ages[j], minutes[j],
-                                  bool(first_sequence) and not first_sequence.isdisjoint(sequence_ids[j]))
+                                  bool(first_sequence and not first_sequence.isdisjoint(sequence_ids[j])))
             if percent:
                 totals[j] += percent
                 matches[j] += 1

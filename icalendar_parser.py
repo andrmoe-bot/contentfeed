@@ -5,11 +5,13 @@ tasks, with their excluded dates and edited instances; this module maps the resu
 import re
 import time as clock_time
 import urllib.parse
-from datetime import date, datetime, time, timedelta, timezone
-from typing import Literal, TypedDict
+from datetime import date, datetime, time, timedelta, timezone, tzinfo
+from typing import Any, Literal, TypedDict
+
+from icalendar.cal import Component
 
 import icalendar
-import recurring_ical_events
+import recurring_ical_events  # type: ignore[import-untyped]
 
 
 # Read tasks as leniently as the library reads events: a value it can't parse (PRIORITY:high) is kept as
@@ -42,7 +44,7 @@ WINDOW_AFTER = 90 * 86400  # ...to 90 days ahead
 ONE_SECOND = timedelta(seconds=1)
 
 
-def _timestamp(value, floating=None) -> float | None:
+def _timestamp(value: object, floating: tzinfo | None = None) -> float | None:
     """A date or time as a unix time. Floating times and dates, which have no time zone, are in the
     server's local time (or in floating, if given); a date is its midnight."""
     if isinstance(value, datetime):
@@ -52,7 +54,7 @@ def _timestamp(value, floating=None) -> float | None:
     return None
 
 
-def _value(component, name):
+def _value(component: Component, name: str) -> Any:
     """A date or time property's value, or None, also when it couldn't be parsed."""
     try:
         return getattr(component.get(name), "dt", None)
@@ -60,29 +62,29 @@ def _value(component, name):
         return None
 
 
-def _text(component, name) -> str:
+def _text(component: Component, name: str) -> str:
     return str(component.get(name, "")).strip()
 
 
-def _calendar(text) -> icalendar.Calendar:
+def _calendar(text: str) -> icalendar.Calendar:
     try:
         return icalendar.Calendar.from_ical(text)
     except (ValueError, IndexError, KeyError) as e:
         raise ICalendarError(f"The calendar couldn't be read: {e}") from e
 
 
-def _repeats(component) -> bool:
+def _repeats(component: Component) -> bool:
     return bool(component.get("RRULE") or component.get("RDATE")) and (
         component.get("DTSTART") is not None or component.get("DUE") is not None)
 
 
-def _window():
+def _window() -> tuple[datetime, datetime]:
     now = clock_time.time()
     return (datetime.fromtimestamp(now - WINDOW_BEFORE, timezone.utc),
             datetime.fromtimestamp(now + WINDOW_AFTER, timezone.utc))
 
 
-def _series(components, extras) -> icalendar.Calendar:
+def _series(components: list[Component], extras: list[tuple[str, Any]]) -> icalendar.Calendar:
     """A calendar holding just these components (one UID's), with the calendar-wide properties that
     affect how their times are read."""
     sub = icalendar.Calendar()
@@ -93,7 +95,8 @@ def _series(components, extras) -> icalendar.Calendar:
     return sub
 
 
-def _instances(master, overrides, extras) -> list:
+def _instances(master: Component, overrides: list[Component],
+               extras: list[tuple[str, Any]]) -> list[Component]:
     """A repeating series' instances in the window, with its edited instances in place of the ones they
     replace. Edited instances the series no longer has (it was shortened or the date excluded since)
     are left out. When none fall in the window, the first is kept if it's still ahead."""
@@ -104,16 +107,17 @@ def _instances(master, overrides, extras) -> list:
             # Such as a cancelled instance written as just its RECURRENCE-ID: it's at the time it replaces.
             edit.add("DTSTART" if master.get("DTSTART") is not None else "DUE", _value(edit, "RECURRENCE-ID"))
     query = recurring_ical_events.of(_series([master, *valid], extras), components=[master.name])
-    instances = list(query.between(lower, upper))
+    instances: list[Component] = list(query.between(lower, upper))
     if not instances:
         start = _value(master, "DTSTART") or _value(master, "DUE")
-        if _timestamp(start) is not None and _timestamp(start) >= lower.timestamp():
+        stamp = _timestamp(start)
+        if stamp is not None and stamp >= lower.timestamp():
             instances = [i for i in query.between(start, start + ONE_SECOND)
                          if _value(i, "RECURRENCE-ID") == start]
     return instances
 
 
-def _is_instance(master, recurrence, extras) -> bool:
+def _is_instance(master: Component, recurrence: date | datetime | None, extras: list[tuple[str, Any]]) -> bool:
     """Whether the repeating master still has an instance at recurrence."""
     if recurrence is None:
         return False
@@ -123,10 +127,10 @@ def _is_instance(master, recurrence, extras) -> bool:
                for i in query.between(recurrence - ONE_SECOND, recurrence + ONE_SECOND))
 
 
-def _post(component, source, resource_url) -> CalendarPost | None:
+def _post(component: Component, source: Component, resource_url: str) -> CalendarPost | None:
     """One post for an event or task instance, or None if it's cancelled or done. source is the
     component as written, which says whether a task has a start of its own (the library fills one in)."""
-    kind = "event" if component.name == "VEVENT" else "task"
+    kind: Literal["event", "task"] = "event" if component.name == "VEVENT" else "task"
     status = _text(component, "STATUS").upper()
     if (kind == "task" and (status in ("COMPLETED", "CANCELLED") or component.get("COMPLETED"))) or (
             kind == "event" and status == "CANCELLED"):
@@ -145,8 +149,8 @@ def _post(component, source, resource_url) -> CalendarPost | None:
         if due is None and duration is not None and start_value is not None:
             due = start_value + duration
         deadline = _timestamp(due)
-    priority = _text(component, "PRIORITY")
-    priority = int(priority) if re.fullmatch(r"[1-9]", priority) else None  # 0 means undefined
+    priority_text = _text(component, "PRIORITY")
+    priority = int(priority_text) if re.fullmatch(r"[1-9]", priority_text) else None  # 0 means undefined
     uid = _text(component, "UID") or title
     # An instance is told apart by the time it was scheduled for. Floating times and dates count as UTC
     # here, as they did before times were read by the library, so the posts' urls (and with them
@@ -170,9 +174,11 @@ def _post(component, source, resource_url) -> CalendarPost | None:
     }
 
 
-def _items(calendar: icalendar.Calendar, resource_url) -> list[CalendarPost]:
+def _items(calendar: icalendar.Calendar, resource_url: str) -> list[CalendarPost]:
     extras = [(name, calendar[name]) for name in ("X-WR-TIMEZONE",) if name in calendar]
-    masters, overrides, order = {}, {}, []
+    masters: dict[str, Component] = {}
+    overrides: dict[str, list[Component]] = {}
+    order: list[str] = []
     for component in calendar.subcomponents:
         if component.name not in ("VEVENT", "VTODO"):
             continue
@@ -203,7 +209,7 @@ def _items(calendar: icalendar.Calendar, resource_url) -> list[CalendarPost]:
     return [post for post in out if post is not None]
 
 
-def parse_calendar_resource(text, resource_url) -> list[CalendarPost]:
+def parse_calendar_resource(text: str, resource_url: str) -> list[CalendarPost]:
     """Convert one VCALENDAR resource into the app's normalized post dictionaries. A resource that
     can't be read gives none, so one bad entry doesn't hide the rest of a CalDAV calendar."""
     try:
@@ -212,7 +218,7 @@ def parse_calendar_resource(text, resource_url) -> list[CalendarPost]:
         return []
 
 
-def parse_calendar_data(body, resource_url):
+def parse_calendar_data(body: bytes, resource_url: str) -> dict[str, Any]:
     text = body.decode("utf-8-sig", errors="replace")
     if not re.search(r"(?im)^BEGIN:VCALENDAR\s*$", text) or not re.search(r"(?im)^END:VCALENDAR\s*$", text):
         raise ICalendarError("The .ics response is not a complete iCalendar object.")
@@ -225,7 +231,7 @@ MAX_ENTRIES = 1000  # tasks, and separately events, kept per calendar
 PARSER_VERSION = 4  # 2: read with icalendar and recurring-ical-events; 3: events marked free; 4: all-day events
 
 
-def calendar_result(entries: list[CalendarPost], title: str | None, url: str) -> dict:
+def calendar_result(entries: list[CalendarPost], title: str | None, url: str) -> dict[str, Any]:
     """A calendar subscription's fetch result. Tasks are its posts ("items"); events take place when
     scheduled, so they aren't posts and are kept apart ("events") to act only as stop times."""
     entries = sorted(entries, key=lambda entry: entry.get("published") or 0, reverse=True)
