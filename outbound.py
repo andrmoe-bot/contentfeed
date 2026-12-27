@@ -102,13 +102,23 @@ def _release(host: str, outcome: Literal["answered", "failed", "neither"], *,
         _condition.notify_all()
 
 
+def _backoff(failures: int) -> float:
+    """The wait after this many failures in a row: BACKOFF_BASE, doubling each time, up to BACKOFF_MAX."""
+    return min(BACKOFF_MAX, BACKOFF_BASE * 2 ** min(failures - 1, 30))
+
+
 def _ordinal(n: int) -> str:
     return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
-def _backoff(failures: int) -> float:
-    """The wait after this many failures in a row: BACKOFF_BASE, doubling each time, up to BACKOFF_MAX."""
-    return min(BACKOFF_MAX, BACKOFF_BASE * 2 ** min(failures - 1, 30))
+def _failure(error: Exception) -> bool:
+    """Whether an error means the host is limiting us or can't answer now, so it should be left alone a
+    while: one of BACKOFF_STATUSES, a timeout or a connection that failed. Other HTTP errors, such as
+    404, are about the request, not the host."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in BACKOFF_STATUSES
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    return isinstance(reason, (TimeoutError, socket.timeout, ConnectionError, socket.gaierror))
 
 
 def _open(request: str | urllib.request.Request, timeout: float,
@@ -129,16 +139,6 @@ def _retry_after(value: str | None) -> float:
             return max(0, min(RETRY_AFTER_MAX, (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()))
         except (TypeError, ValueError, OverflowError):
             return 0
-
-
-def _failure(error: Exception) -> bool:
-    """Whether an error means the host is limiting us or can't answer now, so it should be left alone a
-    while: one of BACKOFF_STATUSES, a timeout or a connection that failed. Other HTTP errors, such as
-    404, are about the request, not the host."""
-    if isinstance(error, urllib.error.HTTPError):
-        return error.code in BACKOFF_STATUSES
-    reason = error.reason if isinstance(error, urllib.error.URLError) else error
-    return isinstance(reason, (TimeoutError, socket.timeout, ConnectionError, socket.gaierror))
 
 
 def urlopen(request: str | urllib.request.Request, timeout: float = 10, *,

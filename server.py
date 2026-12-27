@@ -1480,6 +1480,19 @@ def details_key(post: dict[str, Any]) -> str | None:
     return key
 
 
+def details_job(post: dict[str, Any], cached: dict[str, Any]) -> tuple[str, float] | None:
+    """For a post whose length, exact date or media type is missing and can be fetched: (the fetch's job
+    key, when it was last fetched, or 0 if never). None for a complete post, or one whose details can't be
+    fetched (see details_key)."""
+    key = details_key(post) if missing_details(post) else None
+    if key is None:
+        return None
+    metadata = cached.get(post["url"], {})
+    checked = post.get("video_metadata_checked", 0) if key.startswith("video:") else (
+        metadata.get("fetched", 0) if metadata.get("length_version") == 1 else 0)
+    return key, checked
+
+
 def schedule(url: str, force: bool = False, batch: Batch | None = None) -> None:
     submit_once(refresh, url, unless=lambda: url in cache and not force, site=urlparse(url).netloc.lower(), batch=batch)
 
@@ -1492,19 +1505,6 @@ def schedule_details(key: str, force: bool = False, batch: Batch | None = None) 
         schedule_video_metadata(key.removeprefix("video:"), **extra)
     else:
         schedule(key, force=force, **extra)
-
-
-def details_job(post: dict[str, Any], cached: dict[str, Any]) -> tuple[str, float] | None:
-    """For a post whose length, exact date or media type is missing and can be fetched: (the fetch's job
-    key, when it was last fetched, or 0 if never). None for a complete post, or one whose details can't be
-    fetched (see details_key)."""
-    key = details_key(post) if missing_details(post) else None
-    if key is None:
-        return None
-    metadata = cached.get(post["url"], {})
-    checked = post.get("video_metadata_checked", 0) if key.startswith("video:") else (
-        metadata.get("fetched", 0) if metadata.get("length_version") == 1 else 0)
-    return key, checked
 
 
 def enrichment_key(post: dict[str, Any], cached: dict[str, Any], pending_keys: Set[str], now: float) -> str | None:
@@ -1583,27 +1583,6 @@ def last_opened(subs: Iterable[str]) -> dict[str, float]:
     return out
 
 
-def being_viewed(items: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The item you opened most recently: the one you're viewing now, if any. Items carry last_viewed
-    from view_state."""
-    opened = [it for it in items if it.get("last_viewed")]
-    return max(opened, key=lambda it: it["last_viewed"], default=None)
-
-
-def mark_past_mode_change(items: list[dict[str, Any]], change: float | None, now: float, post_url: str | None) -> list[dict[str, Any]]:
-    """While the calendar is set to change the mode (change, when it next does; see active_mode), give
-    each post past_mode_change: how many minutes it would run past then, for the ranker's points. A
-    mode you chose ends then too. The post whose page is open and the one you're viewing are left
-    unmarked, so reloading while you watch doesn't push it down."""
-    if change is None:
-        return items
-    watching = being_viewed(items)
-    for it in items:
-        if it is not watching and it["url"] != post_url:
-            it["past_mode_change"] = ranking.minutes_past(it, now, change)
-    return items
-
-
 def build_items(subs: list[str]) -> list[dict[str, Any]]:
     """The subscriptions' posts as feed items, each URL once. Call with lock held."""
     items = []
@@ -1632,6 +1611,27 @@ def build_items(subs: list[str]) -> list[dict[str, Any]]:
     for item in items:
         item.update(view_state(item["url"]), next_after=next_after.get(item["url"]),
                     sequence_first=sequence_first.get(item["url"]))
+    return items
+
+
+def being_viewed(items: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The item you opened most recently: the one you're viewing now, if any. Items carry last_viewed
+    from view_state."""
+    opened = [it for it in items if it.get("last_viewed")]
+    return max(opened, key=lambda it: it["last_viewed"], default=None)
+
+
+def mark_past_mode_change(items: list[dict[str, Any]], change: float | None, now: float, post_url: str | None) -> list[dict[str, Any]]:
+    """While the calendar is set to change the mode (change, when it next does; see active_mode), give
+    each post past_mode_change: how many minutes it would run past then, for the ranker's points. A
+    mode you chose ends then too. The post whose page is open and the one you're viewing are left
+    unmarked, so reloading while you watch doesn't push it down."""
+    if change is None:
+        return items
+    watching = being_viewed(items)
+    for it in items:
+        if it is not watching and it["url"] != post_url:
+            it["past_mode_change"] = ranking.minutes_past(it, now, change)
     return items
 
 
@@ -1890,6 +1890,11 @@ def check_calendar(url: str) -> None:
         state["checked"] = time.monotonic()
 
 
+def query_limit(query: dict[str, Any]) -> int:
+    limit = query.get("limit", [""])[0]
+    return max(int(limit), 1) if limit.isdigit() else MAX_ITEMS_SHOWN
+
+
 class FeedHTTPServer(ThreadingHTTPServer):
     ranker: str
 
@@ -1993,11 +1998,6 @@ def audiobookshelf_relay_target(key: str, book: str, part: str) -> tuple[str, di
         return None
     path = f"/api/items/{book}/cover?width=640" if part == "cover" else f"/api/items/{book}/file/{part}"
     return server, login, path
-
-
-def query_limit(query: dict[str, Any]) -> int:
-    limit = query.get("limit", [""])[0]
-    return max(int(limit), 1) if limit.isdigit() else MAX_ITEMS_SHOWN
 
 
 class Handler(BaseHTTPRequestHandler):

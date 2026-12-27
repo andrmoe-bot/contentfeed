@@ -412,22 +412,6 @@ async function moveMode(name, to, dir) {
   (find(dir) || find(other))?.focus();
 }
 
-// Picking a mode uses it in this tab until the calendar next changes the mode; picking the one the
-// calendar has on follows the calendar again.
-async function chooseMode(name) {
-  await saving;
-  setChoice(name === mode.calendar ? null : { name });
-  const { ok, data } = await modeApi("/api/settings");
-  if (!ok) {
-    showModeBar();
-    return panelSay(data.error || "Couldn't change the mode.", true);
-  }
-  panelSay("");
-  showMode(data);
-  modeChosen(data.mode.name);
-  load({ reorder: true });
-}
-
 // Why the calendar turned a mode on, and until when it changes to which, for the hint.
 function situationText({ situation, event, until, next }) {
   const what = situation === "free_time" ? "during free time" : `during “${event || "an event"}”`;
@@ -438,6 +422,22 @@ function situationText({ situation, event, until, next }) {
 async function modeRequest(body) {
   await saving;
   const { ok, data } = await modeApi("/api/modes", body);
+  if (!ok) {
+    showModeBar();
+    return panelSay(data.error || "Couldn't change the mode.", true);
+  }
+  panelSay("");
+  showMode(data);
+  modeChosen(data.mode.name);
+  load({ reorder: true });
+}
+
+// Picking a mode uses it in this tab until the calendar next changes the mode; picking the one the
+// calendar has on follows the calendar again.
+async function chooseMode(name) {
+  await saving;
+  setChoice(name === mode.calendar ? null : { name });
+  const { ok, data } = await modeApi("/api/settings");
   if (!ok) {
     showModeBar();
     return panelSay(data.error || "Couldn't change the mode.", true);

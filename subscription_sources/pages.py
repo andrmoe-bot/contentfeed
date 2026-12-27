@@ -393,6 +393,19 @@ def read_post(post: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
+def without_shared(items: list[dict[str, Any]]) -> None:
+    """Posts whose pages share a title, such as each episode's page being titled with the series' name,
+    get the title the list gives them instead. A description they share, such as the site's, is dropped."""
+    titles = Counter(it["title"] for it in items)
+    descriptions = Counter(it["description"] for it in items)
+    for it in items:
+        list_title = it.pop("list_title")
+        if titles[it["title"]] > 1 and list_title != it["url"]:
+            it["title"] = list_title
+        if descriptions[it["description"]] > 1:
+            it["description"] = ""
+
+
 def without_site_name(items: list[dict[str, Any]]) -> None:
     """Remove the site's name from the end of titles, as in "Some post | Example": the og:site_name, or
     an ending that all the posts' titles share."""
@@ -479,19 +492,6 @@ def card(url: str, links: list[dict[str, Any]], page_url: str) -> dict[str, Any]
         "image": urljoin(page_url, image) if image else None,
         "published": page_date(when) or next((d for d in map(text_date, texts) if d), None),
     }
-
-
-def without_shared(items: list[dict[str, Any]]) -> None:
-    """Posts whose pages share a title, such as each episode's page being titled with the series' name,
-    get the title the list gives them instead. A description they share, such as the site's, is dropped."""
-    titles = Counter(it["title"] for it in items)
-    descriptions = Counter(it["description"] for it in items)
-    for it in items:
-        list_title = it.pop("list_title")
-        if titles[it["title"]] > 1 and list_title != it["url"]:
-            it["title"] = list_title
-        if descriptions[it["description"]] > 1:
-            it["description"] = ""
 
 
 def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:

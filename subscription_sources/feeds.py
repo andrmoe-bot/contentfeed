@@ -434,13 +434,13 @@ def videos_on_page(data: object) -> tuple[list[dict[str, Any]], str | None]:
     return videos, token
 
 
-_Entry = TypeVar("_Entry")
-
-
 def youtube_channel_id(feed_url: str) -> str | None:
     if not youtube_playlist_id(feed_url):
         return None
     return parse_qs(urlparse(feed_url).query).get("channel_id", [None])[0]
+
+
+_Entry = TypeVar("_Entry")
 
 
 def channel_playlists(feed_url: str) -> list[dict[str, Any]]:

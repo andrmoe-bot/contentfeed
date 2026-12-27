@@ -137,6 +137,22 @@ function alertSound() {
   } catch {}
 }
 
+// A page with a video file, such as an episode on a site without YouTube: the same, playing the file itself.
+function pageVideo(item) {
+  const img = el("img", { class: "media", loading: "lazy", alt: "", src: item.image });
+  const btn = el("button", { class: "play", type: "button", "aria-label": `Play ${item.title}` }, img);
+  img.onerror = () => btn.remove();
+  btn.addEventListener("click", () => {
+    activatePlayer(item, btn);
+    const video = el("video", { class: "media", controls: "", autoplay: "", playsinline: "", src: item.video });
+    video.addEventListener("error", () => video.replaceWith(el("div", { class: "media unplayable" }, "Couldn't play this here.",
+      el("a", { href: item.url, target: "_blank", rel: "noopener noreferrer" }, "Open its page"))));
+    btn.replaceWith(video);
+    opened(item);
+  });
+  return btn;
+}
+
 // Audio, such as a podcast episode or a recording on an archive's page: the player, under the picture if
 // there is one. It loads nothing until you press play, which counts as opening the item.
 function audioPlayer(item) {
@@ -199,22 +215,6 @@ function jellyfinVideo(item) {
     } else {
       btn.replaceWith(unplayable(data.error || "this browser can't play Jellyfin's converted video"));
     }
-  });
-  return btn;
-}
-
-// A page with a video file, such as an episode on a site without YouTube: the same, playing the file itself.
-function pageVideo(item) {
-  const img = el("img", { class: "media", loading: "lazy", alt: "", src: item.image });
-  const btn = el("button", { class: "play", type: "button", "aria-label": `Play ${item.title}` }, img);
-  img.onerror = () => btn.remove();
-  btn.addEventListener("click", () => {
-    activatePlayer(item, btn);
-    const video = el("video", { class: "media", controls: "", autoplay: "", playsinline: "", src: item.video });
-    video.addEventListener("error", () => video.replaceWith(el("div", { class: "media unplayable" }, "Couldn't play this here.",
-      el("a", { href: item.url, target: "_blank", rel: "noopener noreferrer" }, "Open its page"))));
-    btn.replaceWith(video);
-    opened(item);
   });
   return btn;
 }
@@ -348,6 +348,43 @@ function renderPost() {
   for (const [id, c] of cards) if (!ids.has(c.prefix)) cards.delete(id);
 }
 
+// One row of the subscription's Sequences view: a picture (its first part's), the sequence's name, which opens its first part's page (the sequence
+// in order), a link to its own page elsewhere, if it has one, how much of it you've opened and its next up part.
+function sequenceRow(s) {
+  const counts = [`${s.posts} part${s.posts === 1 ? "" : "s"}`, `${s.opened} opened`, lengthLabel(s.minutes)];
+  const thumb = el("a", { class: "sequence-thumb", href: `/post?url=${encodeURIComponent(s.first)}`, tabindex: "-1", "aria-hidden": "true" });
+  if (s.image) {
+    const img = el("img", { loading: "lazy", alt: "", src: s.image });
+    img.onerror = () => img.remove();
+    thumb.append(img);
+  }
+  return el("li", { class: "sequence-row" }, thumb, el("div", { class: "sequence-text" },
+    el("div", { class: "sequence-name" },
+      el("a", { href: `/post?url=${encodeURIComponent(s.first)}`, title: "This sequence in order" }, s.title),
+      s.url ? el("a", { class: "sequence-out", href: s.url, target: "_blank", rel: "noopener noreferrer",
+        title: "Its page at the source" }, "↗") : null),
+    el("div", { class: "sequence-meta" }, counts.filter(Boolean).join(" · "),
+      ...(s.next_up ? [" · Next up: ", el("a", { href: `/post?url=${encodeURIComponent(s.next_up.url)}` }, s.next_up.title)] : []))));
+}
+
+function renderSequenceView() {
+  const query = searchEl.value.trim().toLowerCase();
+  const list = (subData.sequences || []).filter((s) => !query || s.title.toLowerCase().includes(query));
+  shown = [];
+  for (const [id, section] of sections) if (id !== "sequence") { section.remove(); sections.delete(id); }
+  let section = sections.get("sequence");
+  if (!section) {
+    section = el("section", { class: "post-section", id: "sequence", "aria-label": "Sequences" },
+      el("h2", {}, "Sequences"), el("p", { class: "section-note" }), el("div"));
+    sections.set("sequence", section);
+  }
+  feedEl.append(section);
+  section.children[1].textContent = "Books, seasons, playlists and other sequences in this subscription, in order. "
+    + "Select a name to open the sequence in order. Select ↗ to open its page at the source.";
+  section.children[2].replaceChildren(list.length ? el("ul", { class: "sequence-list" }, ...list.map(sequenceRow))
+    : el("p", { class: "empty" }, query ? "No sequences match your search." : "This subscription has no sequences."));
+}
+
 function renderSubscription() {
   if (!subData) return;
   if (currentSubView === "sequence") return renderSequenceView();
@@ -390,43 +427,6 @@ function renderSubscription() {
       renderList(section.children[2], group.items, group.id);
     }
   }
-}
-
-// One row of the subscription's Sequences view: a picture (its first part's), the sequence's name, which opens its first part's page (the sequence
-// in order), a link to its own page elsewhere, if it has one, how much of it you've opened and its next up part.
-function sequenceRow(s) {
-  const counts = [`${s.posts} part${s.posts === 1 ? "" : "s"}`, `${s.opened} opened`, lengthLabel(s.minutes)];
-  const thumb = el("a", { class: "sequence-thumb", href: `/post?url=${encodeURIComponent(s.first)}`, tabindex: "-1", "aria-hidden": "true" });
-  if (s.image) {
-    const img = el("img", { loading: "lazy", alt: "", src: s.image });
-    img.onerror = () => img.remove();
-    thumb.append(img);
-  }
-  return el("li", { class: "sequence-row" }, thumb, el("div", { class: "sequence-text" },
-    el("div", { class: "sequence-name" },
-      el("a", { href: `/post?url=${encodeURIComponent(s.first)}`, title: "This sequence in order" }, s.title),
-      s.url ? el("a", { class: "sequence-out", href: s.url, target: "_blank", rel: "noopener noreferrer",
-        title: "Its page at the source" }, "↗") : null),
-    el("div", { class: "sequence-meta" }, counts.filter(Boolean).join(" · "),
-      ...(s.next_up ? [" · Next up: ", el("a", { href: `/post?url=${encodeURIComponent(s.next_up.url)}` }, s.next_up.title)] : []))));
-}
-
-function renderSequenceView() {
-  const query = searchEl.value.trim().toLowerCase();
-  const list = (subData.sequences || []).filter((s) => !query || s.title.toLowerCase().includes(query));
-  shown = [];
-  for (const [id, section] of sections) if (id !== "sequence") { section.remove(); sections.delete(id); }
-  let section = sections.get("sequence");
-  if (!section) {
-    section = el("section", { class: "post-section", id: "sequence", "aria-label": "Sequences" },
-      el("h2", {}, "Sequences"), el("p", { class: "section-note" }), el("div"));
-    sections.set("sequence", section);
-  }
-  feedEl.append(section);
-  section.children[1].textContent = "Books, seasons, playlists and other sequences in this subscription, in order. "
-    + "Select a name to open the sequence in order. Select ↗ to open its page at the source.";
-  section.children[2].replaceChildren(list.length ? el("ul", { class: "sequence-list" }, ...list.map(sequenceRow))
-    : el("p", { class: "empty" }, query ? "No sequences match your search." : "This subscription has no sequences."));
 }
 
 function renderList(container, list, prefix) {
@@ -528,19 +528,6 @@ function matchBreakdown(match) {
     ]));
 }
 
-// Closed cards and folded match lists do not need their detailed DOM yet.
-function lazyDetails(attrs, summary, children) {
-  const details = el("details", attrs, el("summary", {}, summary));
-  let populated = false;
-  details.addEventListener("toggle", () => {
-    if (!details.open || populated) return;
-    populated = true;
-    const content = children();
-    details.append(...(Array.isArray(content) ? content : [content]));
-  });
-  return details;
-}
-
 function similarityMatches(item, reason) {
   if (reason.label.startsWith("similarity to ") && item.above_matches?.length) {
     const matches = item.above_matches;
@@ -571,6 +558,19 @@ function similarityMatches(item, reason) {
         () => matches.slice(3).map(matchBreakdown)) : null);
   }
   return reason.label.includes("% like") && item.recent_match ? matchBreakdown(item.recent_match) : null;
+}
+
+// Closed cards and folded match lists do not need their detailed DOM yet.
+function lazyDetails(attrs, summary, children) {
+  const details = el("details", attrs, el("summary", {}, summary));
+  let populated = false;
+  details.addEventListener("toggle", () => {
+    if (!details.open || populated) return;
+    populated = true;
+    const content = children();
+    details.append(...(Array.isArray(content) ? content : [content]));
+  });
+  return details;
 }
 
 // Biggest contribution first, bonus or penalty alike; ties keep the ranker's order.
@@ -770,6 +770,13 @@ function showStatus(data, text) {
   else old?.remove();
 }
 
+function triggerOpen(open) {
+  try {
+    if (open !== undefined) localStorage.setItem("modeTrigger", open ? "open" : "closed");
+    return localStorage.getItem("modeTrigger") === "open";
+  } catch { return !!open; }
+}
+
 // The event that turned the calendar's mode on, compactly: its title and link, then "Now" (or in free
 // time "Next", the event that ends it), its calendar and times, then its description.
 function triggerCard({ situation, trigger: event }) {
@@ -781,13 +788,6 @@ function triggerCard({ situation, trigger: event }) {
     el("div", { class: "meta" }, [freeTime ? "Next" : "Now", event.calendar,
                                   `${when(event.calendar_start)} – ${when(event.deadline)}`].filter(Boolean).join(" · ")),
     event.description ? el("p", { class: "description" }, event.description) : null);
-}
-
-function triggerOpen(open) {
-  try {
-    if (open !== undefined) localStorage.setItem("modeTrigger", open ? "open" : "closed");
-    return localStorage.getItem("modeTrigger") === "open";
-  } catch { return !!open; }
 }
 
 // How many items are shown and how they're ranked, with "Show more" when there are more.

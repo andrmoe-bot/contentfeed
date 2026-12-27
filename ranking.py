@@ -601,14 +601,6 @@ def _similarity_reasons(item: dict[str, Any], terms: dict[str, Any]) -> Reasons:
     return [(label, points(terms["similar_penalty"] * like["total"] / 100))]
 
 
-def _tag_reasons(item: dict[str, Any], terms: dict[str, Any]) -> Reasons:
-    """The points for the item's tag, if it has one."""
-    tag = item.get("color")
-    if tag in TAGS and terms[f"{tag}_points"]:
-        return [(f"tagged “{TAGS[tag]}”", terms[f"{tag}_points"])]
-    return []
-
-
 def _task_score(item: dict[str, Any], now: float, terms: dict[str, Any]) -> Reasons:
     """Score calendar tasks under their own rules: deadline urgency, priority, similarity to recently
     opened tasks, the fixed task term and its tag. (Events aren't feed items.)"""
@@ -634,6 +626,14 @@ def _task_score(item: dict[str, Any], now: float, terms: dict[str, Any]) -> Reas
     if terms["task_bonus"]:
         reasons.append(("task", terms["task_bonus"]))
     return reasons + _tag_reasons(item, terms)
+
+
+def _tag_reasons(item: dict[str, Any], terms: dict[str, Any]) -> Reasons:
+    """The points for the item's tag, if it has one."""
+    tag = item.get("color")
+    if tag in TAGS and terms[f"{tag}_points"]:
+        return [(f"tagged “{TAGS[tag]}”", terms[f"{tag}_points"])]
+    return []
 
 
 @ranker("score", spread=True)
