@@ -145,27 +145,9 @@ def parse_date(value: str | None) -> datetime | None:
         return None
 
 
-def season_url(url: str, number: int) -> str:
-    parsed_url = urlparse(url)
-    parts = parsed_url.path.strip("/").split("/")
-    show_index = next((i for i, part in enumerate(parts) if part in ("show", "series")), 0)
-    show_path = "/".join(parts[:show_index + 2])
-    return f"{parsed_url.scheme}://{parsed_url.netloc}/{show_path}/s{number}"
-
-
 def read_page(url: str) -> tuple[str, bytes]:
     with open_url(url, "text/html") as response:
         return response.geturl(), response.read(MAX_WATCH_PAGE_BYTES + 1)
-
-
-def read_show_page(url: str) -> tuple[str, bytes]:
-    try:
-        return read_page(url)
-    except urllib.error.HTTPError as error:
-        path = urlparse(url).path
-        if error.code != 404 or not path.lower().startswith(("/show/", "/series/")):
-            raise
-        return read_page(f"{SITE}/no/en{path}")
 
 
 def fetch(url: str) -> dict[str, Any]:
@@ -178,17 +160,29 @@ def fetch(url: str) -> dict[str, Any]:
             raise FeedError(f"HBO Max {route} pages aren't individual shows or movies; subscribe to a show or movie page")
         raise FeedError("HBO Max page isn't an individual show or movie")
     try:
-        final_url, body = read_show_page(url)
+        try:
+            final_url, body = read_page(url)
+        except urllib.error.HTTPError as error:
+            # A bare show or series link may need the Norwegian site path with English selected.
+            path = urlparse(url).path
+            if error.code != 404 or not path.lower().startswith(("/show/", "/series/")):
+                raise
+            final_url, body = read_page(f"{SITE}/no/en{path}")
         if len(body) > MAX_WATCH_PAGE_BYTES:
             raise FeedError("HBO Max's show page is too large to read")
         show, items = catalog(body, final_url)
         known = {tuple(post["episode"]) for post in items}
         season_numbers = {season.get("seasonNumber") for season in show["seasons"]
                           if isinstance(season.get("seasonNumber"), int)}
+        # Keep the show path from the redirected URL and replace any existing season suffix.
+        parsed_url = urlparse(final_url)
+        parts = parsed_url.path.strip("/").split("/")
+        show_index = next((i for i, part in enumerate(parts) if part in ("show", "series")), 0)
+        show_path = "/".join(parts[:show_index + 2])
         for number in sorted(season_numbers):
             if any(episode[0] == number for episode in known):
                 continue
-            season_page = season_url(final_url, number)
+            season_page = f"{parsed_url.scheme}://{parsed_url.netloc}/{show_path}/s{number}"
             season_final_url, season_body = read_page(season_page)
             if len(season_body) > MAX_WATCH_PAGE_BYTES:
                 raise FeedError("HBO Max's season page is too large to read")

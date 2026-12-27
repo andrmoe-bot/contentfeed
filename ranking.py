@@ -25,7 +25,7 @@ Each item has its page metadata (url, title, description, domain, ...) plus thes
     sequence_ids   for a post: the ids of the sequences it's part of within its subscription (see sequences.py),
                  empty if none
     past_mode_change  whole minutes its estimated length would run past the next mode change (see
-                 minutes_past), or None when it fits, its length is unknown or the mode isn't set to change
+                 server.ranking_for), or None when it fits, its length is unknown or the mode isn't set to change
 
 rank() adds one more, "similar": the item you opened recently that this one is most like, plus
 "total" and "matches", the summed strength and count of every recent match (see similarity), or
@@ -196,20 +196,6 @@ def valid_minutes(value: object) -> TypeGuard[float]:
             and math.isfinite(value) and value > 0)
 
 
-def minutes_past(item: dict[str, Any], now: float, at: float | None) -> int | None:
-    """How many whole minutes the item would run past a time, such as the next mode change, if started
-    now (rounded up, so any overrun counts), or None when it can be finished before then or at is
-    None. Tasks aren't watched, and items without an estimated length can't be ruled out, so they
-    always fit."""
-    if at is None or item.get("calendar_kind"):
-        return None
-    minutes = item.get("estimated_minutes")
-    if not valid_minutes(minutes):
-        return None
-    over = math.ceil((now + minutes * 60 - at) / 60)
-    return over if over > 0 else None
-
-
 class SimilarityMetric:
     """Numeric similarity shared by recent views and feed spreading: the base percent (the sequence
     base for posts in the same sequence, if higher), plus the remainder times the weighted average of
@@ -372,14 +358,6 @@ def similarity_group(item: dict[str, Any]) -> tuple[str, str]:
     return ("sub", item["sub"])
 
 
-def recent_folder_candidates(it: dict[str, Any], recent_by_folder: RecentIndex) -> list[RecentView]:
-    """The indexed items of other subscriptions in the item's folder."""
-    folder = recent_by_folder and it.get("folder")
-    if not folder or it.get("calendar_kind"):
-        return []
-    return [entry for entry in recent_by_folder.get(folder, ()) if entry[0].get("sub") != it.get("sub")]
-
-
 def explain_similarities(visible: list[dict[str, Any]], source: list[dict[str, Any]], terms: dict[str, Any], now: float) -> list[dict[str, Any]]:
     """Enrich only displayed cards, keeping pair details out of the ranking cache."""
     by_url = {item["url"]: item for item in source}
@@ -398,7 +376,9 @@ def explain_similarities(visible: list[dict[str, Any]], source: list[dict[str, A
                 out["recent_match"] = similarity_breakdown(item, other, terms, now)
             matches = []
             candidates = recent_candidates(item, recent_by_sub)
-            candidates += recent_folder_candidates(item, recent_by_folder)
+            # Include the indexed items of other subscriptions in the item's folder.
+            if (folder := item.get("folder")) and not item.get("calendar_kind"):
+                candidates.extend(entry for entry in recent_by_folder.get(folder, ()) if entry[0].get("sub") != item.get("sub"))
             for other, hours, remaining, _minutes, _sequence in candidates:
                 match = similarity_breakdown(item, other, terms, now)
                 if match["percent"]:
@@ -568,11 +548,6 @@ def title_numbers(title: str) -> tuple[int, ...]:
     return tuple(n for n in map(int, re.findall(r"\d+", title)) if n < 1000)
 
 
-def follows(before: tuple[int, ...], after: tuple[int, ...]) -> bool:
-    """Whether numbers after come right after before: all the same but one, which is 1 higher."""
-    return len(before) == len(after) and sum(a != b for a, b in zip(before, after)) == 1 and sum(after) == sum(before) + 1
-
-
 def title_sequence(posts: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """For a subscription's posts, in feed order: {a post's url: the post it follows}, the nearest one if several."""
     numbers = [title_numbers(p.get("title") or "") for p in posts]
@@ -582,7 +557,10 @@ def title_sequence(posts: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             continue
         near = sorted(range(max(0, i - SEQUENCE_NEAR), min(len(posts), i + SEQUENCE_NEAR + 1)), key=lambda j: abs(j - i))
         for j in near:
-            if follows(numbers[j], numbers[i]):
+            before, after = numbers[j], numbers[i]
+            # Whether numbers after come right after before: all the same but one, which is 1 higher.
+            if (len(before) == len(after) and sum(a != b for a, b in zip(before, after)) == 1
+                    and sum(after) == sum(before) + 1):
                 out[p["url"]] = posts[j]
                 break
     return out

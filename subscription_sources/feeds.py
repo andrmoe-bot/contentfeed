@@ -285,16 +285,6 @@ def is_audio_url(url: str) -> bool:
     return bool(AUDIO_FILE.search(urlparse(url).path))
 
 
-def item_audio(entry: ET.Element) -> str | None:
-    """A podcast episode's audio file: its <enclosure>, or a media:content that is audio."""
-    for el in entry.iter():
-        name, url, kind = local(el.tag), el.get("url") or "", el.get("type", "")
-        if name in ("enclosure", "content") and url and (
-                kind.startswith("audio/") or el.get("medium") == "audio" or (not kind and is_audio_url(url))):
-            return url
-    return None
-
-
 def parse(body: bytes, base_url: str, limit: int | None = MAX_ITEMS_PER_FEED) -> dict[str, Any]:
     """Parse RSS 2.0, RSS 1.0 (RDF) or Atom into {title, site, items}, with the newest limit items (None: all)."""
     try:
@@ -316,8 +306,14 @@ def parse(body: bytes, base_url: str, limit: int | None = MAX_ITEMS_PER_FEED) ->
             continue
         link = item_link(entry)
         link = urljoin(base_url, link) if link else ""  # not the feed's own address
-        audio = item_audio(entry)
-        audio = urljoin(base_url, audio) if audio else None
+        # Look for the episode's audio file in an enclosure or media:content.
+        audio = None
+        for el in entry.iter():
+            name, url, kind = local(el.tag), el.get("url") or "", el.get("type", "")
+            if name in ("enclosure", "content") and url and (
+                    kind.startswith("audio/") or el.get("medium") == "audio" or (not kind and is_audio_url(url))):
+                audio = urljoin(base_url, url)
+                break
         if not link.startswith("http") and audio and audio.startswith("http"):
             link = audio  # an episode with no page of its own
         if not link.startswith("http"):
@@ -434,21 +430,15 @@ def videos_on_page(data: object) -> tuple[list[dict[str, Any]], str | None]:
     return videos, token
 
 
-def youtube_channel_id(feed_url: str) -> str | None:
-    if not youtube_playlist_id(feed_url):
-        return None
-    return parse_qs(urlparse(feed_url).query).get("channel_id", [None])[0]
-
-
 _Entry = TypeVar("_Entry")
 
 
 def channel_playlists(feed_url: str) -> list[dict[str, Any]]:
     """Import public playlists as {"id", "title", "videos": ordered video IDs}; uploads aren't a sequence."""
-    channel = youtube_channel_id(feed_url)
     playlist = youtube_playlist_id(feed_url)
     if not playlist:
         return []
+    channel = parse_qs(urlparse(feed_url).query).get("channel_id", [None])[0]
 
     def browse(url: str, parse: Callable[[Any], tuple[list[_Entry], str | None]]) -> list[_Entry]:
         try:
@@ -550,19 +540,6 @@ YT_DATE = re.compile(rb'itemprop="datePublished" content="([^"]+)"')
 
 def video_thumbnail(video_id: str) -> str:
     return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
-
-
-def watch_page_defaults(url: str) -> dict[str, Any]:
-    """The video ID and thumbnail available even if the watch page fails to load."""
-    if video_id := youtube_id(url):
-        return {"youtube": video_id, "image": video_thumbnail(video_id)}
-    return {}
-
-
-def read_watch_page(response: outbound.Response, charset: str) -> tuple[str, float | None]:
-    """Read a YouTube watch page and extract its runtime from the player data."""
-    html = response.read(MAX_WATCH_PAGE_BYTES).decode(charset, errors="replace")
-    return html, youtube_minutes(html)
 
 
 def video_metadata(video_id: str) -> dict[str, Any]:

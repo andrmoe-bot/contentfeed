@@ -255,7 +255,6 @@ function showSettings(w) {
 
 // Which settings are shown: those that added points when the page loaded, and those you added.
 const shownTerms = new Set();
-const contributes = (key, w) => (key === "post_limit" ? w[key] < limits[key].max : w[key] !== 0);
 function showTerms() {
   const similarity = shownTerms.has("similar_penalty") || shownTerms.has("above_similarity_penalty");
   for (const { key, measure } of SETTINGS) {
@@ -283,7 +282,10 @@ function showChanged() {
       && [s.key, s.extra?.key].some((k) => k && draft[k] !== defaults[k])).length;
     groupEls[group.id].count.textContent = n ? `${n} changed` : "";
   }
-  if (typeof relabelDots === "function") relabelDots();
+  // Update the tag dots when the points change.
+  if (typeof labelDot === "function") {
+    for (const dot of document.querySelectorAll(".dot")) labelDot(dot);
+  }
 }
 
 function panelSay(text, isError = false) {
@@ -345,7 +347,10 @@ async function loadSettings() {
 }
 
 function hideUnusedTerms(w) {
-  for (const { key, measure } of SETTINGS) if (!measure && contributes(key, w)) shownTerms.add(key);
+  // The maximum post limit means no limit, so it is hidden like a term with zero weight.
+  for (const { key, measure } of SETTINGS) {
+    if (!measure && (key === "post_limit" ? w[key] < limits[key].max : w[key] !== 0)) shownTerms.add(key);
+  }
   showTerms();
 }
 

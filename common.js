@@ -104,7 +104,6 @@ function mediaTypeDetails(s) {
   if (!total) return null;
   const top = types.find((t) => t.type);  // types the server knows come first, so it's the most common
   const unknown = types.find((t) => !t.type)?.count || 0;
-  const name = (type) => type ? type[0].toUpperCase() + type.slice(1) : "Not known yet";
   const later = unknown ? `; ${unknown} not known yet` : "";
   const summary = !top ? `Media type: not known yet for ${total > 1 ? `all ${total} posts` : "its post"}`
     : top.count === total ? `Media type: ${top.type}${total > 1 ? `, all ${total} posts` : ""}`
@@ -113,7 +112,7 @@ function mediaTypeDetails(s) {
   const details = el("details", { class: "media-types" },
     el("summary", {}, summary),
     el("ul", {}, ...types.map((t) => el("li", {},
-      el("strong", {}, `${name(t.type)}: ${postCount(t.count)}`),
+      el("strong", {}, `${t.type ? t.type[0].toUpperCase() + t.type.slice(1) : "Not known yet"}: ${postCount(t.count)}`),
       el("ul", {}, ...t.reasons.map((r) => el("li", {},
         `${r.reason[0].toUpperCase()}${r.reason.slice(1)} (${postCount(r.count)}), such as `,
         el("em", {}, `“${r.example}”`))))))),

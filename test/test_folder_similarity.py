@@ -258,7 +258,8 @@ class FolderFileTests(ServerCase):
 
     def test_new_subscriptions_go_above_the_first_folder(self):
         self.write("# list", HN, "", "[Space]", NASA)
-        server.insert_subscription(ESA, None)
+        with patch.object(server, "run_now"), patch.object(server, "schedule_older"):
+            self.assertIsNone(server.subscribe(ESA))
         self.assertEqual(self.lines(), ["# list", HN, ESA, "", "[Space]", NASA])
 
     def test_rename_folder(self):

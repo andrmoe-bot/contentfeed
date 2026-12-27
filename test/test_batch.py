@@ -32,18 +32,23 @@ class BatchTests(unittest.TestCase):
     def submit(self, arg, batch=None):
         return server.submit_once(self.work, arg, site="one.example", batch=batch)
 
+    def progress(self, batch):
+        with patch.object(server, "full_refreshes", {"test": {"batch": batch, "phase": "details", "started": 0}}):
+            status = server.full_refresh_status("test")
+        return status["done"], status["total"]
+
     def test_on_done_runs_once_its_jobs_are_done(self):
         batch = self.batch()
         for arg in ("a", "b"):
             self.submit(arg, batch)
         batch.seal()
         with server.lock:
-            self.assertEqual(batch.progress(), (0, 2))
+            self.assertEqual(self.progress(batch), (0, 2))
         self.gate.set()
         self.assertTrue(batch.wait(5))
         self.assertEqual((self.ran, self.finished), (["a", "b"], [batch]))
         with server.lock:
-            self.assertEqual(batch.progress(), (2, 2))
+            self.assertEqual(self.progress(batch), (2, 2))
 
     def test_an_empty_batch_is_done_when_sealed(self):
         batch = self.batch()
@@ -64,7 +69,7 @@ class BatchTests(unittest.TestCase):
         self.assertTrue(batch.wait(5))
         self.assertEqual(self.ran, ["first", "a"])
         with server.lock:
-            self.assertEqual(batch.progress(), (1, 3))
+            self.assertEqual(self.progress(batch), (1, 3))
             self.assertEqual(server.pending, set())
 
     def test_cancelling_keeps_whats_done_and_running(self):
@@ -79,4 +84,4 @@ class BatchTests(unittest.TestCase):
         self.assertTrue(batch.cancelled)
         self.assertEqual(self.ran, ["a"])
         with server.lock:
-            self.assertEqual(batch.progress(), (1, 3))
+            self.assertEqual(self.progress(batch), (1, 3))

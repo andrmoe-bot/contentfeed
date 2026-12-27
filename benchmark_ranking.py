@@ -18,20 +18,15 @@ import ranking
 NOW = 2_000_000_000
 
 
-def terms(module: ModuleType, mode: str) -> dict[str, float]:
-    # Both similarity penalties are off by default; the benchmark is about them, so turn them on.
-    values = dict(module.DEFAULT_TERMS, green_bonus_points=20, length_per_minute=-0.1,
-                  similar_penalty=-40, above_similarity_penalty=-15)
-    values['similar_length_weight'] = 1 if mode in ('mixed', 'length') else 0
-    values['similar_age_weight'] = 0 if mode == 'length' else 1
-    if mode == 'disabled':
-        values['above_similarity_penalty' if 'above_similarity_penalty' in values else 'repeat_per_post'] = 0
-    return values
-
-
 def measure(module: ModuleType, items: list[dict[str, Any]], mode: str, runs: int,
             first_page: bool = False) -> float:
-    settings = terms(module, mode)
+    # Both similarity penalties are off by default; the benchmark is about them, so turn them on.
+    settings = dict(module.DEFAULT_TERMS, green_bonus_points=20, length_per_minute=-0.1,
+                    similar_penalty=-40, above_similarity_penalty=-15)
+    settings['similar_length_weight'] = 1 if mode in ('mixed', 'length') else 0
+    settings['similar_age_weight'] = 0 if mode == 'length' else 1
+    if mode == 'disabled':
+        settings['above_similarity_penalty' if 'above_similarity_penalty' in settings else 'repeat_per_post'] = 0
     module.rank('score', items, NOW, settings)  # warm caches/imports
     samples = []
     for _ in range(runs):

@@ -28,16 +28,6 @@ MAX_BYTES = 16_000_000
 NAME = re.compile(r"[^\W_][\w.-]{0,98}\.[A-Za-z0-9]{1,8}")
 
 
-def file_name(name: str) -> str | None:
-    """The name to keep an uploaded file under: its own, without folders, with spaces as dashes and other
-    characters left out, and .txt added when it has no extension. None if nothing usable is left."""
-    name = re.split(r"[\\/]", name.strip())[-1]
-    name = re.sub(r"[^\w.-]", "", re.sub(r"\s+", "-", name)).strip(".-_")
-    if name and not re.search(r"\.[A-Za-z0-9]{1,8}$", name):
-        name += ".txt"
-    return name if NAME.fullmatch(name) else None
-
-
 def name_of(url: str) -> str | None:
     """The file name in a list: subscription, or None if url isn't one."""
     if not url.startswith(PREFIX):
@@ -84,14 +74,6 @@ def read(text: str, name: str) -> dict[str, Any]:
     }
 
 
-def fetch(path: Path) -> dict[str, Any]:
-    try:
-        data = path.read_bytes()
-    except FileNotFoundError as e:
-        raise FeedError(f"the list file {path.name} is gone from {path.parent}; upload it again") from e
-    return read(data.decode("utf-8-sig", errors="replace"), path.name)
-
-
 class LinkListSource(Source):
     name = "list"
 
@@ -99,7 +81,12 @@ class LinkListSource(Source):
         name = name_of(url)
         if name is None:
             raise FeedError(f"invalid link list URL: {url}")
-        return fetch(self.data_files["LISTS_DIR"] / name)
+        path = self.data_files["LISTS_DIR"] / name
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError as e:
+            raise FeedError(f"the list file {path.name} is gone from {path.parent}; upload it again") from e
+        return read(data.decode("utf-8-sig", errors="replace"), path.name)
 
     def claims(self, url: str) -> bool:
         return bool(name_of(url))

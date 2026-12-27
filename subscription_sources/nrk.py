@@ -30,11 +30,6 @@ MAX_ITEMS = 1000  # for series without seasons, newest first
 IMAGE_WIDTH = 960
 
 
-def is_video_page(url: str) -> bool:
-    """Whether a page belongs to NRK TV, where the player determines the runtime."""
-    return urlparse(url).netloc.removeprefix("www.") == "tv.nrk.no"
-
-
 def series_id(url: str) -> str | None:
     """The series' id in a tv.nrk.no address, such as "skam" in https://tv.nrk.no/serie/skam/sesong/1."""
     p = urlparse(url)
@@ -55,39 +50,32 @@ class _Image(TypedDict):
     url: str
 
 
-def image(images: list[_Image] | None) -> str | None:
-    """The smallest of NRK's sizes that is at least IMAGE_WIDTH wide, or else the largest."""
-    images = sorted(images or [], key=lambda im: im.get("width", 0))
-    return next((im["url"] for im in images if im.get("width", 0) >= IMAGE_WIDTH), images[-1]["url"] if images else None)
-
-
-def parse_date(value: str | None) -> datetime | None:
-    """NRK's dates, such as 2015-09-25T20:30:00+02:00, in Norwegian time."""
-    try:
-        return datetime.fromisoformat(value) if value else None
-    except ValueError:
-        return None
-
-
 MONTHS = ["januar", "februar", "mars", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "desember"]
 # Episodes of the last week are titled by day, such as "I dag · …" or "Fredag · …"; older ones by date.
 RELATIVE_DAY = re.compile(r"^(I dag|I går|Mandag|Tirsdag|Onsdag|Torsdag|Fredag|Lørdag|Søndag)\b")
 
 
-def dated(name: str, day: datetime | None) -> str:
-    """The title with a day such as "I går" replaced by its date, so it stays right."""
-    return RELATIVE_DAY.sub(f"{day.day}. {MONTHS[day.month - 1]}", name) if day else name
-
-
 def post(series: str, season: str, episode: dict[str, Any], number: list[int] | None) -> dict[str, Any]:
     titles = episode.get("titles") or {}
-    published = parse_date(episode.get("releaseDateOnDemand") or episode.get("usageRights", {}).get("from", {}).get("date"))
-    name = dated(titles.get("title") or episode["prfId"], published)
+    # NRK's dates, such as 2015-09-25T20:30:00+02:00, in Norwegian time.
+    date = episode.get("releaseDateOnDemand") or episode.get("usageRights", {}).get("from", {}).get("date")
+    try:
+        published = datetime.fromisoformat(date) if date else None
+    except ValueError:
+        published = None
+    # The smallest of NRK's sizes that is at least IMAGE_WIDTH wide, or else the largest.
+    pictures: list[_Image] = sorted(episode.get("image") or [], key=lambda im: im.get("width", 0))
+    image = next((im["url"] for im in pictures if im.get("width", 0) >= IMAGE_WIDTH),
+                 pictures[-1]["url"] if pictures else None)
+    name = titles.get("title") or episode["prfId"]
+    # A day such as "I går" is replaced by its date, so the title stays right.
+    if published:
+        name = RELATIVE_DAY.sub(f"{published.day}. {MONTHS[published.month - 1]}", name)
     p = {
         "url": f"{SITE}/serie/{series}/sesong/{quote(season)}/episode/{quote(episode['prfId'])}",
         "title": (f"S{number[0]}E{number[1]} · {name}" if number else name)[:300],
         "description": (titles.get("subtitle") or "")[:500],
-        "image": image(episode.get("image")),
+        "image": image,
         "youtube": None,
         "estimated_minutes": duration_minutes(episode.get("duration")),
         "published": published.timestamp() if published else None,
@@ -106,10 +94,6 @@ def available(episode: dict[str, Any]) -> bool:
     return episode.get("availability", {}).get("status", "available") == "available" and bool(episode.get("prfId"))
 
 
-def last_part(href: str) -> str:
-    return href.rstrip("/").rsplit("/", 1)[-1]
-
-
 def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:
     """The series' episodes that can be watched, like feeds.fetch(). known: urls the feed already has."""
     series = series_id(url)
@@ -121,8 +105,9 @@ def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:
         series_type = data.get("seriesType") or ""
         info = data.get(series_type) or {}  # such as data["sequential"], with its titles
         if data.get("seriesType") == "sequential":
+            # The last segment of the season URL is its ID.
             items = [
-                post(series, last_part(season["_links"]["self"]["href"]), ep,
+                post(series, season["_links"]["self"]["href"].rstrip("/").rsplit("/", 1)[-1], ep,
                      [season.get("sequenceNumber") or 0, ep.get("sequenceNumber") or 0])
                 for season in embedded.get("seasons", [])
                 for ep in season.get("_embedded", {}).get("episodes", []) if available(ep)

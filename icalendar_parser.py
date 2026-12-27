@@ -66,24 +66,6 @@ def _text(component: Component, name: str) -> str:
     return str(component.get(name, "")).strip()
 
 
-def _calendar(text: str) -> icalendar.Calendar:
-    try:
-        return icalendar.Calendar.from_ical(text)
-    except (ValueError, IndexError, KeyError) as e:
-        raise ICalendarError(f"The calendar couldn't be read: {e}") from e
-
-
-def _repeats(component: Component) -> bool:
-    return bool(component.get("RRULE") or component.get("RDATE")) and (
-        component.get("DTSTART") is not None or component.get("DUE") is not None)
-
-
-def _window() -> tuple[datetime, datetime]:
-    now = clock_time.time()
-    return (datetime.fromtimestamp(now - WINDOW_BEFORE, timezone.utc),
-            datetime.fromtimestamp(now + WINDOW_AFTER, timezone.utc))
-
-
 def _series(components: list[Component], extras: list[tuple[str, Any]]) -> icalendar.Calendar:
     """A calendar holding just these components (one UID's), with the calendar-wide properties that
     affect how their times are read."""
@@ -100,8 +82,21 @@ def _instances(master: Component, overrides: list[Component],
     """A repeating series' instances in the window, with its edited instances in place of the ones they
     replace. Edited instances the series no longer has (it was shortened or the date excluded since)
     are left out. When none fall in the window, the first is kept if it's still ahead."""
-    lower, upper = _window()
-    valid = [o for o in overrides if _is_instance(master, _value(o, "RECURRENCE-ID"), extras)]
+    # Use the configured window around the current time for recurrence expansion.
+    now = clock_time.time()
+    lower = datetime.fromtimestamp(now - WINDOW_BEFORE, timezone.utc)
+    upper = datetime.fromtimestamp(now + WINDOW_AFTER, timezone.utc)
+    valid = []
+    for override in overrides:
+        # Keep an edit only if the master still has an instance at its recurrence ID.
+        recurrence = _value(override, "RECURRENCE-ID")
+        if recurrence is None:
+            continue
+        query = recurring_ical_events.of(_series([master], extras), components=[master.name])
+        target = _timestamp(recurrence)
+        if any(_timestamp(_value(i, "RECURRENCE-ID")) == target
+               for i in query.between(recurrence - ONE_SECOND, recurrence + ONE_SECOND)):
+            valid.append(override)
     for edit in valid:
         if edit.get("DTSTART") is None and edit.get("DUE") is None:
             # Such as a cancelled instance written as just its RECURRENCE-ID: it's at the time it replaces.
@@ -115,16 +110,6 @@ def _instances(master: Component, overrides: list[Component],
             instances = [i for i in query.between(start, start + ONE_SECOND)
                          if _value(i, "RECURRENCE-ID") == start]
     return instances
-
-
-def _is_instance(master: Component, recurrence: date | datetime | None, extras: list[tuple[str, Any]]) -> bool:
-    """Whether the repeating master still has an instance at recurrence."""
-    if recurrence is None:
-        return False
-    query = recurring_ical_events.of(_series([master], extras), components=[master.name])
-    target = _timestamp(recurrence)
-    return any(_timestamp(_value(i, "RECURRENCE-ID")) == target
-               for i in query.between(recurrence - ONE_SECOND, recurrence + ONE_SECOND))
 
 
 def _post(component: Component, source: Component, resource_url: str) -> CalendarPost | None:
@@ -174,7 +159,12 @@ def _post(component: Component, source: Component, resource_url: str) -> Calenda
     }
 
 
-def _items(calendar: icalendar.Calendar, resource_url: str) -> list[CalendarPost]:
+def parse_calendar_items(text: str, resource_url: str) -> list[CalendarPost]:
+    """Convert one VCALENDAR resource into the app's normalized post dictionaries."""
+    try:
+        calendar = icalendar.Calendar.from_ical(text)
+    except (ValueError, IndexError, KeyError) as e:
+        raise ICalendarError(f"The calendar couldn't be read: {e}") from e
     extras = [(name, calendar[name]) for name in ("X-WR-TIMEZONE",) if name in calendar]
     masters: dict[str, Component] = {}
     overrides: dict[str, list[Component]] = {}
@@ -193,7 +183,9 @@ def _items(calendar: icalendar.Calendar, resource_url: str) -> list[CalendarPost
     for uid in order:
         master = masters.get(uid)
         edits = overrides.get(uid, [])
-        if master is not None and _repeats(master):
+        # A recurrence rule or date list needs a start or due date to expand from.
+        if (master is not None and (master.get("RRULE") or master.get("RDATE"))
+                and (master.get("DTSTART") is not None or master.get("DUE") is not None)):
             sources = {_timestamp(_value(o, "RECURRENCE-ID")): o for o in edits}
             try:
                 instances = _instances(master, edits, extras)
@@ -207,22 +199,6 @@ def _items(calendar: icalendar.Calendar, resource_url: str) -> list[CalendarPost
             # (another CalDAV resource) are kept as they are.
             out.extend(_post(component, component, resource_url) for component in ([master] if master is not None else []) + edits)
     return [post for post in out if post is not None]
-
-
-def parse_calendar_resource(text: str, resource_url: str) -> list[CalendarPost]:
-    """Convert one VCALENDAR resource into the app's normalized post dictionaries. A resource that
-    can't be read gives none, so one bad entry doesn't hide the rest of a CalDAV calendar."""
-    try:
-        return _items(_calendar(text), resource_url)
-    except ICalendarError:
-        return []
-
-
-def parse_calendar_data(body: bytes, resource_url: str) -> dict[str, Any]:
-    text = body.decode("utf-8-sig", errors="replace")
-    if not re.search(r"(?im)^BEGIN:VCALENDAR\s*$", text) or not re.search(r"(?im)^END:VCALENDAR\s*$", text):
-        raise ICalendarError("The .ics response is not a complete iCalendar object.")
-    return calendar_result(_items(_calendar(text), resource_url), None, resource_url)
 
 
 MAX_ENTRIES = 1000  # tasks, and separately events, kept per calendar

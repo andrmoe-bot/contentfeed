@@ -38,7 +38,6 @@ let playingCard = null;
 // updated in place, not by rebuilding the card, so a video you just started keeps playing.
 const VIEW_FIELDS = ["color", "last_viewed", "next_after", "sequence_first", "similar", "sub_last_viewed",
   "score", "reasons", "score_terms", "recent_match", "recent_matches", "above_matches", "above_folder_matches"];
-const contentKey = (item) => JSON.stringify(item, (k, v) => (VIEW_FIELDS.includes(k) ? undefined : v));
 
 async function post(path, body) {
   return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: true });
@@ -71,11 +70,6 @@ function labelDot(dot) {
   dot.title = dot.getAttribute("aria-pressed") === "true" ? `${label}. Click again to remove the tag.` : label;
   dot.setAttribute("aria-label", label);
   dot.querySelector(".dot-points").textContent = tagPoints(color);
-}
-
-// The score panel calls this when the points change.
-function relabelDots() {
-  for (const dot of document.querySelectorAll(".dot")) labelDot(dot);
 }
 
 async function setColor(item, color) {
@@ -431,7 +425,9 @@ function renderSubscription() {
 
 function renderList(container, list, prefix) {
   const nodes = list.map((item) => {
-    const key = contentKey(item), id = `${prefix}:${item.url}`;
+    // Reuse the card when only its score or view state changes.
+    const key = JSON.stringify(item, (k, v) => (VIEW_FIELDS.includes(k) ? undefined : v));
+    const id = `${prefix}:${item.url}`;
     let c = cards.get(id);
     if (!c || c.key !== key) {
       c = { key, el: card(item), url: item.url, item, prefix };
@@ -464,8 +460,6 @@ function renderList(container, list, prefix) {
     if (prev.nextSibling !== nodes[i]) container.insertBefore(nodes[i], prev.nextSibling);
   }
 }
-
-const fmtPoints = (n) => (n > 0 ? "+" : n < 0 ? "−" : "±") + Math.round(Math.abs(n) * 100) / 100;
 
 // Shows why the card is where it is: the ranker's reasons and the points each one added.
 function scoreDetail(item, reason) {
@@ -549,9 +543,9 @@ function similarityMatches(item, reason) {
   }
   if (reason.label.includes("% like") && item.recent_matches?.length) {
     const matches = item.recent_matches;
-    const n = (v) => Math.round(v * 100) / 100;
+    const combined = Math.round(item.similar.total * 100) / 100;
     return el("div", { class: "match-list" },
-      el("div", { class: "reason-detail" }, `${matches.length} recently opened · ${n(item.similar.total)}% combined strength`),
+      el("div", { class: "reason-detail" }, `${matches.length} recently opened · ${combined}% combined strength`),
       ...matches.slice(0, 3).map(matchBreakdown),
       matches.length > 3 ? lazyDetails({ class: "additional-matches" },
         `${matches.length - 3} more match${matches.length === 4 ? "" : "es"}`,
@@ -577,8 +571,9 @@ function lazyDetails(attrs, summary, children) {
 function scoreRows(item) {
   const reasons = item.reasons.filter((r) => r.points !== 0)
     .sort((a, b) => Math.abs(b.points) - Math.abs(a.points));
+  // Show the sign separately so a nonzero penalty rounded to zero still displays its sign.
   const rows = reasons.map((r) => el("tr", {},
-    el("td", { class: "points" }, fmtPoints(r.points)),
+    el("td", { class: "points" }, (r.points > 0 ? "+" : r.points < 0 ? "−" : "±") + Math.round(Math.abs(r.points) * 100) / 100),
     el("td", {}, el("div", { class: "reason-label" },
         r.label.startsWith("similarity to ") ? "Similar posts above"
           : r.label.startsWith("same folder ") ? `Posts above in folder ${r.label.match(/^same folder (“.*”) as /)?.[1] || ""}`.trim()

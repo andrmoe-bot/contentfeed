@@ -86,12 +86,18 @@ class PodcastFeedTests(unittest.TestCase):
         self.assertIn("audio_bonus", ranking.SIGNED)
 
     def test_an_episode_page_is_not_fetched_for_its_length(self):
-        self.assertIsNone(server.details_job({"url": "https://pod.example/2", "audio": "https://cdn.example/a.mp3"}, {}))
+        with mock.patch.object(server, "schedule_details") as schedule:
+            server.enrich_posts([{"url": "https://pod.example/2", "audio": "https://cdn.example/a.mp3"}])
+        schedule.assert_not_called()
 
     def test_an_audio_file_is_fetched_for_its_length(self):
         post = {"url": "https://cdn.example/a.mp3", "audio": "https://cdn.example/a.mp3"}
-        self.assertEqual(server.details_job(post, {}), ("https://cdn.example/a.mp3", 0))
-        self.assertIsNone(server.details_job({**post, "title": "A", "estimated_minutes": 4, "published": 1_000_000}, {}))
+        with mock.patch.object(server, "cache", {}), mock.patch.object(server, "schedule_details") as schedule:
+            server.enrich_posts([post])
+            schedule.assert_called_once_with("https://cdn.example/a.mp3", force=True)
+            schedule.reset_mock()
+            server.enrich_posts([{**post, "title": "A", "estimated_minutes": 4, "published": 1_000_000}])
+            schedule.assert_not_called()
 
 
 def mp3_head(bitrate_byte=0x90, xing_frames=None, id3=b""):

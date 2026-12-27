@@ -5,6 +5,7 @@ import time
 
 import ranking
 import server
+from .support import run_startup
 from .test_server import ServerCase
 
 
@@ -63,6 +64,7 @@ class FirstSeenTests(ServerCase):
 
     def test_saved_posts_lose_it_when_loaded(self):
         server.subscriptions[self.url]["items"][0]["first_seen"] = 1
-        self.assertTrue(server.migrate_first_seen())
+        server.save_json(server.FEED_CACHE_FILE, server.subscriptions)
+        run_startup()
         self.assertNotIn("first_seen", server.subscriptions[self.url]["items"][0])
-        self.assertFalse(server.migrate_first_seen())
+        self.assertNotIn("first_seen", server.load_json(server.FEED_CACHE_FILE)[self.url]["items"][0])

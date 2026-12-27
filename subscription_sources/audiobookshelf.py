@@ -107,15 +107,6 @@ def request(server: str, path: str, token: str | None = None,
         return data
 
 
-def is_audiobookshelf(url: str) -> bool:
-    """Whether url is a book or series page on an Audiobookshelf server, for a helpful error without a login."""
-    server = server_of(url)
-    try:
-        return server is not None and bool(server) and request(server, "/status").get("app") == "audiobookshelf"
-    except (OSError, ValueError, AttributeError):
-        return False
-
-
 def log_in(server: str, login: dict[str, Any]) -> str:
     if login.get("token"):
         tokens[server] = login["token"]
@@ -152,20 +143,6 @@ def get(server: str, login: dict[str, Any], path: str, body: dict[str, Any] | No
     return as_user(server, login, lambda token: request(server, path, token, body))
 
 
-def stream(server: str, login: dict[str, Any], path: str, headers: dict[str, str]) -> outbound.Response:
-    """Open an audio file or cover as the user; the caller closes it."""
-    return as_user(server, login, lambda token: open_url(server, path, token, headers=headers, timeout=STREAM_TIMEOUT))
-
-
-def number(value: Any) -> float:
-    """A series sequence, such as "2" or "1.5", as a number; 0 if it isn't one."""
-    try:
-        n = float(value)
-        return int(n) if n.is_integer() else n
-    except (TypeError, ValueError):
-        return 0
-
-
 # A year as Audiobookshelf's publishedYear may hold it for an old book: "1867", "c. 375 BC", "380 BCE", "-375"
 # (also 375 BC), or a range such as "c. 475–221 BC", where an era written only after the second year is both's.
 ERA = r"(?:\s*(?P<{0}>BCE?|AD|CE)\b\.?)?"
@@ -174,15 +151,8 @@ YEAR = re.compile(r"(?P<circa>(?:c|ca|circa)\.?\s*)?(?P<first>-?\d{1,4})" + ERA.
 GREGORIAN_CYCLE = 146097 * 86400  # seconds in 400 years of the Gregorian calendar, which then repeats
 
 
-def start_of_year(year: int) -> float:
-    """Unix time of 1 January of a year of the proleptic Gregorian calendar, counted astronomically:
-    0 is 1 BC and -398 is 399 BC."""
-    cycles = 0 if year >= 1 else (1 - year) // 400 + 1
-    return calendar.timegm((year + 400 * cycles, 1, 1, 0, 0, 0)) - cycles * GREGORIAN_CYCLE
-
-
 def year_of(text: str) -> tuple[int, bool] | None:
-    """The year text gives, counted astronomically (see start_of_year), and whether it's approximate:
+    """The year text gives, counted astronomically (year 0 is 1 BC), and whether it's approximate:
     marked "c.", or a range, which counts as its last year, when the book was finished. A year
     followed by something else, such as "1999 (reprint)", is that year. None for no year."""
     m = YEAR.fullmatch(text.strip())
@@ -216,7 +186,12 @@ def published(book: dict[str, Any]) -> tuple[float | None, bool]:
     for value in (meta.get("publishedDate"), meta.get("publishedYear")):
         found = year_of(str(value or ""))
         if found:
-            return start_of_year(found[0]), found[1]
+            # Unix time of 1 January in the proleptic Gregorian calendar, counted astronomically.
+            # Year 0 is 1 BC and -398 is 399 BC.
+            year, approximate = found
+            cycles = 0 if year >= 1 else (1 - year) // 400 + 1
+            start = calendar.timegm((year + 400 * cycles, 1, 1, 0, 0, 0)) - cycles * GREGORIAN_CYCLE
+            return start, approximate
     return (book["addedAt"] / 1000 if book.get("addedAt") else None), False
 
 
@@ -233,51 +208,51 @@ def tracks(book: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-def chapters(book: dict[str, Any], files: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """{"title", "start", "end"} for each chapter, or for each audio file of a book without chapters."""
-    marked = [{"title": c.get("title") or f"Chapter {i + 1}", "start": c.get("start") or 0, "end": c.get("end") or 0}
-              for i, c in enumerate(book.get("media", {}).get("chapters") or [])]
-    if marked:
-        return marked
-    return [{"title": f["title"] or f"Part {i + 1}", "start": f["start"], "end": f["end"]} for i, f in enumerate(files)]
-
-
-def audio(server: str, book_id: str, files: list[dict[str, Any]], start: float, end: float) -> str | None:
-    """Where the browser plays a chapter: the relayed file it starts in, from its start to its end
-    there. A chapter that runs on into the next file stops at the end of the first."""
-    f = next((f for f in files if f["start"] <= start < f["end"]), None)
-    if f is None:
-        return None
-    a, b = start - f["start"], min(end, f["end"]) - f["start"]
-    return f"/audiobookshelf/{relay_key(server)}/{book_id}/{f['ino']}#t={a:.3f},{b:.3f}"
-
-
-def plain(text: str) -> str:
-    """A description without its HTML."""
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text or ""))).strip()
-
-
 def posts(server: str, book: dict[str, Any], series_id: str | None = None) -> list[dict[str, Any]]:
     """A post for each chapter of the book; in a series' subscription, ordered by the book's place in it."""
     meta = book.get("media", {}).get("metadata", {})
     title = meta.get("title") or "Book"
     place = next((s for s in meta.get("series") or [] if s.get("id") == series_id), None) if series_id else None
-    sequence = number(place.get("sequence")) if place else 0
+    # A series sequence, such as "2" or "1.5", as a number. Use 0 if it isn't one.
+    try:
+        n = float(place.get("sequence")) if place else 0.0
+        sequence = int(n) if n.is_integer() else n
+    except (TypeError, ValueError):
+        sequence = 0
     # The series' name is the subscription's, so the book is just its place in it and its title.
     book_title = f"#{place['sequence']} · {title}" if place and place.get("sequence") else title
     files = tracks(book)
     date, approximate = published(book)
+    # A description without its HTML.
+    description = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", meta.get("description") or ""))).strip()
     out = []
-    for i, c in enumerate(chapters(book, files)):
+    # Titles and start and end times for the chapters, or for each audio file if there are no chapters.
+    chapters: list[dict[str, Any]] = [
+        {"title": c.get("title") or f"Chapter {i + 1}", "start": c.get("start") or 0, "end": c.get("end") or 0}
+        for i, c in enumerate(book.get("media", {}).get("chapters") or [])
+    ]
+    if not chapters:
+        chapters = [
+            {"title": f["title"] or f"Part {i + 1}", "start": f["start"], "end": f["end"]}
+            for i, f in enumerate(files)
+        ]
+    for i, c in enumerate(chapters):
+        # Play the relayed file the chapter starts in, through the end of the chapter or file.
+        f = next((f for f in files if f["start"] <= c["start"] < f["end"]), None)
+        audio = None
+        if f is not None:
+            start = c["start"] - f["start"]
+            end = min(c["end"], f["end"]) - f["start"]
+            audio = f"/audiobookshelf/{relay_key(server)}/{book['id']}/{f['ino']}#t={start:.3f},{end:.3f}"
         out.append({
             "url": f"{server}/item/{quote(book['id'])}#chapter={i + 1}",
             "title": f"{title} · {c['title']}"[:300],
-            "description": plain(meta.get("description"))[:500],
+            "description": description[:500],
             "image": f"/audiobookshelf/{relay_key(server)}/{book['id']}/cover" if book["media"].get("coverPath") else None,
             "youtube": None,
             "published": date,
             "audiobookshelf": True,
-            "audio": audio(server, book["id"], files, c["start"], c["end"]),
+            "audio": audio,
             "estimated_minutes": max(c["end"] - c["start"], 0) / 60 or None,
             # Each book is a sequence of its own, like a season of a show; its chapters follow each other.
             "sequence": book["id"],
@@ -287,17 +262,6 @@ def posts(server: str, book: dict[str, Any], series_id: str | None = None) -> li
             **({"date_approx": True} if approximate else {}),
         })
     return out
-
-
-def books(server: str, login: dict[str, Any], library: str, series_id: str) -> list[dict[str, Any]]:
-    """Every book in the series, with its chapters and audio files."""
-    found = get(server, login, f"/api/libraries/{quote(library)}/items?" + urlencode({
-        "filter": "series." + base64.b64encode(series_id.encode()).decode(), "sort": "sequence", "limit": MAX_BOOKS}))
-    ids = [b["id"] for b in found.get("results", [])]
-    if not ids:
-        return []
-    items: list[dict[str, Any]] = get(server, login, "/api/items/batch/get", {"libraryItemIds": ids}).get("libraryItems", [])
-    return items
 
 
 def fetch(url: str, login: dict[str, Any]) -> dict[str, Any]:
@@ -313,7 +277,11 @@ def fetch(url: str, login: dict[str, Any]) -> dict[str, Any]:
         else:
             if library is None or series_id is None:
                 raise FeedError(f"Audiobookshelf URL has no series ID: {url}")
-            found = books(server, login, library, series_id)
+            # Read the series in sequence order, then fetch each book's chapters and audio files in one batch.
+            listing = get(server, login, f"/api/libraries/{quote(library)}/items?" + urlencode({
+                "filter": "series." + base64.b64encode(series_id.encode()).decode(), "sort": "sequence", "limit": MAX_BOOKS}))
+            ids = [b["id"] for b in listing.get("results", [])]
+            found = get(server, login, "/api/items/batch/get", {"libraryItemIds": ids}).get("libraryItems", []) if ids else []
             name = next((s.get("name") for b in found for s in b.get("media", {}).get("metadata", {}).get("series") or []
                          if s.get("id") == series_id and s.get("name")), "Series")
     except urllib.error.HTTPError as e:

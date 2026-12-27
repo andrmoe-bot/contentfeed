@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import ranking
 import server
-from .support import temporary_data_dir
+from .support import mock_page_jobs, temporary_data_dir
 from .test_ranking import OLD_POINTS
 
 
@@ -23,7 +23,7 @@ class PostPageTests(unittest.TestCase):
             stack.enter_context(patch.object(server, name, {}))
         stack.enter_context(patch.object(server, 'pending', set()))
         stack.enter_context(patch.object(server, 'state_version', 0))
-        stack.enter_context(patch.object(server, 'schedule'))
+        stack.enter_context(mock_page_jobs())
         stack.enter_context(patch.object(server, 'schedule_subscription'))
         stack.enter_context(patch.object(ranking, 'TERMS', dict(ranking.DEFAULT_TERMS, **OLD_POINTS)))
         # One mode, on whatever the calendar holds, whose settings are ranking.TERMS.
@@ -143,9 +143,9 @@ class PostPageTests(unittest.TestCase):
         next_up = lambda: self.urls(server.feed('score', 300, subscription_url=self.sub)['next_up'])
         server.viewed[s1[2]['url']] = 100  # Ep 1
         self.assertEqual(next_up(), [s1[1]['url']])
-        self.assertFalse(server.set_not_next_up('https://example.com/missing'))
+        self.assertEqual(server.not_next_up_api({"url": "https://example.com/missing"})[1], 404)
         with patch.object(server.time, 'time', return_value=200):
-            self.assertTrue(server.set_not_next_up(s1[1]['url']))
+            self.assertEqual(server.not_next_up_api({"url": s1[1]["url"]})[1], 200)
         self.assertEqual(next_up(), [])
         self.assertEqual(json.loads(server.STATE_FILE.read_text())['items'][s1[1]['url']], {'not_next_up': 200})
         server.not_next_up.clear()

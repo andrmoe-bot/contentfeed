@@ -18,12 +18,16 @@ RSS = """<?xml version="1.0" encoding="UTF-8"?>
 </channel></rss>"""
 
 
-class FileNameTests(unittest.TestCase):
+class FileNameTests(ServerCase):
     def test_names_are_kept_without_folders_or_odd_characters(self):
-        self.assertEqual(linklists.file_name("C:\\Users\\a\\Radio 1947 (talar).txt"), "Radio-1947-talar.txt")
-        self.assertEqual(linklists.file_name("../../etc/passwd"), "passwd.txt")
-        self.assertEqual(linklists.file_name("hørespel.xml"), "hørespel.xml")
-        self.assertIsNone(linklists.file_name("..."))
+        with patch.object(server, "subscribe", return_value=None):
+            for name, kept in ((r"C:\Users\a\Radio 1947 (talar).txt", "Radio-1947-talar.txt"),
+                               ("../../etc/passwd", "passwd.txt"), ("hørespel.xml", "hørespel.xml")):
+                with self.subTest(name=name):
+                    self.assertEqual(server.upload_list(name, RSS.encode()), (None, f"list:{kept}"))
+            error, url = server.upload_list("...", RSS.encode())
+            self.assertIsNotNone(error)
+            self.assertIsNone(url)
         self.assertIsNone(linklists.name_of("list:../feeds.txt"))
         self.assertEqual(linklists.name_of("list:radio.xml"), "radio.xml")
 
@@ -110,7 +114,9 @@ class UploadTests(ServerCase):
         self.assertEqual([(t["type"], t["count"]) for t in status["media_types"]], [(None, 1)])
         result = server.feed("score", subscription_url=url)
         self.assertEqual([p["url"] for p in result["incomplete"]], [nb_url])
-        self.assertEqual(server.details_job({"url": nb_url, "estimated_minutes": 13, "published": 1}, server.cache), (nb_url, 0))
+        with patch.object(server, "schedule_details") as schedule:
+            server.enrich_posts([{"url": nb_url, "estimated_minutes": 13, "published": 1}])
+        schedule.assert_called_once_with(nb_url, force=True)
         self.assertNotIn(nb_url, [p["url"] for p in server.feed("score")["items"]])  # not in the main feed meanwhile
 
         server.cache[nb_url] = {"url": nb_url, "media": "audio", "fetched": 2, "length_version": 1}

@@ -5,7 +5,8 @@ import threading
 from unittest.mock import patch
 
 import server
-from .test_server import REAL_SCHEDULE, ServerCase
+from .support import REAL_SUBMIT
+from .test_server import ServerCase
 
 DAY = 1_772_712_000
 
@@ -32,7 +33,7 @@ class RefreshCase(ServerCase):
 
     def run_refresh(self, fresh, source="feed"):
         with patch.object(server, "read_source", return_value=(source, fresh)) as read, \
-                patch.object(server, "schedule", REAL_SCHEDULE), \
+                patch.object(server, "submit_once", REAL_SUBMIT), \
                 patch.object(server, "fetch_metadata", side_effect=self.page):
             server.full_refresh_subscription(self.url)
             run = server.full_refreshes[self.url]
@@ -64,8 +65,7 @@ class FromScratchTests(RefreshCase):
         server.viewed[self.old["url"]], server.colors[self.old["url"]] = 123, "green"
         self.pages[self.old["url"]] = {"title": "From its page", "published": DAY, "estimated_minutes": 7}
         self.run_refresh({"title": "Example", "items": [copy.deepcopy(self.post)]})
-        self.assertIn(server.address_only(self.old), self.saved()["items"])
-        self.assertEqual(server.address_only(self.old), {"url": self.old["url"], "title": None, "published": None})
+        self.assertIn({"url": self.old["url"], "title": None, "published": None}, self.saved()["items"])
         post = self.shown(self.old["url"])
         self.assertEqual((post["title"], post["published"], post["estimated_minutes"]), ("From its page", DAY, 7))
         self.assertNotIn("description", {k for k, v in post.items() if v == "Stale"})
@@ -80,7 +80,7 @@ class FromScratchTests(RefreshCase):
     def test_a_post_whose_page_failed_waits_with_what_it_got(self):
         self.pages[self.old["url"]] = 503
         status = self.run_refresh({"title": "Example", "items": [copy.deepcopy(self.post)]})
-        self.assertIn(server.address_only(self.old), self.saved()["items"])
+        self.assertIn({"url": self.old["url"], "title": None, "published": None}, self.saved()["items"])
         result = server.feed("score", subscription_url=self.url)
         self.assertIn(self.old["url"], [p["url"] for p in result["incomplete"]])
         self.assertEqual((status["summary"]["gone"], status["summary"]["failed"]), (0, 1))
@@ -111,7 +111,7 @@ class FromScratchTests(RefreshCase):
 
 
 class CancelTests(RefreshCase):
-    """Cancelling a full refresh (see server.cancel_full_refresh)."""
+    """Cancelling a full refresh (see server.cancel_full_refresh_api)."""
 
     def test_cancelling_drops_waiting_fetches_and_keeps_whats_done(self):
         posts = [{"url": f"https://example.com/p{i}", "title": f"P{i}", "published": DAY, "estimated_minutes": 3}
@@ -124,10 +124,10 @@ class CancelTests(RefreshCase):
             release.wait(5)  # the first fetch is under way while the others wait in example.com's queue
             return self.page(url)
         with patch.object(server, "read_source", return_value=("feed", {"title": "Example", "items": posts})), \
-                patch.object(server, "schedule", REAL_SCHEDULE), patch.object(server, "fetch_metadata", side_effect=page):
+                patch.object(server, "submit_once", REAL_SUBMIT), patch.object(server, "fetch_metadata", side_effect=page):
             server.full_refresh_subscription(self.url)
             self.assertTrue(started.wait(5))
-            self.assertTrue(server.cancel_full_refresh(self.url))
+            self.assertEqual(server.cancel_full_refresh_api({"url": self.url})[1], 200)
             release.set()
             self.assertTrue(server.full_refreshes[self.url]["batch"].wait(5))
         with server.lock:
@@ -137,13 +137,13 @@ class CancelTests(RefreshCase):
         self.assertIsNotNone(status["summary"])
         self.assertEqual(len(self.saved()["items"]), 5)  # the rebuild was done before cancelling: it stays
         self.assertFalse(server.pending)
-        self.assertFalse(server.cancel_full_refresh(self.url))  # it's over
+        self.assertEqual(server.cancel_full_refresh_api({"url": self.url})[1], 404)  # it's over
 
     def test_cancelling_while_it_reads_the_source_changes_nothing(self):
         before = copy.deepcopy(self.saved())
 
         def read(*args):
-            server.cancel_full_refresh(self.url)
+            server.cancel_full_refresh_api({"url": self.url})
             return "feed", {"title": "Example", "items": []}
         with patch.object(server, "read_source", side_effect=read), \
                 patch.object(server, "fetch_metadata", side_effect=AssertionError("nothing is fetched")):
@@ -154,7 +154,7 @@ class CancelTests(RefreshCase):
         self.assertEqual((status["phase"], status["cancelled"], status["total"]), ("done", True, 0))
 
     def test_nothing_to_cancel(self):
-        self.assertFalse(server.cancel_full_refresh(self.url))
+        self.assertEqual(server.cancel_full_refresh_api({"url": self.url})[1], 404)
         body, code = server.POST_APIS["/api/subscriptions/full-refresh/cancel"]({"url": self.url})
         self.assertEqual(code, 404)
         self.assertIn("subscriptions", body)
@@ -172,7 +172,7 @@ class StartTests(RefreshCase):
     def test_cancelled_before_it_started_it_reads_nothing(self):
         with patch.object(server, "submit_once"):
             server.start_full_refresh(self.url)
-        self.assertTrue(server.cancel_full_refresh(self.url))
+        self.assertEqual(server.cancel_full_refresh_api({"url": self.url})[1], 200)
         with patch.object(server, "read_source", side_effect=AssertionError("nothing is read")):
             server.full_refresh_subscription(self.url)
         with server.lock:

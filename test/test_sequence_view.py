@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 import server
+from .support import run_startup, temporary_data_dir
 
 
 def ep(url, season, number, **extra):
@@ -41,9 +42,11 @@ class SequenceSummaryTests(unittest.TestCase):
     def test_playlists_imported_without_names_are_imported_again(self):
         subs = {"named": {"playlists_loaded": 1, "older_loaded": 1, "youtube_playlists": [{"id": "P", "title": None}]},
                 "old": {"playlists_loaded": 1, "older_loaded": 1, "youtube_playlists": [{"id": "P", "videos": []}]}}
-        with patch.object(server, "subscriptions", subs):
-            self.assertTrue(server.migrate_playlist_titles())
-            self.assertFalse(server.migrate_playlist_titles())
+        with temporary_data_dir(), patch.object(server, "subscriptions", subs):
+            run_startup()
+            with patch.object(server, "save_json", wraps=server.save_json) as save:
+                run_startup()
+            self.assertFalse(any(call.args[0] == server.FEED_CACHE_FILE for call in save.call_args_list))
         self.assertEqual(subs["named"]["playlists_loaded"], 1)
         self.assertNotIn("playlists_loaded", subs["old"])
         self.assertEqual(subs["old"]["older_loaded"], 1)

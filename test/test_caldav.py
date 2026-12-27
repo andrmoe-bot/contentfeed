@@ -27,7 +27,7 @@ def starts(properties, now=None):
     """The calendar_start of each instance of one event with these properties (DTSTART, RRULE…)."""
     data = calendar_data("BEGIN:VEVENT\r\nUID:e\r\n" + properties + "SUMMARY:E\r\nEND:VEVENT")
     with patch.object(icalendar_parser.clock_time, "time", return_value=NOW if now is None else now):
-        return [it["calendar_start"] for it in icalendar_parser.parse_calendar_resource(data.decode(), "https://calendar.test/cal/")]
+        return [it["calendar_start"] for it in icalendar_parser.parse_calendar_items(data.decode(), "https://calendar.test/cal/")]
 
 
 def utc(*args):
@@ -43,7 +43,7 @@ class CalendarParserTests(unittest.TestCase):
     def test_unfolds_lines_and_unescapes_text(self):
         body = calendar_data("BEGIN:VEVENT\r\nUID:x\r\nDTSTART:20261117T120000Z\r\n"
                              "SUMMARY:Folded title \r\n continued\\, with\\nnewline\r\nEND:VEVENT")
-        item = icalendar_parser.parse_calendar_resource(body.decode(), "https://calendar.test/cal/")[0]
+        item = icalendar_parser.parse_calendar_items(body.decode(), "https://calendar.test/cal/")[0]
         self.assertEqual(item["title"], "Folded title continued, with\nnewline")
 
     def test_utc_all_day_named_and_floating_times(self):
@@ -62,13 +62,13 @@ class CalendarParserTests(unittest.TestCase):
             "BEGIN:VTIMEZONE\r\nTZID:Custom Plus Two\r\nBEGIN:STANDARD\r\nDTSTART:19700101T000000\r\n"
             "TZOFFSETFROM:+0200\r\nTZOFFSETTO:+0200\r\nEND:STANDARD\r\nEND:VTIMEZONE",
             event("Custom", "DTSTART;TZID=Custom Plus Two:20261117T120000\r\n"))
-        item = icalendar_parser.parse_calendar_resource(data.decode(), "https://calendar.test/cal/")[0]
+        item = icalendar_parser.parse_calendar_items(data.decode(), "https://calendar.test/cal/")[0]
         self.assertEqual(item["calendar_start"], utc(2026, 11, 17, 10))
 
     def test_duration_gives_the_end(self):
         data = calendar_data(event("Lunch", "DTSTART:20261117T110000Z\r\nDURATION:PT1H30M\r\n"),
                              todo("t", "Task", "DTSTART:20261117T080000Z\r\nDURATION:PT2H\r\n"))
-        lunch, task = icalendar_parser.parse_calendar_resource(data.decode(), "https://calendar.test/cal/")
+        lunch, task = icalendar_parser.parse_calendar_items(data.decode(), "https://calendar.test/cal/")
         self.assertEqual(lunch["deadline"], utc(2026, 11, 17, 12, 30))
         self.assertEqual(task["deadline"], utc(2026, 11, 17, 10))
 
@@ -77,7 +77,7 @@ class CalendarParserTests(unittest.TestCase):
         body = calendar_data("BEGIN:VEVENT\r\nUID:x\r\nDTSTART:20261117T120000Z\r\nSUMMARY:Middag\r\n"
                              'DESCRIPTION;ALTREP="data:text/html,Lag%20mat%3Cbr%3EPuss%20tenner":Lag mat\\nPuss tenner\r\n'
                              "END:VEVENT")
-        item = icalendar_parser.parse_calendar_resource(body.decode(), "https://calendar.test/cal/")[0]
+        item = icalendar_parser.parse_calendar_items(body.decode(), "https://calendar.test/cal/")[0]
         self.assertEqual(item["description"], "Lag mat\nPuss tenner")
 
     def test_item_urls_are_unchanged_for_floating_times(self):
@@ -85,18 +85,21 @@ class CalendarParserTests(unittest.TestCase):
         dates as UTC, as before the library."""
         data = calendar_data(todo("t", "Task", "DUE;VALUE=DATE:20261120\r\n"),
                              event("Float", "DTSTART:20261117T120000\r\n"))
-        task, event_item = icalendar_parser.parse_calendar_resource(data.decode(), "https://calendar.test/cal/")
+        task, event_item = icalendar_parser.parse_calendar_items(data.decode(), "https://calendar.test/cal/")
         self.assertTrue(task["url"].endswith(f"#item=t-{int(utc(2026, 11, 20))}"))
         self.assertTrue(event_item["url"].endswith(f"#item=event-id-{int(utc(2026, 11, 17, 12))}"))
 
     def test_calendar_reads_record_the_parser_version(self):
-        result = icalendar_parser.parse_calendar_data(calendar_data(event()), "https://c.test/a.ics")
+        url = "https://c.test/a.ics"
+        headers = Message()
+        headers["Content-Type"] = "text/calendar"
+        with patch.object(caldav, "_request", return_value=(calendar_data(event()), url, headers)):
+            result = caldav.fetch(url)
         self.assertEqual(result["parser"], icalendar_parser.PARSER_VERSION)
 
-    def test_unreadable_resource_gives_no_items_but_a_bad_file_is_an_error(self):
-        self.assertEqual(icalendar_parser.parse_calendar_resource("BEGIN:VCALENDAR\r\nnonsense", "https://c.test/"), [])
+    def test_unreadable_resource_raises_a_parse_error(self):
         with self.assertRaises(icalendar_parser.ICalendarError):
-            icalendar_parser.parse_calendar_data(b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nEND:VCALENDAR\r\n", "https://c.test/a.ics")
+            icalendar_parser.parse_calendar_items("BEGIN:VCALENDAR\r\nnonsense", "https://c.test/")
 
     def test_weekly_byday_keeps_dtstart_even_when_it_is_not_selected(self):
         # (With COUNT, recurring_ical_events counts such a start on top of COUNT rather than as its first.)
@@ -129,7 +132,7 @@ class CalendarParserTests(unittest.TestCase):
             todo("cancelled", "Cancelled", "STATUS:CANCELLED\r\n"),
             "BEGIN:VEVENT\r\nUID:cancelled-event\r\nSTATUS:CANCELLED\r\nEND:VEVENT",
         )
-        items = icalendar_parser.parse_calendar_resource(body.decode(), "https://calendar.test/cal/")
+        items = icalendar_parser.parse_calendar_items(body.decode(), "https://calendar.test/cal/")
         self.assertEqual([it["title"] for it in items], ["A, B", "Task", "No deadline"])
         self.assertIsNotNone(items[0]["deadline"])
         self.assertEqual(items[1]["calendar_kind"], "task")
@@ -139,7 +142,7 @@ class CalendarParserTests(unittest.TestCase):
     def test_task_priority_is_1_to_9_and_0_or_junk_means_none(self):
         body = calendar_data(*(todo(f"t{i}", f"T{i}", prop) for i, prop in enumerate(
             ("PRIORITY:1\r\n", "PRIORITY:9\r\n", "PRIORITY:0\r\n", "PRIORITY:high\r\n", ""))))
-        items = icalendar_parser.parse_calendar_resource(body.decode(), "https://calendar.test/cal/")
+        items = icalendar_parser.parse_calendar_items(body.decode(), "https://calendar.test/cal/")
         self.assertEqual([it["priority"] for it in items], [1, 9, None, None, None])
 
     def test_monthly_recurrence_and_exdate_have_distinct_instance_urls(self):
@@ -149,7 +152,7 @@ class CalendarParserTests(unittest.TestCase):
                              "RRULE:FREQ=MONTHLY;COUNT=4\r\n"
                              "EXDATE:20261116T120000Z\r\nSUMMARY:Monthly\r\nEND:VEVENT")
         with patch.object(icalendar_parser.clock_time, "time", return_value=NOW):
-            items = icalendar_parser.parse_calendar_resource(data.decode(), "https://calendar.test/cal/event.ics")
+            items = icalendar_parser.parse_calendar_items(data.decode(), "https://calendar.test/cal/event.ics")
         starts = [it["calendar_start"] for it in items]
         self.assertEqual(starts, [datetime(2026, 12, 16, 12, tzinfo=timezone.utc).timestamp(),
                                   datetime(2027, 1, 16, 12, tzinfo=timezone.utc).timestamp()])
@@ -162,7 +165,7 @@ class CalendarParserTests(unittest.TestCase):
                              "RRULE:FREQ=MONTHLY;COUNT=4\r\nSUMMARY:Month end\r\nEND:VEVENT")
         now = datetime(2026, 2, 15, 12, tzinfo=timezone.utc).timestamp()
         with patch.object(icalendar_parser.clock_time, "time", return_value=now):
-            items = icalendar_parser.parse_calendar_resource(data.decode(), "https://calendar.test/cal/")
+            items = icalendar_parser.parse_calendar_items(data.decode(), "https://calendar.test/cal/")
         self.assertEqual([it["calendar_start"] for it in items], [
             datetime(2026, 3, 31, 12, tzinfo=timezone.utc).timestamp(),
         ])
@@ -175,7 +178,7 @@ class CalendarParserTests(unittest.TestCase):
             "RRULE:FREQ=MONTHLY;BYDAY=-1FR;COUNT=3\r\nSUMMARY:Last Friday\r\nEND:VEVENT",
         )
         with patch.object(icalendar_parser.clock_time, "time", return_value=NOW):
-            items = icalendar_parser.parse_calendar_resource(data.decode(), "https://calendar.test/cal/")
+            items = icalendar_parser.parse_calendar_items(data.decode(), "https://calendar.test/cal/")
         by_title = {title: [it["calendar_start"] for it in items if it["title"] == title]
                     for title in ("First Monday", "Last Friday")}
         self.assertEqual(by_title["First Monday"], [
@@ -193,7 +196,7 @@ class CalendarParserTests(unittest.TestCase):
                              "RRULE:FREQ=YEARLY;COUNT=4\r\nSUMMARY:Leap day\r\nEND:VEVENT")
         now = datetime(2027, 1, 1, 12, tzinfo=timezone.utc).timestamp()
         with patch.object(icalendar_parser.clock_time, "time", return_value=now):
-            items = icalendar_parser.parse_calendar_resource(data.decode(), "https://calendar.test/cal/")
+            items = icalendar_parser.parse_calendar_items(data.decode(), "https://calendar.test/cal/")
         self.assertEqual(items, [])
 
     def test_rdate_and_multivalue_exdate_expand_and_exclude_instances(self):
@@ -201,7 +204,7 @@ class CalendarParserTests(unittest.TestCase):
                              "RDATE:20261117T120000Z,20261118T120000Z,20261119T120000Z\r\n"
                              "EXDATE:20261118T120000Z,20261119T120000Z\r\nSUMMARY:Extra dates\r\nEND:VEVENT")
         with patch.object(icalendar_parser.clock_time, "time", return_value=NOW):
-            items = icalendar_parser.parse_calendar_resource(data.decode(), "https://calendar.test/cal/")
+            items = icalendar_parser.parse_calendar_items(data.decode(), "https://calendar.test/cal/")
         self.assertEqual([it["calendar_start"] for it in items], [
             datetime(2026, 11, 15, 12, tzinfo=timezone.utc).timestamp(),
             datetime(2026, 11, 17, 12, tzinfo=timezone.utc).timestamp(),
@@ -215,7 +218,7 @@ class CalendarParserTests(unittest.TestCase):
             "DTSTART:20261123T140000Z\r\nSUMMARY:Rescheduled\r\nEND:VEVENT",
         )
         with patch.object(icalendar_parser.clock_time, "time", return_value=NOW):
-            items = icalendar_parser.parse_calendar_resource(data.decode(), "https://calendar.test/cal/")
+            items = icalendar_parser.parse_calendar_items(data.decode(), "https://calendar.test/cal/")
         starts = {it["title"]: it["calendar_start"] for it in items}
         self.assertEqual(starts["Rescheduled"], datetime(2026, 11, 23, 14, tzinfo=timezone.utc).timestamp())
         self.assertEqual(sum(it["calendar_start"] == datetime(2026, 11, 23, 12, tzinfo=timezone.utc).timestamp()
@@ -229,7 +232,7 @@ class CalendarParserTests(unittest.TestCase):
             "STATUS:CANCELLED\r\nEND:VEVENT",
         )
         with patch.object(icalendar_parser.clock_time, "time", return_value=NOW):
-            items = icalendar_parser.parse_calendar_resource(data.decode(), "https://calendar.test/cal/")
+            items = icalendar_parser.parse_calendar_items(data.decode(), "https://calendar.test/cal/")
         self.assertEqual([it["calendar_start"] for it in items], [
             datetime(2026, 11, 16, 12, tzinfo=timezone.utc).timestamp(),
             datetime(2026, 11, 30, 12, tzinfo=timezone.utc).timestamp(),
@@ -249,7 +252,7 @@ class CalendarParserTests(unittest.TestCase):
                 data = calendar_data("BEGIN:VEVENT\r\nUID:meeting\r\nDTSTART:20261116T120000Z\r\n" + rule
                                      + "\r\nSUMMARY:Weekly\r\nEND:VEVENT", override)
                 with patch.object(icalendar_parser.clock_time, "time", return_value=NOW):
-                    items = icalendar_parser.parse_calendar_resource(data.decode(), "https://calendar.test/cal/")
+                    items = icalendar_parser.parse_calendar_items(data.decode(), "https://calendar.test/cal/")
                 self.assertEqual(any(it["title"] == "Rescheduled" for it in items), kept)
                 self.assertFalse(any(it["calendar_start"] == datetime(2026, 11, 30, 12, tzinfo=timezone.utc).timestamp()
                                      for it in items))
@@ -261,14 +264,14 @@ class CalendarParserTests(unittest.TestCase):
             "BEGIN:VEVENT\r\nUID:gym\r\nRECURRENCE-ID;TZID=Europe/Oslo:20261120T180000\r\n"
             "DTSTART;TZID=Europe/Oslo:20261120T190000\r\nSUMMARY:Gym later\r\nEND:VEVENT")
         with patch.object(icalendar_parser.clock_time, "time", return_value=NOW):
-            items = icalendar_parser.parse_calendar_resource(data.decode(), "https://calendar.test/cal/")
+            items = icalendar_parser.parse_calendar_items(data.decode(), "https://calendar.test/cal/")
         self.assertIn("Gym later", [it["title"] for it in items])
 
     def test_recurring_tasks_shift_due_date_from_dtstart(self):
         data = calendar_data(todo("daily-task", "Daily task",
             "DTSTART:20261116T080000Z\r\nDUE:20261116T160000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\n"))
         with patch.object(icalendar_parser.clock_time, "time", return_value=NOW):
-            items = icalendar_parser.parse_calendar_resource(data.decode(), "https://calendar.test/cal/")
+            items = icalendar_parser.parse_calendar_items(data.decode(), "https://calendar.test/cal/")
         self.assertEqual([it["deadline"] for it in items], [
             datetime(2026, 11, 16, 16, tzinfo=timezone.utc).timestamp(),
             datetime(2026, 11, 17, 16, tzinfo=timezone.utc).timestamp(),
@@ -319,6 +322,9 @@ class CalendarFetchTests(unittest.TestCase):
             return f'''<D:multistatus xmlns:D="{caldav.DAV}" xmlns:C="{caldav.CAL}">
               <D:response><D:href>{href}</D:href><D:propstat><D:prop>
                 <C:calendar-data>{escape(data)}</C:calendar-data>
+              </D:prop></D:propstat></D:response>
+              <D:response><D:href>/user/calendar/broken.ics</D:href><D:propstat><D:prop>
+                <C:calendar-data>BEGIN:VCALENDAR&#13;&#10;nonsense</C:calendar-data>
               </D:prop></D:propstat></D:response></D:multistatus>'''.encode()
 
         responses = [

@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import ranking
 import server
-from .support import temporary_data_dir
+from .support import mock_page_jobs, temporary_data_dir
 from .test_ranking import NOW, item
 
 # These tests use a 30-minute lead time (the default is 0).
@@ -23,18 +23,24 @@ class ModeChangeTermTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ranking.check_terms(dict(ranking.DEFAULT_TERMS, event_lead_minutes=-1))
 
+    def minutes_past(self, post, stop):
+        with patch.object(server, "build_items", return_value=[dict(post)]), \
+                patch.object(server, "read_folders", return_value=([], {})), patch.object(server, "ranked_cache", {}):
+            ranked, _ = server.ranking_for("score", LEAD_30, [], "", None, stop, NOW)
+        return ranked.source[0].get("past_mode_change")
+
     def test_minutes_past_by_estimated_length(self):
         post = dict(item("post", "feed"), estimated_minutes=45)
         long_post = dict(item("long", "feed"), estimated_minutes=120)
         unknown = dict(item("unknown", "feed"))
         stop = NOW + 3600
-        self.assertIsNone(ranking.minutes_past(post, NOW, stop))  # 45 minutes fit in the hour
-        self.assertIsNone(ranking.minutes_past(dict(post, estimated_minutes=60), NOW, stop))  # exactly fits
-        self.assertEqual(ranking.minutes_past(post, NOW, NOW + 30 * 60), 15)
-        self.assertEqual(ranking.minutes_past(long_post, NOW, stop), 60)
-        self.assertEqual(ranking.minutes_past(dict(post, estimated_minutes=60.2), NOW, stop), 1)  # rounded up
-        self.assertIsNone(ranking.minutes_past(unknown, NOW, NOW + 1))  # unknown lengths get none
-        self.assertIsNone(ranking.minutes_past(long_post, NOW, None))  # no mode change, nothing to run past
+        self.assertIsNone(self.minutes_past(post, stop))  # 45 minutes fit in the hour
+        self.assertIsNone(self.minutes_past(dict(post, estimated_minutes=60), stop))  # exactly fits
+        self.assertEqual(self.minutes_past(post, NOW + 30 * 60), 15)
+        self.assertEqual(self.minutes_past(long_post, stop), 60)
+        self.assertEqual(self.minutes_past(dict(post, estimated_minutes=60.2), stop), 1)  # rounded up
+        self.assertIsNone(self.minutes_past(unknown, NOW + 1))  # unknown lengths get none
+        self.assertIsNone(self.minutes_past(long_post, None))  # no mode change, nothing to run past
 
     def test_running_past_the_mode_change_costs_points_per_minute(self):
         post = dict(item("post", "feed"), estimated_minutes=45, past_mode_change=15)
@@ -49,7 +55,7 @@ class ModeChangeTermTests(unittest.TestCase):
         event = dict(item("event", "cal"), calendar_kind="event", calendar_start=NOW + 600, estimated_minutes=60)
         task = dict(item("task", "cal"), calendar_kind="task", deadline=NOW + 600, estimated_minutes=60)
         for it in (event, task):
-            self.assertIsNone(ranking.minutes_past(it, NOW, NOW + 1))
+            self.assertIsNone(self.minutes_past(it, NOW + 1))
 
     def test_post_limit_is_a_whole_number_from_zero(self):
         self.assertEqual(ranking.DEFAULT_TERMS["post_limit"], ranking.LIMIT)  # no limit
@@ -74,7 +80,7 @@ class ModeChangeServerTests(unittest.TestCase):
         self.stack.enter_context(patch.object(server, "modes", [
             {"name": "Meeting", "when": dict.fromkeys(server.SITUATIONS, False) | {"busy": True}, "terms": ranking.TERMS},
             {"name": "Normal", "when": dict.fromkeys(server.SITUATIONS, True) | {"busy": False}, "terms": ranking.TERMS}]))
-        self.stack.enter_context(patch.object(server, "schedule", return_value=None))
+        self.stack.enter_context(mock_page_jobs())
         self.stack.enter_context(patch.object(server, "schedule_subscription", return_value=None))
         self.url = "https://example.com/feed"
         self.short = {"url": "https://example.com/short", "title": "Short",
