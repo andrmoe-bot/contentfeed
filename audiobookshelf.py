@@ -21,7 +21,6 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Callable
 from urllib.parse import quote, urlencode, urlparse
 
 import outbound
@@ -325,11 +324,8 @@ class AudiobookshelfSource(Source):
     name = "audiobookshelf"
     pages = False
 
-    def __init__(self, login_file: Callable[[], Path]):
-        self.login_file = login_file
-
     def read(self, url: str, prior: dict | None, force: bool) -> dict:
-        path = self.login_file()
+        path = self.data_path("AUDIOBOOKSHELF_FILE")
         logins, problem = read_logins(path)
         login = login_for(url, logins)
         if login is None:
@@ -337,7 +333,7 @@ class AudiobookshelfSource(Source):
         return fetch(url, login)
 
     def claims(self, url: str) -> bool:
-        logins, _ = read_logins(self.login_file())
+        logins, _ = read_logins(self.data_path("AUDIOBOOKSHELF_FILE"))
         return login_for(url, logins) is not None
 
     def saved_as(self, old: dict) -> bool:

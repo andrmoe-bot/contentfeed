@@ -9,7 +9,6 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Callable
 
 import outbound
 from feeds import FeedError
@@ -264,11 +263,8 @@ class CalDAVSource(Source):
     name = "caldav"
     pages = False
 
-    def __init__(self, login_file: Callable[[], Path]):
-        self.login_file = login_file
-
     def read(self, url: str, prior: dict | None, force: bool) -> dict:
-        path = self.login_file()
+        path = self.data_path("CALDAV_FILE")
         logins, problem = read_logins(path)
         try:
             return fetch(url, login_for(url, logins))

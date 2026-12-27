@@ -620,17 +620,22 @@ def merge_posts(old: list[dict], new: list[dict], now: float) -> list[dict]:
     return newest_first(list(merged.values()))
 
 
+def data_path(name: str) -> Path:
+    """Resolve a configured data file against the current server data directory."""
+    return globals()[name]
+
+
 # The kinds of subscription, in the order a new one's address is tried (see detect_source). A
 # subscription's kind is saved as its "source" once found.
 SOURCE_TABLE: tuple[Source, ...] = (
-    linklists.LinkListSource(lambda: LISTS_DIR),
-    nrk.NRKSource(),
-    hbomax.HBOMaxSource(),
-    jellyfin.JellyfinSource(lambda: JELLYFIN_FILE),
-    audiobookshelf.AudiobookshelfSource(lambda: AUDIOBOOKSHELF_FILE),
-    pages.PageSource(),
-    feeds.FeedSource(),
-    caldav.CalDAVSource(lambda: CALDAV_FILE),
+    linklists.LinkListSource(DATA_FILES, resolve_path=data_path),
+    nrk.NRKSource(DATA_FILES, resolve_path=data_path),
+    hbomax.HBOMaxSource(DATA_FILES, resolve_path=data_path),
+    jellyfin.JellyfinSource(DATA_FILES, resolve_path=data_path),
+    audiobookshelf.AudiobookshelfSource(DATA_FILES, resolve_path=data_path),
+    pages.PageSource(DATA_FILES, resolve_path=data_path),
+    feeds.FeedSource(DATA_FILES, resolve_path=data_path),
+    caldav.CalDAVSource(DATA_FILES, resolve_path=data_path),
 )
 SOURCE_BY_NAME = {source.name: source for source in SOURCE_TABLE}
 
