@@ -19,8 +19,8 @@ from urllib.parse import quote, urlparse
 
 from content_length import duration_minutes
 
-from feeds import MAX_FEED_BYTES, FeedError, open_url
-from source import Source, saved_urls
+from .feeds import MAX_FEED_BYTES, FeedError, open_url
+from .source import Source, saved_urls
 
 API = "https://psapi.nrk.no"
 SITE = "https://tv.nrk.no"

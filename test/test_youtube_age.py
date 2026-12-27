@@ -1,6 +1,6 @@
 import unittest
 
-import feeds
+from subscription_sources import feeds
 import ranking
 from .test_ranking import item
 

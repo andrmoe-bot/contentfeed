@@ -11,9 +11,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import outbound
-from feeds import FeedError
+from .feeds import FeedError
 from icalendar_parser import ICalendarError, calendar_result, parse_calendar_data, parse_calendar_resource
-from source import Source
+from .source import Source
 
 USER_AGENT = outbound.USER_AGENT
 TIMEOUT = 10
@@ -264,7 +264,7 @@ class CalDAVSource(Source):
     pages = False
 
     def read(self, url: str, prior: dict | None, force: bool) -> dict:
-        path = self.data_path("CALDAV_FILE")
+        path = self.data_files["CALDAV_FILE"]
         logins, problem = read_logins(path)
         try:
             return fetch(url, login_for(url, logins))

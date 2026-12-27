@@ -7,8 +7,9 @@ import content_length
 import server
 
 from content_length import duration_minutes, page_minutes, youtube_minutes
-from feeds import MetaParser, parse
+from subscription_sources.feeds import MetaParser, parse
 import ranking
+from .support import temporary_data_dir
 from .test_ranking import item, NOW
 
 
@@ -81,7 +82,7 @@ class ContentLengthTests(unittest.TestCase):
     def test_watch_page_continues_after_date_to_find_runtime(self):
         import io
         from unittest.mock import patch
-        import feeds
+        from subscription_sources import feeds
         body = b'<meta itemprop="datePublished" content="2020-01-01">'
         body += b' ' * 256000 + b'{"lengthSeconds":"120"}'
         with patch.object(feeds, 'open_url', return_value=io.BytesIO(body)):
@@ -175,7 +176,7 @@ class SummaryLengthMigrationTests(unittest.TestCase):
                  {"url": "c", "youtube": "y", "estimated_minutes": 1}, {"url": "d", "audio": "d.mp3", "estimated_minutes": 1}]
         subs = {"https://nasa.example/feed": {"source": "feed", "items": posts},
                 "https://site.example/": {"source": "page", "items": [{"url": "e", "estimated_minutes": 1}]}}
-        with mock.patch.object(server, "subscriptions", subs):
+        with temporary_data_dir(), mock.patch.object(server, "subscriptions", subs):
             self.assertTrue(server.migrate_summary_lengths())
             self.assertFalse(server.migrate_summary_lengths())
         self.assertEqual([p.get("estimated_minutes") for p in posts], [None, 7, 1, 1])

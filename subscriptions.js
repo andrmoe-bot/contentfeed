@@ -201,7 +201,7 @@ document.getElementById("add").addEventListener("submit", async (e) => {
   load();
 });
 
-// Subscribe to files of links, one at a time, each kept under its own name (see linklists.py).
+// Subscribe to files of links, one at a time, each kept under its own name (see subscription_sources/linklists.py).
 const uploadInput = document.getElementById("upload-file");
 document.getElementById("upload").addEventListener("click", () => uploadInput.click());
 uploadInput.addEventListener("change", async () => {

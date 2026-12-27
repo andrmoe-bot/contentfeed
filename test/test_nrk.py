@@ -1,6 +1,6 @@
 import unittest
 
-import nrk
+from subscription_sources import nrk
 
 
 class NrkSeasonTests(unittest.TestCase):

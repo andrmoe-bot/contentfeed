@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 import outbound
 
 from content_length import duration_minutes, reading_minutes, youtube_minutes
-from source import Source
+from .source import Source
 
 USER_AGENT = outbound.USER_AGENT
 FETCH_TIMEOUT = 10

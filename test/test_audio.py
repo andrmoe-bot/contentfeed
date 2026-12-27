@@ -6,10 +6,9 @@ import io
 from email.message import Message
 
 import content_length
-import feeds
-import pages
 import ranking
 import server
+from subscription_sources import feeds, pages
 from . import test_content_length
 
 

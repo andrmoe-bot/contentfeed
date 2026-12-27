@@ -2,7 +2,7 @@ import hashlib
 import unittest
 from unittest.mock import patch
 
-import jellyfin
+from subscription_sources import jellyfin
 import server
 
 

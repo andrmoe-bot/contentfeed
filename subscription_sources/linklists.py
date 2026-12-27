@@ -18,8 +18,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-from feeds import FeedError, parse, youtube_id
-from source import Source
+from .feeds import FeedError, parse, youtube_id
+from .source import Source
 
 PREFIX = "list:"
 MAX_BYTES = 16_000_000
@@ -95,7 +95,7 @@ class LinkListSource(Source):
     name = "list"
 
     def read(self, url: str, prior: dict | None, force: bool) -> dict:
-        return fetch(self.data_path("LISTS_DIR") / name_of(url))
+        return fetch(self.data_files["LISTS_DIR"] / name_of(url))
 
     def claims(self, url: str) -> bool:
         return bool(name_of(url))
