@@ -94,6 +94,7 @@ def _release(host: str, outcome: Literal["answered", "failed", "neither"], *,
         if outcome == "failed":
             state["failures"] += 1
             failures = state["failures"]
+            # The wait after this many failures in a row: BACKOFF_BASE, doubling each time, up to BACKOFF_MAX.
             backoff = min(BACKOFF_MAX, BACKOFF_BASE * 2 ** min(failures - 1, 30))
             wait = max(wait, backoff, retry_after)
             suffix = "th" if 10 <= failures % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(failures % 10, "th")

@@ -73,6 +73,7 @@ def post(series: str, season: str, episode: dict[str, Any], number: list[int] | 
     titles = episode.get("titles") or {}
     published = parse_date(episode.get("releaseDateOnDemand") or episode.get("usageRights", {}).get("from", {}).get("date"))
     name = titles.get("title") or episode["prfId"]
+    # A day such as "I går" is replaced by its date, so the title stays right.
     if published:
         name = RELATIVE_DAY.sub(f"{published.day}. {MONTHS[published.month - 1]}", name)
     p = {

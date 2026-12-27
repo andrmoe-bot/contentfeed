@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 import server
 
 
-REAL_SUBMIT = server.submit_once
+REAL_SUBMIT = server.submit_once  # Tests that run fetches use the real queue.
 
 
 @contextmanager

@@ -262,6 +262,7 @@ def posts(server: str, book: dict[str, Any], series_id: str | None = None) -> li
     book_title = f"#{place['sequence']} · {title}" if place and place.get("sequence") else title
     files = tracks(book)
     date, approximate = published(book)
+    # A description without its HTML.
     description = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", meta.get("description") or ""))).strip()
     out = []
     for i, c in enumerate(chapters(book, files)):

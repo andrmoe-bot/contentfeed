@@ -213,6 +213,7 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
     watch_page = feeds.watch_page_defaults(url)
     item.update(watch_page)
     try:
+        # Request just the header of a URL that points to an audio file.
         headers = {"Range": f"bytes=0-{pages.AUDIO_HEAD_BYTES - 1}"} if feeds.is_audio_url(url) else None
         with feeds.open_url(url, "text/html,*/*", headers) as resp:
             ctype = resp.headers.get_content_type()
@@ -231,6 +232,7 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
                 # A page with a video file but no length for it, such as stortinget.no's archive, gives
                 # the file's own length, not the time to read the page's text.
                 video_file = pages.page_video_file(parser, final_url) if not watch_page else None
+                # On NRK TV, the player determines the runtime.
                 video = bool(watch_page) or urlparse(url).netloc.removeprefix("www.") == "tv.nrk.no"
                 # A podcast episode's page, the only place left to find its audio once it has dropped off
                 # its feed, gives the audio's length too, never the time to read its show notes.
@@ -830,6 +832,7 @@ def full_refresh_status(url: str) -> dict[str, Any] | None:
     if run is None:
         return None
     batch = run["batch"]
+    # Dropped jobs aren't done. Call with lock held.
     done = sum(k not in pending and k not in batch.dropped for k in batch.keys)
     return {"phase": run["phase"], "started": run["started"], "finished": run.get("finished"),
             "done": done, "total": len(batch.keys), "summary": run.get("summary"), "error": run.get("error"),
@@ -2182,6 +2185,7 @@ def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict[str, Any] | None
         mode = active_mode(events, now, choice)
         # With no mode on, the main feed is empty; other pages rank with the default settings.
         preview = (mode["name"], terms) if terms and mode["name"] else None
+        # The terms in effect in a mode: its own. With no such mode, the defaults.
         terms = terms or {**ranking.DEFAULT_TERMS, **(mode_terms(mode["name"]) or {})}
         if preview and mode["source"] != "none":
             # A previewed lead time can move the next mode change, such as by opening a gap between
@@ -2513,6 +2517,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _relay(self, m: re.Match[str], query: str) -> None:
         """Pass on a Jellyfin video, playlist or segment, with byte ranges so the player can seek."""
+        # (server, login) if the item is a post in the feed on the server with that key.
         target = next(((server, login) for _, server, login in jellyfin_posts(m.group(1), m.group(3))), None)
         if target is None:
             return self._not_found()
@@ -2558,6 +2563,7 @@ class Handler(BaseHTTPRequestHandler):
     def _page(self, name: str) -> None:
         body = (ROOT / name).read_bytes()
         if name.endswith(".html"):
+            # The version shown in the page footer.
             version = VERSION + (f" ({COMMIT})" if COMMIT else "")
             body = body.replace(b"{{VERSION}}", version.encode("ascii"))
         self._send(200, body, CONTENT_TYPES[Path(name).suffix])

@@ -282,6 +282,7 @@ function showChanged() {
       && [s.key, s.extra?.key].some((k) => k && draft[k] !== defaults[k])).length;
     groupEls[group.id].count.textContent = n ? `${n} changed` : "";
   }
+  // Update the tag dots when the points change.
   if (typeof labelDot === "function") {
     for (const dot of document.querySelectorAll(".dot")) labelDot(dot);
   }

@@ -578,7 +578,7 @@ def title_sequence(posts: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         near = sorted(range(max(0, i - SEQUENCE_NEAR), min(len(posts), i + SEQUENCE_NEAR + 1)), key=lambda j: abs(j - i))
         for j in near:
             before, after = numbers[j], numbers[i]
-            # Consecutive titles differ in exactly one number, which increases by one.
+            # Whether numbers after come right after before: all the same but one, which is 1 higher.
             if (len(before) == len(after) and sum(a != b for a, b in zip(before, after)) == 1
                     and sum(after) == sum(before) + 1):
                 out[p["url"]] = posts[j]
