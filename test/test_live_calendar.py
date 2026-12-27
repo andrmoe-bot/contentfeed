@@ -8,7 +8,7 @@ from unittest.mock import patch
 from subscription_sources import caldav
 import ranking
 import server
-from .support import mock_page_jobs, temporary_data_dir
+from .support import mock_page_jobs, run_startup, temporary_data_dir
 
 CAL = "https://radicale.example/me/home/"
 
@@ -116,7 +116,7 @@ class LiveCalendarTests(unittest.TestCase):
         current = "https://radicale.example/me/work/"
         server.subscriptions[current] = {"title": "Work", "source": "caldav", "items": [], "events": [],
                                          "parser": server.icalendar_parser.PARSER_VERSION}
-        self.assertEqual(server.reread_outdated_calendars(), 1)  # CAL was read before parser versions
+        run_startup()  # CAL was read before parser versions
         server.schedule_subscription.assert_called_once_with(CAL, force=True)
 
     def test_requests_within_the_gap_reuse_the_check(self):

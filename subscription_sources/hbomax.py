@@ -150,16 +150,6 @@ def read_page(url: str) -> tuple[str, bytes]:
         return response.geturl(), response.read(MAX_WATCH_PAGE_BYTES + 1)
 
 
-def read_show_page(url: str) -> tuple[str, bytes]:
-    try:
-        return read_page(url)
-    except urllib.error.HTTPError as error:
-        path = urlparse(url).path
-        if error.code != 404 or not path.lower().startswith(("/show/", "/series/")):
-            raise
-        return read_page(f"{SITE}/no/en{path}")
-
-
 def fetch(url: str) -> dict[str, Any]:
     sid = show_id(url)
     if movie_id(url):
@@ -170,7 +160,14 @@ def fetch(url: str) -> dict[str, Any]:
             raise FeedError(f"HBO Max {route} pages aren't individual shows or movies; subscribe to a show or movie page")
         raise FeedError("HBO Max page isn't an individual show or movie")
     try:
-        final_url, body = read_show_page(url)
+        try:
+            final_url, body = read_page(url)
+        except urllib.error.HTTPError as error:
+            # A bare show or series link may need the Norwegian site path with English selected.
+            path = urlparse(url).path
+            if error.code != 404 or not path.lower().startswith(("/show/", "/series/")):
+                raise
+            final_url, body = read_page(f"{SITE}/no/en{path}")
         if len(body) > MAX_WATCH_PAGE_BYTES:
             raise FeedError("HBO Max's show page is too large to read")
         show, items = catalog(body, final_url)

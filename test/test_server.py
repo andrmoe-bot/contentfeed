@@ -52,7 +52,7 @@ class ServerCase(unittest.TestCase):
 
     def fetched_long_ago(self, *posts):
         """Mark posts' pages as read long ago, so the ones missing details are due to be fetched again
-        (see server.enrichment_key)."""
+        (see server.enrich_posts)."""
         for post in posts:
             server.cache[post["url"]] = {"url": post["url"], "fetched": 1, "length_version": 1, "media": None}
         return list(posts)

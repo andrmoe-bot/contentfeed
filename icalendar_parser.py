@@ -86,7 +86,17 @@ def _instances(master: Component, overrides: list[Component],
     now = clock_time.time()
     lower = datetime.fromtimestamp(now - WINDOW_BEFORE, timezone.utc)
     upper = datetime.fromtimestamp(now + WINDOW_AFTER, timezone.utc)
-    valid = [o for o in overrides if _is_instance(master, _value(o, "RECURRENCE-ID"), extras)]
+    valid = []
+    for override in overrides:
+        # Keep an edit only if the master still has an instance at its recurrence ID.
+        recurrence = _value(override, "RECURRENCE-ID")
+        if recurrence is None:
+            continue
+        query = recurring_ical_events.of(_series([master], extras), components=[master.name])
+        target = _timestamp(recurrence)
+        if any(_timestamp(_value(i, "RECURRENCE-ID")) == target
+               for i in query.between(recurrence - ONE_SECOND, recurrence + ONE_SECOND)):
+            valid.append(override)
     for edit in valid:
         if edit.get("DTSTART") is None and edit.get("DUE") is None:
             # Such as a cancelled instance written as just its RECURRENCE-ID: it's at the time it replaces.
@@ -100,16 +110,6 @@ def _instances(master: Component, overrides: list[Component],
             instances = [i for i in query.between(start, start + ONE_SECOND)
                          if _value(i, "RECURRENCE-ID") == start]
     return instances
-
-
-def _is_instance(master: Component, recurrence: date | datetime | None, extras: list[tuple[str, Any]]) -> bool:
-    """Whether the repeating master still has an instance at recurrence."""
-    if recurrence is None:
-        return False
-    query = recurring_ical_events.of(_series([master], extras), components=[master.name])
-    target = _timestamp(recurrence)
-    return any(_timestamp(_value(i, "RECURRENCE-ID")) == target
-               for i in query.between(recurrence - ONE_SECOND, recurrence + ONE_SECOND))
 
 
 def _post(component: Component, source: Component, resource_url: str) -> CalendarPost | None:

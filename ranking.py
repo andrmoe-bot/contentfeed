@@ -25,7 +25,7 @@ Each item has its page metadata (url, title, description, domain, ...) plus thes
     sequence_ids   for a post: the ids of the sequences it's part of within its subscription (see sequences.py),
                  empty if none
     past_mode_change  whole minutes its estimated length would run past the next mode change (see
-                 minutes_past), or None when it fits, its length is unknown or the mode isn't set to change
+                 server.ranking_for), or None when it fits, its length is unknown or the mode isn't set to change
 
 rank() adds one more, "similar": the item you opened recently that this one is most like, plus
 "total" and "matches", the summed strength and count of every recent match (see similarity), or
@@ -194,20 +194,6 @@ def valid_minutes(value: object) -> TypeGuard[float]:
     """Only positive, finite numeric estimates can contribute to length similarity."""
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
             and math.isfinite(value) and value > 0)
-
-
-def minutes_past(item: dict[str, Any], now: float, at: float | None) -> int | None:
-    """How many whole minutes the item would run past a time, such as the next mode change, if started
-    now (rounded up, so any overrun counts), or None when it can be finished before then or at is
-    None. Tasks aren't watched, and items without an estimated length can't be ruled out, so they
-    always fit."""
-    if at is None or item.get("calendar_kind"):
-        return None
-    minutes = item.get("estimated_minutes")
-    if not valid_minutes(minutes):
-        return None
-    over = math.ceil((now + minutes * 60 - at) / 60)
-    return over if over > 0 else None
 
 
 class SimilarityMetric:

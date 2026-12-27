@@ -264,17 +264,6 @@ def posts(server: str, book: dict[str, Any], series_id: str | None = None) -> li
     return out
 
 
-def books(server: str, login: dict[str, Any], library: str, series_id: str) -> list[dict[str, Any]]:
-    """Every book in the series, with its chapters and audio files."""
-    found = get(server, login, f"/api/libraries/{quote(library)}/items?" + urlencode({
-        "filter": "series." + base64.b64encode(series_id.encode()).decode(), "sort": "sequence", "limit": MAX_BOOKS}))
-    ids = [b["id"] for b in found.get("results", [])]
-    if not ids:
-        return []
-    items: list[dict[str, Any]] = get(server, login, "/api/items/batch/get", {"libraryItemIds": ids}).get("libraryItems", [])
-    return items
-
-
 def fetch(url: str, login: dict[str, Any]) -> dict[str, Any]:
     """The chapters of the book, or of every book in the series, url is the page of, like feeds.fetch()."""
     target = parse(url)
@@ -288,7 +277,11 @@ def fetch(url: str, login: dict[str, Any]) -> dict[str, Any]:
         else:
             if library is None or series_id is None:
                 raise FeedError(f"Audiobookshelf URL has no series ID: {url}")
-            found = books(server, login, library, series_id)
+            # Read the series in sequence order, then fetch each book's chapters and audio files in one batch.
+            listing = get(server, login, f"/api/libraries/{quote(library)}/items?" + urlencode({
+                "filter": "series." + base64.b64encode(series_id.encode()).decode(), "sort": "sequence", "limit": MAX_BOOKS}))
+            ids = [b["id"] for b in listing.get("results", [])]
+            found = get(server, login, "/api/items/batch/get", {"libraryItemIds": ids}).get("libraryItems", []) if ids else []
             name = next((s.get("name") for b in found for s in b.get("media", {}).get("metadata", {}).get("series") or []
                          if s.get("id") == series_id and s.get("name")), "Series")
     except urllib.error.HTTPError as e:

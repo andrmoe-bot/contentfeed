@@ -162,7 +162,7 @@ class ModeTests(ServerTestCase):
         self.assertEqual(server.settings()["modes"], [{"name": "Normal", "when": {"busy": False, "not_busy": False, "free_time": True},
                                                         "terms": OWN}])
         self.assertEqual(server.feed("score")["mode"]["name"], "Normal")
-        self.assertIsNone(server.remove_mode("Normal"))
+        self.assertEqual(server.modes_api({"remove": "Normal"})[1], 200)
         self.assertEqual(server.modes, [])
         self.assertIsNone(server.add_mode("Normal"))  # an ordinary name
 
@@ -257,9 +257,10 @@ class ModeTests(ServerTestCase):
         server.load_settings()
         self.assertEqual(server.mode_terms("Work")["task_bonus"], 100)
         self.assertEqual(server.find_mode("Work")["when"], {"busy": False, "not_busy": False, "free_time": True})
-        self.assertIsNone(server.remove_mode("work"))
+        self.assertEqual(server.modes_api({"remove": "work"})[1], 200)
         self.assertEqual(server.modes, [])
-        self.assertEqual(server.remove_mode("Work"), "there's no mode called Work")
+        body, code = server.modes_api({"remove": "Work"})
+        self.assertEqual((body["error"], code), ("there's no mode called Work", 400))
 
     def test_saved_modes_get_new_terms_and_bad_ones_are_dropped(self):
         terms = {k: v for k, v in ranking.DEFAULT_TERMS.items() if k != "post_limit"}
@@ -315,7 +316,7 @@ class ModeTests(ServerTestCase):
         server.add_mode("Play")
         body, code = server.modes_api({"move": "Play", "to": 0})
         self.assertEqual((code, [m["name"] for m in body["modes"]]), (200, ["Play", "Work"]))
-        server.remove_mode("Play")
+        server.modes_api({"remove": "Play"})
         body, code = server.modes_api({"remove": "Work"})
         self.assertEqual((code, body["modes"]), (200, []))
         self.assertEqual(server.modes_api({})[1], 400)

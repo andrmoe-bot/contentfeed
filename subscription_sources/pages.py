@@ -257,18 +257,6 @@ def json_ld_audio(blocks: list[str]) -> str | None:
     return None
 
 
-def page_audio_file(parser: MetaParser, page_url: str) -> str | None:
-    """The address of the audio file a page plays: its og:audio, its <audio>'s, or its JSON-LD's (see
-    json_ld_audio)."""
-    m = parser.meta
-    for found in (m.get("og:audio:secure_url") or m.get("og:audio:url") or m.get("og:audio"), parser.audio,
-                  json_ld_audio(parser.json_ld)):
-        url = urljoin(page_url, found) if found and not found.startswith("blob:") else ""
-        if urlparse(url).scheme in ("http", "https"):
-            return url
-    return None
-
-
 def audio_file_minutes(url: str) -> float | None:
     """An audio file's length from its header, read in a few small ranges rather than downloaded: an MP3's
     (see mp3_minutes) or an M4A's (see mp4_minutes). None if it's neither, or can't be read."""
@@ -467,18 +455,6 @@ def without_shared(items: list[dict[str, Any]]) -> None:
             it["description"] = ""
 
 
-def without_site_name(items: list[dict[str, Any]]) -> None:
-    """Remove the site's name from the end of titles, as in "Some post | Example": the og:site_name, or
-    an ending that all the posts' titles share."""
-    endings = [TITLE_SUFFIX.search(it["title"]) for it in items]
-    suffixes = {e.group() for e in endings if e}
-    shared = suffixes.pop() if len(items) >= MIN_POSTS and len(suffixes) == 1 and all(endings) else None
-    for it, ending in zip(items, endings):
-        name = it.pop("site_name", None)
-        if ending and (ending.group() == shared or (name and ending.group().split(None, 1)[-1].strip() == name.strip())):
-            it["title"] = it["title"][:ending.start()]
-
-
 def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:
     """The posts on a page without a feed, like feeds.fetch(). Only posts not in known (urls the feed
     already has) are read from their own pages; the others are left out, and the feed keeps them."""
@@ -512,7 +488,14 @@ def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:
         items = list(pool.map(read_post, new))
     read = [it for it in items if not it.get("audio")]
     without_shared(read)
-    without_site_name(read)
+    # Strip the site's name from titles using og:site_name or a suffix all the titles share.
+    endings = [TITLE_SUFFIX.search(it["title"]) for it in read]
+    suffixes = {e.group() for e in endings if e}
+    shared = suffixes.pop() if len(read) >= MIN_POSTS and len(suffixes) == 1 and all(endings) else None
+    for it, ending in zip(read, endings):
+        name = it.pop("site_name", None)
+        if ending and (ending.group() == shared or (name and ending.group().split(None, 1)[-1].strip() == name.strip())):
+            it["title"] = it["title"][:ending.start()]
     title = html_to_text(meta.title.strip() or meta.meta.get("og:site_name") or "")[0]
     return {
         "title": title or site(final_url),

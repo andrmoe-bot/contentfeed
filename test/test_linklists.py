@@ -114,7 +114,9 @@ class UploadTests(ServerCase):
         self.assertEqual([(t["type"], t["count"]) for t in status["media_types"]], [(None, 1)])
         result = server.feed("score", subscription_url=url)
         self.assertEqual([p["url"] for p in result["incomplete"]], [nb_url])
-        self.assertEqual(server.details_job({"url": nb_url, "estimated_minutes": 13, "published": 1}, server.cache), (nb_url, 0))
+        with patch.object(server, "schedule_details") as schedule:
+            server.enrich_posts([{"url": nb_url, "estimated_minutes": 13, "published": 1}])
+        schedule.assert_called_once_with(nb_url, force=True)
         self.assertNotIn(nb_url, [p["url"] for p in server.feed("score")["items"]])  # not in the main feed meanwhile
 
         server.cache[nb_url] = {"url": nb_url, "media": "audio", "fetched": 2, "length_version": 1}

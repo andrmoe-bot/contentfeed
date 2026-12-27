@@ -24,7 +24,7 @@ import threading
 import tempfile
 import urllib.error
 import time
-from collections.abc import Callable, Iterable, Set
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -200,8 +200,12 @@ def set_data_dir(path: Path) -> None:
 
 def fetch_metadata(url: str) -> dict[str, Any]:
     item: dict[str, Any] = {"url": url, "domain": urlparse(url).netloc.removeprefix("www."), "fetched": time.time(), "length_version": 1}
-    if (details := nb.fetch_metadata(url)) is not None:
-        item.update(details)
+    # NB item URLs get their details through the National Library API.
+    if nb.item_id(url):
+        try:
+            item.update(nb.details(url), icon="https://www.nb.no/favicon.ico")
+        except Exception as e:
+            item["error"] = str(e)[:200]
     else:
         fetch_page_metadata(url, item)
     item["title"] = (item.get("title") or url)[:300]
@@ -243,7 +247,15 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
                 video = bool(video_id) or urlparse(url).netloc.removeprefix("www.") == "tv.nrk.no"
                 # A podcast episode's page, the only place left to find its audio once it has dropped off
                 # its feed, gives the audio's length too, never the time to read its show notes.
-                audio_file = pages.page_audio_file(parser, final_url) if not (video or video_file) else None
+                audio_file = None
+                if not (video or video_file):
+                    # Look for a playable URL in Open Graph metadata, an audio tag or JSON-LD.
+                    for found in (m.get("og:audio:secure_url") or m.get("og:audio:url") or m.get("og:audio"),
+                                  parser.audio, pages.json_ld_audio(parser.json_ld)):
+                        candidate = urljoin(final_url, found) if found and not found.startswith("blob:") else ""
+                        if urlparse(candidate).scheme in ("http", "https"):
+                            audio_file = candidate
+                            break
                 item["estimated_minutes"] = minutes or page_minutes(
                     parser, video=video or bool(video_file) or bool(audio_file))
                 # If the file's length can't be read either, the length stays empty rather than the time to
@@ -606,16 +618,6 @@ def known_source(url: str, old: dict[str, Any]) -> str | None:
     return None
 
 
-def fetch_source(source: str, url: str, old: dict[str, Any], force: bool) -> tuple[str, dict[str, Any] | None]:
-    """(source, posts) from a known source; posts are None when it's unchanged since last time."""
-    try:
-        return source, SOURCE_BY_NAME[source].read(url, old, force)
-    except feeds.NoFeed:
-        if source != "feed":
-            raise
-        return "page", SOURCE_BY_NAME["page"].read(url, None, force)  # the feed is gone, so read the page
-
-
 def read_initial(source: Source, url: str) -> dict[str, Any]:
     initial = source.read(url, None, True)
     if initial is None:
@@ -670,7 +672,15 @@ def read_source(url: str, prior: dict[str, Any] | None, force: bool) -> tuple[st
     """(source, posts) of a subscription: from the kind it's known to be, with what was saved about it
     (prior), or, with no prior, found again and read from scratch (see detect_source)."""
     source = known_source(url, prior) if prior is not None else None
-    return fetch_source(source, url, prior, force) if source and prior is not None else detect_source(url)
+    if not source or prior is None:
+        return detect_source(url)
+    try:
+        return source, SOURCE_BY_NAME[source].read(url, prior, force)
+    except feeds.NoFeed:
+        if source != "feed":
+            raise
+        # The feed is gone, so read the page itself.
+        return "page", SOURCE_BY_NAME["page"].read(url, None, force)
 
 
 # A subscription's saved fields that the feed shows or ranks by (see build_items, resolve
@@ -1011,15 +1021,6 @@ def insert_line(lines: list[str], line: str, folder: str | None) -> None:
     lines.insert(at, line)
 
 
-def known_urls() -> set[str]:
-    urls: set[str] = set()
-    subs = read_entries()
-    with lock:
-        for sub_url in subs:
-            urls.update(post["url"] for post in subscriptions.get(sub_url, {}).get("items", []))
-    return urls
-
-
 # Full refreshes of subscriptions, by their url, while under way and after (until the next one or a restart):
 # {"started", "phase": "feed", "details" or "done", "keys": the details' fetches, "before": each post's
 # details before, "summary" once done (see refresh_summary)}.
@@ -1146,8 +1147,10 @@ def unsubscribe(url: str) -> bool:
         return False
     if linklists.name_of(url):  # the uploaded file goes with it; upload it again to subscribe again
         list_file(url).unlink(missing_ok=True)
-    elsewhere = known_urls()  # feeds.txt no longer has url
+    # Posts also listed by another subscription keep their state. feeds.txt no longer has this URL.
+    remaining = read_entries()
     with lock:
+        elsewhere = {post["url"] for sub_url in remaining for post in subscriptions.get(sub_url, {}).get("items", [])}
         daily_limit.get("allowance", {}).pop(url, None)
         if daily_limit.get("paused"):  # its change no longer waits for you
             daily_limit["paused"]["subscriptions"].pop(url, None)
@@ -1183,18 +1186,6 @@ def remove_folder(name: str) -> str | None:
         lines[at:at] = moved
         return None
     return write_feeds(change)
-
-
-def cancel_full_refresh(url: str) -> bool:
-    """Stop a subscription's full refresh: it queues no more fetches and drops those still waiting in
-    the site queues. Fetches already done stay done, and its summary says what changed until then.
-    False if none is under way."""
-    with lock:
-        run = full_refreshes.get(url)
-        if run is None or run["phase"] == "done":
-            return False
-    run["batch"].cancel()
-    return True
 
 
 def poll_subscriptions() -> None:
@@ -1509,17 +1500,6 @@ def mode_data(mode: dict[str, Any]) -> dict[str, Any]:
     return {"name": mode["name"], "when": dict(mode["when"]), "terms": dict(mode["terms"])}
 
 
-def set_not_next_up(url: str) -> bool:
-    """Stop url being next up, until you open another post that makes it next up again. Opening it
-    doesn't change this. Only for items in the feed."""
-    if not is_known(url):
-        return False
-    with lock:
-        not_next_up[url] = time.time()
-    save_state()
-    return True
-
-
 def tag_rule(body: dict[str, Any]) -> dict[str, Any] | str:
     """The rule {"field", "op", "value"} in a request, checked (see TAG_RULE_FIELDS), or what's wrong with it."""
     field, op, value = body.get("field"), body.get("op"), body.get("value")
@@ -1558,24 +1538,23 @@ def begins(event: dict[str, Any]) -> float:
     return start
 
 
-def event_lead(event: dict[str, Any], preview: tuple[str, dict[str, Any]] | None = None) -> float:
-    """An event's lead time, in seconds: that of the first mode in the list on during events of its
-    kind, busy or free (not busy), which the event turns on; 0 if no mode is. With preview, (a mode's
-    name, terms to use for it instead of its own), such as while you move a slider. Call with lock held."""
-    situation = "not_busy" if event.get("free") else "busy"
-    mode = next((m for m in modes if m["when"][situation]), None)
-    if mode is None:
-        return 0
-    terms = preview[1] if preview and preview[0] == mode["name"] else mode["terms"]
-    minutes: float = terms.get("event_lead_minutes", ranking.DEFAULT_TERMS["event_lead_minutes"])
-    return minutes * 60
-
-
 def with_leads(events: list[dict[str, Any]], preview: tuple[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    """The events, with each timed one (see is_timed) beginning its lead time early (see event_lead):
-    a copy with "begins", its start minus the lead. The mode it turns on is on from then, and free
-    time ends then. Call with lock held."""
-    return [dict(e, begins=e["calendar_start"] - event_lead(e, preview)) if is_timed(e) else e for e in events]
+    """The events, with each timed one (see is_timed) beginning its lead time early.
+    The mode it turns on is on from then, and free time ends then. Call with lock held."""
+    result = []
+    for event in events:
+        if not is_timed(event):
+            result.append(event)
+            continue
+        # Use the first mode for busy or free events, with preview terms when that mode is being edited.
+        situation = "not_busy" if event.get("free") else "busy"
+        mode = next((m for m in modes if m["when"][situation]), None)
+        minutes: float = 0
+        if mode is not None:
+            terms = preview[1] if preview and preview[0] == mode["name"] else mode["terms"]
+            minutes = terms.get("event_lead_minutes", ranking.DEFAULT_TERMS["event_lead_minutes"])
+        result.append(dict(event, begins=event["calendar_start"] - minutes * 60))
+    return result
 
 
 def situation_event(events: list[dict[str, Any]], now: float, situation: str) -> dict[str, Any] | None:
@@ -1638,23 +1617,10 @@ def next_mode_change(events: list[dict[str, Any]], now: float, name: str | None,
     return None, None
 
 
-def mode_trigger(events: list[dict[str, Any]], now: float, situation: str | None) -> dict[str, Any] | None:
-    """What turned the calendar's mode on, for the status line to show: the event behind the situation
-    (see situation_event) with its calendar's name, title, start, end, description and link; for free
-    time, the event that ends it, or None. Call with lock held."""
-    event = situation_event(events, now, situation) if situation else None
-    if event is None:
-        return None
-    calendar = next((sub.get("title") or url for url, sub in subscriptions.items()
-                     if any(e.get("url") == event.get("url") for e in sub.get("events", []))), None)
-    return {**{k: event.get(k) for k in ("url", "title", "description", "calendar_start", "deadline")},
-            "calendar": calendar}
-
-
 def active_mode(events: list[dict[str, Any]], now: float, choice: tuple[str, float] | None = None) -> dict[str, Any]:
     """The mode in effect: {"name", "source", "situation", "event", "trigger", "until", "next",
     "calendar", "since"}. The calendar turns modes on (see calendar_mode): "source" is "calendar", with
-    the situation, the event's title, if any, and the event in full as trigger (see mode_trigger); or,
+    the situation, the event's title, if any, and the event in full as trigger; or,
     when it turns none on, "none" ("name": None), and the feed is empty. A page can choose a mode
     instead (choice: its name and when it was chosen; see mode_choice), which is on ("source":
     "chosen", with since) until the calendar next changes the mode after that; then the calendar's is
@@ -1677,8 +1643,16 @@ def active_mode(events: list[dict[str, Any]], now: float, choice: tuple[str, flo
         if holds:
             return {"name": chosen["name"], "source": "chosen", "situation": None, "event": None, "trigger": None,
                     "until": until, "next": following, "calendar": name, "since": since}
+    # The status line shows the event behind the mode, or the event that ends free time.
+    event = situation_event(events, now, situation) if situation else None
+    trigger = None
+    if event is not None:
+        calendar = next((sub.get("title") or url for url, sub in subscriptions.items()
+                         if any(e.get("url") == event.get("url") for e in sub.get("events", []))), None)
+        trigger = {**{k: event.get(k) for k in ("url", "title", "description", "calendar_start", "deadline")},
+                   "calendar": calendar}
     return {"name": name, "source": "calendar" if mode else "none", "situation": situation,
-            "event": on[0] if on else None, "trigger": mode_trigger(events, now, situation),
+            "event": on[0] if on else None, "trigger": trigger,
             "until": until, "next": following, "calendar": name, "since": None}
 
 
@@ -1785,17 +1759,6 @@ def complete_terms(terms: dict[str, Any]) -> dict[str, Any]:
     defaults, or have ones that no longer exist, which are dropped. ValueError if a value is wrong."""
     terms = {k: v for k, v in ranking.migrate_sequence_terms(terms).items() if k in ranking.DEFAULT_TERMS}
     return ranking.check_terms({**ranking.DEFAULT_TERMS, **terms})
-
-
-def remove_mode(name: object) -> str | None:
-    """Remove a mode and its settings. Pages that had chosen it follow the calendar again."""
-    with lock:
-        mode = find_mode(name) if isinstance(name, str) else None
-        if mode is None:
-            return f"there's no mode called {name}"
-        modes.remove(mode)
-    write_settings()
-    return None
 
 
 def set_mode_when(name: object, when: object) -> str | None:
@@ -1931,16 +1894,6 @@ def unreachable_calendars(subs: Iterable[str]) -> list[dict[str, Any]]:
     return out
 
 
-def last_opened(subs: Iterable[str]) -> dict[str, float]:
-    """For each subscription you've opened a post of, when you last did. Call with lock held."""
-    out = {}
-    for sub_url in subs:
-        times = [t for p in subscriptions.get(sub_url, {}).get("items", []) if (t := viewed.get(p["url"]))]
-        if times:
-            out[sub_url] = max(times)
-    return out
-
-
 @functools.lru_cache(maxsize=200_000)
 def domain(url: str) -> str:
     return urlparse(url).netloc.removeprefix("www.")
@@ -1989,19 +1942,6 @@ def details_key(post: dict[str, Any]) -> str | None:
     return key
 
 
-def details_job(post: dict[str, Any], cached: dict[str, Any]) -> tuple[str, float] | None:
-    """For a post whose length, exact date or media type is missing and can be fetched: (the fetch's job
-    key, when it was last fetched, or 0 if never). None for a complete post, or one whose details can't be
-    fetched (see details_key)."""
-    key = details_key(post) if missing_details(post) else None
-    if key is None:
-        return None
-    metadata = cached.get(post["url"], {})
-    checked = post.get("video_metadata_checked", 0) if key.startswith("video:") else (
-        metadata.get("fetched", 0) if metadata.get("length_version") == 1 else 0)
-    return key, checked
-
-
 def schedule_details(key: str, force: bool = False, batch: Batch | None = None) -> None:
     """Queue the fetch of a post's details by its job key (see details_key); with force, even if fetched.
     With a batch, as one of its jobs (see Batch)."""
@@ -2013,28 +1953,21 @@ def schedule_details(key: str, force: bool = False, batch: Batch | None = None) 
                     site=urlparse(key).netloc.lower(), batch=batch)
 
 
-def enrichment_key(post: dict[str, Any], cached: dict[str, Any], pending_keys: Set[str], now: float) -> str | None:
-    """The job key to fetch an incomplete post's details: never fetched, or not for six hours. None if
-    it's complete, can't be fetched, or is being fetched."""
-    job = details_job(post, cached)
-    if job is None:
-        return None
-    key, checked = job
-    if key in pending_keys or (checked and now - checked < 6 * 3600):
-        return None
-    return key
-
-
 def enrich_posts(ranked: list[dict[str, Any]]) -> None:
-    """Fetch the details of incomplete posts (see enrichment_key), in their sites' queues (see
-    site_queues)."""
+    """Fetch the details of incomplete posts in their sites' queues (see site_queues)."""
     with lock:
         cached, pending_keys = dict(cache), set(pending)
     seen = set()
     now = time.time()
     for post in ranked:
-        key = enrichment_key(post, cached, pending_keys, now)
-        if key is None or key in seen:
+        key = details_key(post) if missing_details(post) else None
+        if key is None or key in pending_keys or key in seen:
+            continue
+        # Retry missing details at most every six hours. Video checks have their own timestamp.
+        metadata = cached.get(post["url"], {})
+        checked = post.get("video_metadata_checked", 0) if key.startswith("video:") else (
+            metadata.get("fetched", 0) if metadata.get("length_version") == 1 else 0)
+        if checked and now - checked < 6 * 3600:
             continue
         seen.add(key)
         schedule_details(key, force=True)
@@ -2084,7 +2017,12 @@ def build_items(subs: list[str]) -> list[dict[str, Any]]:
     items = []
     seen = set()
     next_after, sequence_first = sequence_state(subs)
-    sub_opened = last_opened(subs)
+    # The most recent open time for a subscription counts even if that post is skipped below as a duplicate.
+    sub_opened = {}
+    for sub_url in subs:
+        times = [t for p in subscriptions.get(sub_url, {}).get("items", []) if (t := viewed.get(p["url"]))]
+        if times:
+            sub_opened[sub_url] = max(times)
     folder_of = read_folders()[1]
     for sub_url in subs:
         s = subscriptions.get(sub_url, {})
@@ -2110,25 +2048,10 @@ def build_items(subs: list[str]) -> list[dict[str, Any]]:
     return items
 
 
-def mark_past_mode_change(items: list[dict[str, Any]], change: float | None, now: float, post_url: str | None) -> list[dict[str, Any]]:
-    """While the calendar is set to change the mode (change, when it next does; see active_mode), give
-    each post past_mode_change: how many minutes it would run past then, for the ranker's points. A
-    mode you chose ends then too. The post whose page is open and the one you're viewing are left
-    unmarked, so reloading while you watch doesn't push it down."""
-    if change is None:
-        return items
-    # The most recently opened item is the one you're viewing now, if any (see view_state).
-    watching = max((it for it in items if it.get("last_viewed")), key=lambda it: it["last_viewed"], default=None)
-    for it in items:
-        if it is not watching and it["url"] != post_url:
-            it["past_mode_change"] = ranking.minutes_past(it, now, change)
-    return items
-
-
 def ranking_for(ranker: str, terms: dict[str, Any], subs: list[str], search: str, post_url: str | None,
                 change: float | None, now: float, complete_only: bool = False) -> tuple[ranking.RankedItems, list[dict[str, Any]]]:
     """The ranked feed and the posts left out of it, from the cache when it's recent and was marked for
-    the same next mode change (see mark_past_mode_change), which changes with time alone. With
+    the same next mode change, which changes with time alone. With
     complete_only, as for the main feed, posts missing their length, exact date or type are left out (see
     missing_details); they enter once fetching them saves the details, which rebuilds the ranking."""
     with lock:
@@ -2146,7 +2069,17 @@ def ranking_for(ranker: str, terms: dict[str, Any], subs: list[str], search: str
         items = [p for p in items if id(p) not in left_out]
     if post_url is None and search.strip():
         items = [p for p in items if matches_search(p, search)]
-    ranked = ranking.rank(ranker, mark_past_mode_change(items, change, now, post_url), now, terms, lazy=True)
+    if change is not None:
+        # Leave the open post page and the most recently viewed item unmarked, so reloading doesn't push them down.
+        watching = max((it for it in items if it.get("last_viewed")), key=lambda it: it["last_viewed"], default=None)
+        for it in items:
+            if it is watching or it["url"] == post_url:
+                continue
+            minutes = it.get("estimated_minutes")
+            # Tasks aren't watched. Unknown lengths are treated as fitting, and any overrun rounds up.
+            over = math.ceil((now + minutes * 60 - change) / 60) if not it.get("calendar_kind") and ranking.valid_minutes(minutes) else 0
+            it["past_mode_change"] = over if over > 0 else None
+    ranked = ranking.rank(ranker, items, now, terms, lazy=True)
     with lock:
         for k in [k for k, c in ranked_cache.items() if now - c.built >= RANKED_TTL or c.state_version != state_version]:
             del ranked_cache[k]
@@ -2420,17 +2353,6 @@ def audiobookshelf_relay_target(key: str, book: str, part: str) -> tuple[str, di
     return server, login, path
 
 
-def reread_outdated_calendars() -> int:
-    """Read again the calendars last read with an older parser, whose saved events and tasks would
-    otherwise stay as that parser read them until the calendar changes. Returns how many."""
-    with lock:
-        outdated = [url for url, s in subscriptions.items() if s.get("source") == "caldav"
-                    and s.get("parser") != icalendar_parser.PARSER_VERSION]
-    for url in outdated:
-        schedule_subscription(url, force=True)
-    return len(outdated)
-
-
 class FeedHTTPServer(ThreadingHTTPServer):
     ranker: str
 
@@ -2520,7 +2442,14 @@ class Handler(BaseHTTPRequestHandler):
         if path in GET_APIS:
             return self._json(*GET_APIS[path](query))
         if path.startswith("/lists/"):
-            return self._list_file(unquote(path.removeprefix("/lists/")))
+            # Serve the original uploaded list for "Visit source".
+            name = unquote(path.removeprefix("/lists/"))
+            url = linklists.PREFIX + name
+            if not linklists.name_of(url) or url not in read_entries() or not list_file(url).exists():
+                return self._not_found()
+            body = list_file(url).read_bytes()
+            return self._send(200, body, "application/xml" if linklists.is_feed(body[:1000].decode("utf-8", "replace"))
+                              else "text/plain; charset=utf-8")
         if m := IMAGE_RELAY.fullmatch(path):
             return self._relay_image(m)
         if m := RELAY.fullmatch(path):
@@ -2528,15 +2457,6 @@ class Handler(BaseHTTPRequestHandler):
         if m := ABS_RELAY.fullmatch(path):
             return self._relay_audiobookshelf(m)
         self._not_found()
-
-    def _list_file(self, name: str) -> None:
-        """An uploaded list of links, as it was uploaded, for "Visit source"."""
-        url = linklists.PREFIX + name
-        if not linklists.name_of(url) or url not in read_entries() or not list_file(url).exists():
-            return self._not_found()
-        body = list_file(url).read_bytes()
-        self._send(200, body, "application/xml" if linklists.is_feed(body[:1000].decode("utf-8", "replace"))
-                   else "text/plain; charset=utf-8")
 
     def _feed_json(self, obj: object) -> None:
         """Send the feed compressed, and with an ETag, so the page's checks for changes get a short
@@ -2621,19 +2541,16 @@ class Handler(BaseHTTPRequestHandler):
             self._send(502, f"couldn't reach Jellyfin: {e}".encode(), "text/plain")
         return None
 
-    def _upload_list(self, query: dict[str, Any]) -> None:
-        """POST /api/lists?name=<file name>, with the file as the body (see upload_list)."""
-        length = int(self.headers.get("Content-Length") or 0)
-        if length > linklists.MAX_BYTES:
-            return self._json({"ok": False, "error": f"The file is too big: at most {linklists.MAX_BYTES // 1_000_000} MB."}, 413)
-        error, url = upload_list(query.get("name", [""])[0], self.rfile.read(length))
-        self._json({"ok": not error, "error": error, "url": url, "subscriptions": subscription_status(),
-                    "folders": read_folders()[0], "paused": paused_now()}, 400 if error else 200)
-
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path == "/api/lists":  # a file, not JSON
-            return self._upload_list(parse_qs(parsed.query))
+            query = parse_qs(parsed.query)
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > linklists.MAX_BYTES:
+                return self._json({"ok": False, "error": f"The file is too big: at most {linklists.MAX_BYTES // 1_000_000} MB."}, 413)
+            error, url = upload_list(query.get("name", [""])[0], self.rfile.read(length))
+            return self._json({"ok": not error, "error": error, "url": url, "subscriptions": subscription_status(),
+                               "folders": read_folders()[0], "paused": paused_now()}, 400 if error else 200)
         length = min(int(self.headers.get("Content-Length") or 0), 10_000)
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
@@ -2738,7 +2655,15 @@ def modes_api(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
         if not error:
             choice = mode_choice(body["add"].strip(), None)
     elif "remove" in body:
-        error = remove_mode(body["remove"])
+        # Remove the mode and its settings. Pages that chose it follow the calendar again.
+        name = body["remove"]
+        with lock:
+            mode = find_mode(name) if isinstance(name, str) else None
+            if mode is not None:
+                modes.remove(mode)
+        error = f"there's no mode called {name}" if mode is None else None
+        if error is None:
+            write_settings()
     elif "when" in body:
         error = set_mode_when(body.get("mode"), body["when"])
     elif "move" in body:
@@ -2763,6 +2688,28 @@ def jellyfin_play(url: str) -> dict[str, Any]:
     except (OSError, ValueError, KeyError, feeds.FeedError) as e:
         return {"error": str(e)[:300]}
     return {"src": f"/jellyfin/{relay_key(server)}{path}", "hls": hls}
+
+
+def cancel_full_refresh_api(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    # Stop queueing refresh jobs and drop those still waiting. Keep completed fetches in the summary.
+    url = str(body.get("url", ""))
+    with lock:
+        run = full_refreshes.get(url)
+        batch = run["batch"] if run is not None and run["phase"] != "done" else None
+    if batch is not None:
+        batch.cancel()
+    return with_status(batch is not None)
+
+
+def not_next_up_api(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    # Hide a known post from Next Up until another post makes it next up again.
+    url = str(body.get("url", ""))
+    if not is_known(url):
+        return ok(False)
+    with lock:
+        not_next_up[url] = time.time()
+    save_state()
+    return ok(True)
 
 
 def check_subscription_api(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
@@ -2799,11 +2746,11 @@ POST_APIS: dict[str, Callable[[dict[str, Any]], tuple[dict[str, Any], int]]] = {
     "/api/subscriptions/remove": lambda body: with_status(unsubscribe(str(body.get("url", "")))),
     "/api/subscriptions/check": check_subscription_api,
     "/api/subscriptions/full-refresh": lambda body: with_status(start_full_refresh(str(body.get("url", "")))),
-    "/api/subscriptions/full-refresh/cancel": lambda body: with_status(cancel_full_refresh(str(body.get("url", "")))),
+    "/api/subscriptions/full-refresh/cancel": cancel_full_refresh_api,
     "/api/subscriptions/tag": tag_posts_api,
     "/api/subscriptions/untag": untag_posts_api,
     "/api/viewed": lambda body: ok(set_viewed(str(body.get("url", "")))),
-    "/api/not-next-up": lambda body: ok(set_not_next_up(str(body.get("url", "")))),
+    "/api/not-next-up": not_next_up_api,
     "/api/color": lambda body: ok(set_color(str(body.get("url", "")), str(body.get("color", "")))),
     "/api/settings": settings_api,
     "/api/modes": modes_api,
@@ -2864,17 +2811,6 @@ def migrate_summary_lengths() -> bool:
     return changed
 
 
-def migrate_playlist_titles() -> bool:
-    """Import again the playlists of YouTube subscriptions imported before playlists' names were saved."""
-    changed = False
-    with lock:
-        for s in subscriptions.values():
-            if s.get("playlists_loaded") and any("title" not in pl for pl in s.get("youtube_playlists", [])):
-                s.pop("playlists_loaded")  # schedule_older imports them again; the older videos stay loaded
-                changed = True
-    return changed
-
-
 def lan_addresses() -> list[str]:
     import socket
 
@@ -2908,8 +2844,14 @@ def main() -> None:
     migrated_credentials = migrate_caldav_url_credentials()
     if migrated_credentials:
         print(f"Moved credentials out of {FEEDS_FILE} for {migrated_credentials} CalDAV subscription(s).")
-    changed = (migrate_cached_sequences() | migrate_calendar_events() | migrate_jellyfin_images()
-               | migrate_playlist_titles() | migrate_summary_lengths())
+    changed = migrate_cached_sequences() | migrate_calendar_events() | migrate_jellyfin_images()
+    # Import again the playlists saved before their names were recorded.
+    with lock:
+        for s in subscriptions.values():
+            if s.get("playlists_loaded") and any("title" not in pl for pl in s.get("youtube_playlists", [])):
+                s.pop("playlists_loaded")  # schedule_older imports them again; the older videos stay loaded
+                changed = True
+    changed |= migrate_summary_lengths()
     # Drop first_seen, once used as an undated post's date.
     for s in subscriptions.values():
         for post in s.get("items", []):
@@ -2929,8 +2871,14 @@ def main() -> None:
         raise SystemExit(f"Can't use port {args.port}: {e.strerror}. Choose another with --port.")
     server.ranker = args.ranker
     feed(args.ranker)  # warm the caches in the background
-    if outdated := reread_outdated_calendars():
-        print(f"Reading {outdated} calendar(s) again with the current parser.")
+    # Without a reread, calendars parsed by an older version would stay as they were until they changed.
+    with lock:
+        outdated = [url for url, s in subscriptions.items() if s.get("source") == "caldav"
+                    and s.get("parser") != icalendar_parser.PARSER_VERSION]
+    for url in outdated:
+        schedule_subscription(url, force=True)
+    if outdated:
+        print(f"Reading {len(outdated)} calendar(s) again with the current parser.")
     threading.Thread(target=poll_subscriptions, daemon=True).start()
 
     suffix = "" if args.port == 80 else f":{args.port}"

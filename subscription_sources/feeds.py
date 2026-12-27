@@ -285,16 +285,6 @@ def is_audio_url(url: str) -> bool:
     return bool(AUDIO_FILE.search(urlparse(url).path))
 
 
-def item_audio(entry: ET.Element) -> str | None:
-    """A podcast episode's audio file: its <enclosure>, or a media:content that is audio."""
-    for el in entry.iter():
-        name, url, kind = local(el.tag), el.get("url") or "", el.get("type", "")
-        if name in ("enclosure", "content") and url and (
-                kind.startswith("audio/") or el.get("medium") == "audio" or (not kind and is_audio_url(url))):
-            return url
-    return None
-
-
 def parse(body: bytes, base_url: str, limit: int | None = MAX_ITEMS_PER_FEED) -> dict[str, Any]:
     """Parse RSS 2.0, RSS 1.0 (RDF) or Atom into {title, site, items}, with the newest limit items (None: all)."""
     try:
@@ -316,8 +306,14 @@ def parse(body: bytes, base_url: str, limit: int | None = MAX_ITEMS_PER_FEED) ->
             continue
         link = item_link(entry)
         link = urljoin(base_url, link) if link else ""  # not the feed's own address
-        audio = item_audio(entry)
-        audio = urljoin(base_url, audio) if audio else None
+        # Look for the episode's audio file in an enclosure or media:content.
+        audio = None
+        for el in entry.iter():
+            name, url, kind = local(el.tag), el.get("url") or "", el.get("type", "")
+            if name in ("enclosure", "content") and url and (
+                    kind.startswith("audio/") or el.get("medium") == "audio" or (not kind and is_audio_url(url))):
+                audio = urljoin(base_url, url)
+                break
         if not link.startswith("http") and audio and audio.startswith("http"):
             link = audio  # an episode with no page of its own
         if not link.startswith("http"):

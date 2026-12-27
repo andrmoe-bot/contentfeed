@@ -25,6 +25,17 @@ def mock_page_jobs():
         yield jobs
 
 
+def run_startup():
+    """Run migrations against the test data directory without serving HTTP or starting background work."""
+    args = ["server.py", "--data-dir", str(server.FEED_CACHE_FILE.parent)]
+    with patch("sys.argv", args), patch.object(server, "FeedHTTPServer"), \
+            patch.object(server, "feed_interval", server.feed_interval), \
+            patch.object(server, "feed"), patch.object(server, "lan_addresses", return_value=[]), \
+            patch.object(server, "load_state"), patch.object(server, "load_settings"), \
+            patch.object(server.threading, "Thread"), patch("builtins.print"):
+        server.main()
+
+
 @contextmanager
 def temporary_data_dir():
     """Use normal data-directory setup and restore the previous configuration on exit."""

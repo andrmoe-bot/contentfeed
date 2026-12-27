@@ -81,17 +81,6 @@ def groups(subscription: dict[str, Any]) -> list[SequenceGroup]:
     return out
 
 
-def chain(url: str, prev: dict[str, dict[str, Any]]) -> set[str]:
-    """The urls of every part of the sequence url is in, by following prev both ways."""
-    members = {url}
-    while True:
-        expanded = (members | {p for p, before in prev.items() if before["url"] in members}
-                    | {before["url"] for p, before in prev.items() if p in members})
-        if expanded == members:
-            return members
-        members = expanded
-
-
 def of_post(subscription: dict[str, Any], url: str) -> list[PostSequence]:
     """The sequences the post at url is in, each {"id", "title", "url", "posts"}, with its posts first part first."""
     found: list[PostSequence] = []
@@ -99,7 +88,15 @@ def of_post(subscription: dict[str, Any], url: str) -> list[PostSequence]:
         if group["kind"] == "loose" or not any(p["url"] == url for p in group["posts"]):
             continue
         if group["kind"] == "titles":
-            members = chain(url, group["prev"])
+            # Find every part of the sequence by following predecessor links in both directions.
+            prev = group["prev"]
+            members = {url}
+            while True:
+                expanded = (members | {p for p, before in prev.items() if before["url"] in members}
+                            | {before["url"] for p, before in prev.items() if p in members})
+                if expanded == members:
+                    break
+                members = expanded
             if len(members) < 2:
                 continue
             ordered = sorted((p for p in group["posts"] if p["url"] in members),

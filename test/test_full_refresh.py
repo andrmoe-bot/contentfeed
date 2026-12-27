@@ -111,7 +111,7 @@ class FromScratchTests(RefreshCase):
 
 
 class CancelTests(RefreshCase):
-    """Cancelling a full refresh (see server.cancel_full_refresh)."""
+    """Cancelling a full refresh (see server.cancel_full_refresh_api)."""
 
     def test_cancelling_drops_waiting_fetches_and_keeps_whats_done(self):
         posts = [{"url": f"https://example.com/p{i}", "title": f"P{i}", "published": DAY, "estimated_minutes": 3}
@@ -127,7 +127,7 @@ class CancelTests(RefreshCase):
                 patch.object(server, "submit_once", REAL_SUBMIT), patch.object(server, "fetch_metadata", side_effect=page):
             server.full_refresh_subscription(self.url)
             self.assertTrue(started.wait(5))
-            self.assertTrue(server.cancel_full_refresh(self.url))
+            self.assertEqual(server.cancel_full_refresh_api({"url": self.url})[1], 200)
             release.set()
             self.assertTrue(server.full_refreshes[self.url]["batch"].wait(5))
         with server.lock:
@@ -137,13 +137,13 @@ class CancelTests(RefreshCase):
         self.assertIsNotNone(status["summary"])
         self.assertEqual(len(self.saved()["items"]), 5)  # the rebuild was done before cancelling: it stays
         self.assertFalse(server.pending)
-        self.assertFalse(server.cancel_full_refresh(self.url))  # it's over
+        self.assertEqual(server.cancel_full_refresh_api({"url": self.url})[1], 404)  # it's over
 
     def test_cancelling_while_it_reads_the_source_changes_nothing(self):
         before = copy.deepcopy(self.saved())
 
         def read(*args):
-            server.cancel_full_refresh(self.url)
+            server.cancel_full_refresh_api({"url": self.url})
             return "feed", {"title": "Example", "items": []}
         with patch.object(server, "read_source", side_effect=read), \
                 patch.object(server, "fetch_metadata", side_effect=AssertionError("nothing is fetched")):
@@ -154,7 +154,7 @@ class CancelTests(RefreshCase):
         self.assertEqual((status["phase"], status["cancelled"], status["total"]), ("done", True, 0))
 
     def test_nothing_to_cancel(self):
-        self.assertFalse(server.cancel_full_refresh(self.url))
+        self.assertEqual(server.cancel_full_refresh_api({"url": self.url})[1], 404)
         body, code = server.POST_APIS["/api/subscriptions/full-refresh/cancel"]({"url": self.url})
         self.assertEqual(code, 404)
         self.assertIn("subscriptions", body)
@@ -172,7 +172,7 @@ class StartTests(RefreshCase):
     def test_cancelled_before_it_started_it_reads_nothing(self):
         with patch.object(server, "submit_once"):
             server.start_full_refresh(self.url)
-        self.assertTrue(server.cancel_full_refresh(self.url))
+        self.assertEqual(server.cancel_full_refresh_api({"url": self.url})[1], 200)
         with patch.object(server, "read_source", side_effect=AssertionError("nothing is read")):
             server.full_refresh_subscription(self.url)
         with server.lock:

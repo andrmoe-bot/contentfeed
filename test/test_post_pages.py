@@ -143,9 +143,9 @@ class PostPageTests(unittest.TestCase):
         next_up = lambda: self.urls(server.feed('score', 300, subscription_url=self.sub)['next_up'])
         server.viewed[s1[2]['url']] = 100  # Ep 1
         self.assertEqual(next_up(), [s1[1]['url']])
-        self.assertFalse(server.set_not_next_up('https://example.com/missing'))
+        self.assertEqual(server.not_next_up_api({"url": "https://example.com/missing"})[1], 404)
         with patch.object(server.time, 'time', return_value=200):
-            self.assertTrue(server.set_not_next_up(s1[1]['url']))
+            self.assertEqual(server.not_next_up_api({"url": s1[1]["url"]})[1], 200)
         self.assertEqual(next_up(), [])
         self.assertEqual(json.loads(server.STATE_FILE.read_text())['items'][s1[1]['url']], {'not_next_up': 200})
         server.not_next_up.clear()
