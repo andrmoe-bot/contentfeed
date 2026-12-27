@@ -18,6 +18,26 @@ import ranking
 NOW = 2_000_000_000
 
 
+def fixture(count: int = 10_000, subscriptions: int = 50, span_days: int = 365,
+            recent: bool = True, folders: int = 0) -> list[dict[str, Any]]:
+    """folders: put the subscriptions in this many folders, round robin; 0 for none."""
+    rng = random.Random(831)
+    items: list[dict[str, Any]] = []
+    for i in range(count):
+        sub = f'sub-{i % subscriptions}'
+        folder = f'f{i % subscriptions % folders}' if folders else None
+        items.append({
+            'url': f'https://example.com/{i}', 'domain': 'example.com', 'title': f'Post {i}', 'sub': sub,
+            'feed': sub, 'tags': [],
+            'folder': folder,
+            'date': NOW - rng.random() * span_days * 86400,
+            'last_viewed': NOW - rng.randrange(24) * 3600 if recent and i < 2 * subscriptions else None,
+            'color': rng.choices(['white', 'green', 'red'], weights=[97, 2, 1])[0],
+            'estimated_minutes': rng.choice([None, 5, 10, 20, 30, 60, 120]),
+        })
+    return items
+
+
 def terms(module: ModuleType, mode: str) -> dict[str, float]:
     # Both similarity penalties are off by default; the benchmark is about them, so turn them on.
     values = dict(module.DEFAULT_TERMS, green_bonus_points=20, length_per_minute=-0.1,
@@ -47,26 +67,6 @@ def measure(module: ModuleType, items: list[dict[str, Any]], mode: str, runs: in
         assert len(result) == expected
         assert len({it['url'] for it in result}) == expected
     return statistics.median(samples)
-
-
-def fixture(count: int = 10_000, subscriptions: int = 50, span_days: int = 365,
-            recent: bool = True, folders: int = 0) -> list[dict[str, Any]]:
-    """folders: put the subscriptions in this many folders, round robin; 0 for none."""
-    rng = random.Random(831)
-    items: list[dict[str, Any]] = []
-    for i in range(count):
-        sub = f'sub-{i % subscriptions}'
-        folder = f'f{i % subscriptions % folders}' if folders else None
-        items.append({
-            'url': f'https://example.com/{i}', 'domain': 'example.com', 'title': f'Post {i}', 'sub': sub,
-            'feed': sub, 'tags': [],
-            'folder': folder,
-            'date': NOW - rng.random() * span_days * 86400,
-            'last_viewed': NOW - rng.randrange(24) * 3600 if recent and i < 2 * subscriptions else None,
-            'color': rng.choices(['white', 'green', 'red'], weights=[97, 2, 1])[0],
-            'estimated_minutes': rng.choice([None, 5, 10, 20, 30, 60, 120]),
-        })
-    return items
 
 
 def main() -> None:

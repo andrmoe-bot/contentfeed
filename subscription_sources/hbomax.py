@@ -145,17 +145,17 @@ def parse_date(value: str | None) -> datetime | None:
         return None
 
 
-def read_page(url: str) -> tuple[str, bytes]:
-    with open_url(url, "text/html") as response:
-        return response.geturl(), response.read(MAX_WATCH_PAGE_BYTES + 1)
-
-
 def season_url(url: str, number: int) -> str:
     parsed_url = urlparse(url)
     parts = parsed_url.path.strip("/").split("/")
     show_index = next((i for i, part in enumerate(parts) if part in ("show", "series")), 0)
     show_path = "/".join(parts[:show_index + 2])
     return f"{parsed_url.scheme}://{parsed_url.netloc}/{show_path}/s{number}"
+
+
+def read_page(url: str) -> tuple[str, bytes]:
+    with open_url(url, "text/html") as response:
+        return response.geturl(), response.read(MAX_WATCH_PAGE_BYTES + 1)
 
 
 def read_show_page(url: str) -> tuple[str, bytes]:
@@ -166,45 +166,6 @@ def read_show_page(url: str) -> tuple[str, bytes]:
         if error.code != 404 or not path.lower().startswith(("/show/", "/series/")):
             raise
         return read_page(f"{SITE}/no/en{path}")
-
-
-def fetch_movie(url: str) -> dict[str, Any]:
-    mid = movie_id(url)
-    try:
-        final_url, body = read_page(url)
-        if len(body) > MAX_WATCH_PAGE_BYTES:
-            raise FeedError("HBO Max's movie page is too large to read")
-        parser = PageData()
-        parser.feed(body.decode("utf-8", "replace"))
-        mapped = (parser.data or {}).get("props", {}).get("pageProps", {}).get("mappedData", {})
-        movie = next((value for value in mapped.values() if isinstance(value, dict)
-                      and value.get("hbomaxId") == mid and "offeringDates" in value), None)
-        if movie is None:
-            raise FeedError("HBO Max's movie page didn't include its movie details")
-        dates = movie.get("offeringDates") or {}
-        start, end = parse_date(dates.get("startDate")), parse_date(dates.get("endDate"))
-        now = datetime.now(timezone.utc)
-        items = []
-        if not (start and start > now or end and end <= now):
-            title = (movie.get("title") or {}).get("full") or (movie.get("title") or {}).get("short") or mid or url
-            images = movie.get("images") or {}
-            summary = movie.get("summary") or {}
-            items.append({
-                "url": final_url,
-                "title": title[:300],
-                "description": (summary.get("full") or summary.get("short") or "")[:500],
-                "image": images.get("default") or images.get("cover-artwork") or images.get("centered-background-small"),
-                "youtube": None,
-                "estimated_minutes": None,
-                "published": start.timestamp() if start else None,
-                "hbomax": True,
-            })
-    except FeedError:
-        raise
-    except (urllib.error.URLError, OSError, ValueError, TypeError, KeyError) as e:
-        raise FeedError(f"couldn't read HBO Max's movie {mid}: {e}") from e
-    return {"title": (movie.get("title") or {}).get("full") or mid, "site": url, "icon": f"{SITE}/favicon.ico",
-            "items": items, "fetched": time.time(), "feed_url": url, "complete": True}
 
 
 def fetch(url: str) -> dict[str, Any]:
@@ -248,6 +209,45 @@ def fetch(url: str) -> dict[str, Any]:
         "feed_url": url,
         "complete": True,
     }
+
+
+def fetch_movie(url: str) -> dict[str, Any]:
+    mid = movie_id(url)
+    try:
+        final_url, body = read_page(url)
+        if len(body) > MAX_WATCH_PAGE_BYTES:
+            raise FeedError("HBO Max's movie page is too large to read")
+        parser = PageData()
+        parser.feed(body.decode("utf-8", "replace"))
+        mapped = (parser.data or {}).get("props", {}).get("pageProps", {}).get("mappedData", {})
+        movie = next((value for value in mapped.values() if isinstance(value, dict)
+                      and value.get("hbomaxId") == mid and "offeringDates" in value), None)
+        if movie is None:
+            raise FeedError("HBO Max's movie page didn't include its movie details")
+        dates = movie.get("offeringDates") or {}
+        start, end = parse_date(dates.get("startDate")), parse_date(dates.get("endDate"))
+        now = datetime.now(timezone.utc)
+        items = []
+        if not (start and start > now or end and end <= now):
+            title = (movie.get("title") or {}).get("full") or (movie.get("title") or {}).get("short") or mid or url
+            images = movie.get("images") or {}
+            summary = movie.get("summary") or {}
+            items.append({
+                "url": final_url,
+                "title": title[:300],
+                "description": (summary.get("full") or summary.get("short") or "")[:500],
+                "image": images.get("default") or images.get("cover-artwork") or images.get("centered-background-small"),
+                "youtube": None,
+                "estimated_minutes": None,
+                "published": start.timestamp() if start else None,
+                "hbomax": True,
+            })
+    except FeedError:
+        raise
+    except (urllib.error.URLError, OSError, ValueError, TypeError, KeyError) as e:
+        raise FeedError(f"couldn't read HBO Max's movie {mid}: {e}") from e
+    return {"title": (movie.get("title") or {}).get("full") or mid, "site": url, "icon": f"{SITE}/favicon.ico",
+            "items": items, "fetched": time.time(), "feed_url": url, "complete": True}
 
 
 class HBOMaxSource(Source):

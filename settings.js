@@ -147,6 +147,21 @@ const inRange = (key, v) => Number.isFinite(v) && v >= limits[key].min && v <= l
 const controls = {};
 const groupEls = {};
 
+// The group headings' fold state stays as you left it, in this browser.
+function groupOpen(group) {
+  try {
+    const stored = JSON.parse(localStorage.getItem("settingsGroups") || "{}");
+    if (group.id in stored) return stored[group.id];
+  } catch {}
+  return !!group.open;
+}
+function rememberGroup(id, open) {
+  try {
+    const stored = JSON.parse(localStorage.getItem("settingsGroups") || "{}");
+    localStorage.setItem("settingsGroups", JSON.stringify({ ...stored, [id]: open }));
+  } catch {}
+}
+
 // A number box's value: a blank post limit means no limit (the maximum).
 function boxValue(box, key, blankIsMax) {
   if (box.value.trim() === "") return blankIsMax ? limits[key].max : NaN;
@@ -198,6 +213,20 @@ function settingRow({ key, label, before, after, extra, hint, blankIsMax }) {
     el("p", { class: "hint" }, hint ? `${hint} ` : "", def));
 }
 
+function buildSettings() {
+  document.getElementById("settings").replaceChildren(...GROUPS.map((group) => {
+    const count = el("span", { class: "changed" });
+    const details = el("details", { class: "group" },
+      el("summary", {}, group.title, count),
+      ...(group.hint ? [el("p", { class: "hint group-hint" }, group.hint)] : []),
+      ...SETTINGS.filter((s) => s.group === group.id).map(settingRow));
+    details.open = groupOpen(group);
+    details.addEventListener("toggle", () => rememberGroup(group.id, details.open));
+    groupEls[group.id] = { details, count };
+    return details;
+  }));
+}
+
 // One "Add a setting" list below the groups, with the hidden settings under their groups' names.
 // Picking one shows it, opens its group and puts the cursor in its box.
 const addSetting = document.getElementById("add-setting");
@@ -226,6 +255,11 @@ function showSettings(w) {
 // Which settings are shown: those that added points when the page loaded, and those you added.
 const shownTerms = new Set();
 const contributes = (key, w) => (key === "post_limit" ? w[key] < limits[key].max : w[key] !== 0);
+function hideUnusedTerms(w) {
+  for (const { key, measure } of SETTINGS) if (!measure && contributes(key, w)) shownTerms.add(key);
+  showTerms();
+}
+
 function showTerms() {
   const similarity = shownTerms.has("similar_penalty") || shownTerms.has("above_similarity_penalty");
   for (const { key, measure } of SETTINGS) {
@@ -300,36 +334,6 @@ function rankerNote(ranker) {
   if (ranker !== "score") panelSay(`The feed is ranked by ${ranker}, which doesn't use the score terms.`);
 }
 
-// The group headings' fold state stays as you left it, in this browser.
-function groupOpen(group) {
-  try {
-    const stored = JSON.parse(localStorage.getItem("settingsGroups") || "{}");
-    if (group.id in stored) return stored[group.id];
-  } catch {}
-  return !!group.open;
-}
-
-function rememberGroup(id, open) {
-  try {
-    const stored = JSON.parse(localStorage.getItem("settingsGroups") || "{}");
-    localStorage.setItem("settingsGroups", JSON.stringify({ ...stored, [id]: open }));
-  } catch {}
-}
-
-function buildSettings() {
-  document.getElementById("settings").replaceChildren(...GROUPS.map((group) => {
-    const count = el("span", { class: "changed" });
-    const details = el("details", { class: "group" },
-      el("summary", {}, group.title, count),
-      ...(group.hint ? [el("p", { class: "hint group-hint" }, group.hint)] : []),
-      ...SETTINGS.filter((s) => s.group === group.id).map(settingRow));
-    details.open = groupOpen(group);
-    details.addEventListener("toggle", () => rememberGroup(group.id, details.open));
-    groupEls[group.id] = { details, count };
-    return details;
-  }));
-}
-
 async function loadSettings() {
   const { ok, data } = await modeApi("/api/settings");
   if (!ok) throw new Error(data.error);
@@ -342,11 +346,6 @@ async function loadSettings() {
     controls[key].def.textContent = `Default ${value}${second}.`;
   }
   showMode(data);
-}
-
-function hideUnusedTerms(w) {
-  for (const { key, measure } of SETTINGS) if (!measure && contributes(key, w)) shownTerms.add(key);
-  showTerms();
 }
 
 // Show the active mode's settings, from /api/settings or /api/modes. Settings that add no points in
@@ -369,37 +368,6 @@ function showMode(data) {
 // to move it up or down. The one in effect is ticked; while you've picked another, the calendar's is
 // marked, and picking it follows the calendar again.
 const modeListEl = document.getElementById("mode-list");
-// Why the calendar turned a mode on, and until when it changes to which, for the hint.
-function situationText({ situation, event, until, next }) {
-  const what = situation === "free_time" ? "during free time" : `during “${event || "an event"}”`;
-  return until ? `${what} until ${when(until)}, then ${next ?? "no mode"}` : what;
-}
-
-// Picking a mode uses it in this tab until the calendar next changes the mode; picking the one the
-// calendar has on follows the calendar again.
-async function chooseMode(name) {
-  await saving;
-  setChoice(name === mode.calendar ? null : { name });
-  const { ok, data } = await modeApi("/api/settings");
-  if (!ok) {
-    showModeBar();
-    return panelSay(data.error || "Couldn't change the mode.", true);
-  }
-  panelSay("");
-  showMode(data);
-  modeChosen(data.mode.name);
-  load({ reorder: true });
-}
-
-// Moving a mode changes which wins when several could be on, so the feed may change too. The focus
-// stays on the button you pressed, or the other one when that's gone (at the top or bottom).
-async function moveMode(name, to, dir) {
-  await modeRequest({ move: name, to });
-  const other = dir === "up" ? "down" : "up";
-  const find = (d) => [...modeListEl.querySelectorAll("button.move")].find((b) => b.dataset.move === name && b.dataset.dir === d && !b.disabled);
-  (find(dir) || find(other))?.focus();
-}
-
 function showModeBar() {
   const row = (name, extra = []) => {
     const radio = el("input", { type: "radio", name: "mode", value: name });
@@ -435,10 +403,32 @@ function showModeBar() {
     : "There are no modes, so the feed is empty. Add one with New mode….";
 }
 
+// Why the calendar turned a mode on, and until when it changes to which, for the hint.
+function situationText({ situation, event, until, next }) {
+  const what = situation === "free_time" ? "during free time" : `during “${event || "an event"}”`;
+  return until ? `${what} until ${when(until)}, then ${next ?? "no mode"}` : what;
+}
+
 // Mode changes save what you were changing first, then show the new mode's settings and feed.
 async function modeRequest(body) {
   await saving;
   const { ok, data } = await modeApi("/api/modes", body);
+  if (!ok) {
+    showModeBar();
+    return panelSay(data.error || "Couldn't change the mode.", true);
+  }
+  panelSay("");
+  showMode(data);
+  modeChosen(data.mode.name);
+  load({ reorder: true });
+}
+
+// Picking a mode uses it in this tab until the calendar next changes the mode; picking the one the
+// calendar has on follows the calendar again.
+async function chooseMode(name) {
+  await saving;
+  setChoice(name === mode.calendar ? null : { name });
+  const { ok, data } = await modeApi("/api/settings");
   if (!ok) {
     showModeBar();
     return panelSay(data.error || "Couldn't change the mode.", true);
@@ -454,6 +444,15 @@ document.getElementById("mode-add").addEventListener("click", () => {
   const name = prompt(`Name of the new mode. It starts with ${from}. You choose below when the calendar turns it on.`);
   if (name !== null && name.trim()) modeRequest({ add: name.trim(), copy_from: mode.name });
 });
+
+// Moving a mode changes which wins when several could be on, so the feed may change too. The focus
+// stays on the button you pressed, or the other one when that's gone (at the top or bottom).
+async function moveMode(name, to, dir) {
+  await modeRequest({ move: name, to });
+  const other = dir === "up" ? "down" : "up";
+  const find = (d) => [...modeListEl.querySelectorAll("button.move")].find((b) => b.dataset.move === name && b.dataset.dir === d && !b.disabled);
+  (find(dir) || find(other))?.focus();
+}
 
 // Each toggle is saved when you tick or untick it. It may turn the mode on or off, so the feed is
 // shown again.
