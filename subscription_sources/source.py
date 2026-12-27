@@ -3,6 +3,7 @@
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 
 class Source(ABC):
@@ -12,11 +13,11 @@ class Source(ABC):
     # Whether posts have their own pages to read details from (see fetch_metadata).
     pages: bool = True
 
-    def __init__(self, data_files: Mapping[str, Path]):
+    def __init__(self, data_files: Mapping[str, Path]) -> None:
         self.data_files = data_files
 
     @abstractmethod
-    def read(self, url: str, prior: dict | None, force: bool) -> dict | None:
+    def read(self, url: str, prior: dict[str, Any] | None, force: bool) -> dict[str, Any] | None:
         """Read posts like feeds.fetch(), or return None if unchanged.
 
         Prior is the saved subscription, or None to read from scratch. Force requests a read
@@ -27,11 +28,11 @@ class Source(ABC):
         """Whether a new subscription is this kind by its address or its server's login."""
         return False
 
-    def saved_as(self, old: dict) -> bool:
+    def saved_as(self, old: dict[str, Any]) -> bool:
         """Whether a subscription saved before sources were recorded is this kind."""
         return False
 
 
-def saved_urls(prior: dict | None) -> set[str]:
+def saved_urls(prior: dict[str, Any] | None) -> set[str]:
     """The addresses of the posts saved about a subscription."""
     return {p["url"] for p in (prior or {}).get("items", [])}
