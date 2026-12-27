@@ -9,9 +9,12 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Callable
 
 import outbound
+from feeds import FeedError
 from icalendar_parser import ICalendarError, calendar_result, parse_calendar_data, parse_calendar_resource
+from source import Source
 
 USER_AGENT = outbound.USER_AGENT
 TIMEOUT = 10
@@ -255,3 +258,27 @@ def _parse_calendar_data(body, resource_url):
         return parse_calendar_data(body, resource_url)
     except ICalendarError as e:
         raise CalDAVError(str(e)) from e
+
+
+class CalDAVSource(Source):
+    name = "caldav"
+    pages = False
+
+    def __init__(self, login_file: Callable[[], Path]):
+        self.login_file = login_file
+
+    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+        path = self.login_file()
+        logins, problem = read_logins(path)
+        try:
+            return fetch(url, login_for(url, logins))
+        except CredentialsInURL as e:
+            raise FeedError(str(e)) from e
+        except CalDAVError as e:
+            if "HTTP 401" in str(e):
+                detail = problem or f"add a username and password for this calendar to {path}"
+                raise FeedError(f"CalDAV requires a login: {detail}") from e
+            raise
+
+    def saved_as(self, old: dict) -> bool:
+        return bool(old.get("events")) or any(p.get("calendar_kind") for p in old.get("items", []))

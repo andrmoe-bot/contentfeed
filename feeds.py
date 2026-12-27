@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 import outbound
 
 from content_length import duration_minutes, reading_minutes, youtube_minutes
+from source import Source
 
 USER_AGENT = outbound.USER_AGENT
 FETCH_TIMEOUT = 10
@@ -618,3 +619,17 @@ def video_metadata(video_id: str) -> dict:
     except OSError:
         pass
     return result
+
+
+class FeedSource(Source):
+    name = "feed"
+
+    def read(self, url: str, prior: dict | None, force: bool) -> dict | None:
+        if prior is None:
+            return fetch(discover(url))
+        if force:
+            return fetch(prior["feed_url"])
+        return fetch(prior["feed_url"], prior.get("etag"), prior.get("modified"))
+
+    def saved_as(self, old: dict) -> bool:
+        return bool(old.get("feed_url"))

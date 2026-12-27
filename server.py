@@ -24,7 +24,6 @@ import threading
 import tempfile
 import urllib.error
 import time
-from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -42,6 +41,7 @@ import nrk
 import hbomax
 import pages
 from content_length import page_minutes
+from source import Source
 
 import ranking
 import sequences
@@ -620,174 +620,17 @@ def merge_posts(old: list[dict], new: list[dict], now: float) -> list[dict]:
     return newest_first(list(merged.values()))
 
 
-def fetch_calendar(url: str) -> dict:
-    """A CalDAV calendar or .ics file, with its login from caldav.json. A missing login is a FeedError."""
-    logins, problem = caldav.read_logins(CALDAV_FILE)
-    try:
-        return caldav.fetch(url, caldav.login_for(url, logins))
-    except caldav.CredentialsInURL as e:
-        raise feeds.FeedError(str(e)) from e
-    except caldav.CalDAVError as e:
-        if "HTTP 401" in str(e):
-            detail = problem or f"add a username and password for this calendar to {CALDAV_FILE}"
-            raise feeds.FeedError(f"CalDAV requires a login: {detail}") from e
-        raise
-
-
-def jellyfin_login(url: str) -> dict:
-    logins, problem = jellyfin.read_logins(JELLYFIN_FILE)
-    login = jellyfin.login_for(url, logins)
-    if login is None:
-        raise feeds.FeedError(jellyfin.missing_login(url, logins, problem, JELLYFIN_FILE))
-    return login
-
-
-def audiobookshelf_login(url: str) -> dict:
-    logins, problem = audiobookshelf.read_logins(AUDIOBOOKSHELF_FILE)
-    login = audiobookshelf.login_for(url, logins)
-    if login is None:
-        raise feeds.FeedError(audiobookshelf.missing_login(url, logins, problem, AUDIOBOOKSHELF_FILE))
-    return login
-
-
-def saved_urls(prior: dict | None) -> set[str]:
-    """The addresses of the posts saved about a subscription."""
-    return {p["url"] for p in (prior or {}).get("items", [])}
-
-
-class Source(ABC):
-    """A kind of subscription: how to read its posts, and how to tell a subscription is one."""
-
-    name: str
-    # Whether posts have their own pages to read details from (see fetch_metadata).
-    pages: bool = True
-
-    @abstractmethod
-    def read(self, url: str, prior: dict | None, force: bool) -> dict | None:
-        """Read posts like feeds.fetch(), or return None if unchanged.
-
-        Prior is the saved subscription, or None to read from scratch. Force requests a read
-        even when the subscription was read recently.
-        """
-
-    def claims(self, url: str) -> bool:
-        """Whether a new subscription is this kind by its address or its server's login."""
-        return False
-
-    def saved_as(self, old: dict) -> bool:
-        """Whether a subscription saved before sources were recorded is this kind."""
-        return False
-
-
-class LinkListSource(Source):
-    name = "list"
-
-    def read(self, url: str, prior: dict | None, force: bool) -> dict:
-        return linklists.fetch(list_file(url))
-
-    def claims(self, url: str) -> bool:
-        return bool(linklists.name_of(url))
-
-
-class NRKSource(Source):
-    name = "nrk"
-
-    def read(self, url: str, prior: dict | None, force: bool) -> dict:
-        return nrk.fetch(url, saved_urls(prior))
-
-    def claims(self, url: str) -> bool:
-        return bool(nrk.series_id(url))
-
-
-class HBOMaxSource(Source):
-    name = "hbomax"
-
-    def read(self, url: str, prior: dict | None, force: bool) -> dict:
-        return hbomax.fetch(url)
-
-    def claims(self, url: str) -> bool:
-        return bool(hbomax.content_route(url))
-
-    def saved_as(self, old: dict) -> bool:
-        return any(p.get("hbomax") for p in old.get("items", []))
-
-
-class JellyfinSource(Source):
-    name = "jellyfin"
-    pages = False
-
-    def read(self, url: str, prior: dict | None, force: bool) -> dict:
-        return jellyfin.fetch(url, jellyfin_login(url))
-
-    def claims(self, url: str) -> bool:
-        logins, _ = jellyfin.read_logins(JELLYFIN_FILE)
-        return jellyfin.login_for(url, logins) is not None
-
-    def saved_as(self, old: dict) -> bool:
-        return any(p.get("jellyfin") for p in old.get("items", []))
-
-
-class AudiobookshelfSource(Source):
-    name = "audiobookshelf"
-    pages = False
-
-    def read(self, url: str, prior: dict | None, force: bool) -> dict:
-        return audiobookshelf.fetch(url, audiobookshelf_login(url))
-
-    def claims(self, url: str) -> bool:
-        logins, _ = audiobookshelf.read_logins(AUDIOBOOKSHELF_FILE)
-        return audiobookshelf.login_for(url, logins) is not None
-
-    def saved_as(self, old: dict) -> bool:
-        return any(p.get("audiobookshelf") for p in old.get("items", []))
-
-
-class PageSource(Source):
-    name = "page"
-
-    def read(self, url: str, prior: dict | None, force: bool) -> dict:
-        return pages.fetch(url, saved_urls(prior))
-
-    def saved_as(self, old: dict) -> bool:
-        return bool(old.get("page"))
-
-
-class FeedSource(Source):
-    name = "feed"
-
-    def read(self, url: str, prior: dict | None, force: bool) -> dict | None:
-        if prior is None:
-            return feeds.fetch(feeds.discover(url))
-        if force:
-            return feeds.fetch(prior["feed_url"])
-        return feeds.fetch(prior["feed_url"], prior.get("etag"), prior.get("modified"))
-
-    def saved_as(self, old: dict) -> bool:
-        return bool(old.get("feed_url"))
-
-
-class CalDAVSource(Source):
-    name = "caldav"
-    pages = False
-
-    def read(self, url: str, prior: dict | None, force: bool) -> dict:
-        return fetch_calendar(url)
-
-    def saved_as(self, old: dict) -> bool:
-        return bool(old.get("events")) or any(p.get("calendar_kind") for p in old.get("items", []))
-
-
 # The kinds of subscription, in the order a new one's address is tried (see detect_source). A
 # subscription's kind is saved as its "source" once found.
-SOURCE_TABLE = (
-    LinkListSource(),
-    NRKSource(),
-    HBOMaxSource(),
-    JellyfinSource(),
-    AudiobookshelfSource(),
-    PageSource(),
-    FeedSource(),
-    CalDAVSource(),
+SOURCE_TABLE: tuple[Source, ...] = (
+    linklists.LinkListSource(lambda: LISTS_DIR),
+    nrk.NRKSource(),
+    hbomax.HBOMaxSource(),
+    jellyfin.JellyfinSource(lambda: JELLYFIN_FILE),
+    audiobookshelf.AudiobookshelfSource(lambda: AUDIOBOOKSHELF_FILE),
+    pages.PageSource(),
+    feeds.FeedSource(),
+    caldav.CalDAVSource(lambda: CALDAV_FILE),
 )
 SOURCE_BY_NAME = {source.name: source for source in SOURCE_TABLE}
 

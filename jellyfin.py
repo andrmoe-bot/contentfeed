@@ -15,10 +15,12 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Callable
 from urllib.parse import parse_qs, quote, urlencode, urljoin, urlparse
 import outbound
 
 from feeds import FETCH_TIMEOUT, FeedError
+from source import Source
 
 MAX_ITEMS = 5000  # most recently added first
 MAX_BYTES = 50_000_000
@@ -300,3 +302,26 @@ def playback(url: str, login: dict) -> tuple[str, bool]:
 def stream(server: str, login: dict, path: str, headers: dict):
     """Open a video, playlist or segment as the user; the caller closes it."""
     return as_user(server, login, lambda token, user: open_url(server, path, token, headers=headers, timeout=STREAM_TIMEOUT))
+
+
+class JellyfinSource(Source):
+    name = "jellyfin"
+    pages = False
+
+    def __init__(self, login_file: Callable[[], Path]):
+        self.login_file = login_file
+
+    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+        path = self.login_file()
+        logins, problem = read_logins(path)
+        login = login_for(url, logins)
+        if login is None:
+            raise FeedError(missing_login(url, logins, problem, path))
+        return fetch(url, login)
+
+    def claims(self, url: str) -> bool:
+        logins, _ = read_logins(self.login_file())
+        return login_for(url, logins) is not None
+
+    def saved_as(self, old: dict) -> bool:
+        return any(p.get("jellyfin") for p in old.get("items", []))

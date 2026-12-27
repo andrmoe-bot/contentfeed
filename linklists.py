@@ -16,9 +16,11 @@ Uploading a file with the same name again replaces the list, and links no longer
 import re
 import time
 from pathlib import Path
+from typing import Callable
 from urllib.parse import urlparse
 
 from feeds import FeedError, parse, youtube_id
+from source import Source
 
 PREFIX = "list:"
 MAX_BYTES = 16_000_000
@@ -88,3 +90,16 @@ def fetch(path: Path) -> dict:
     except FileNotFoundError as e:
         raise FeedError(f"the list file {path.name} is gone from {path.parent}; upload it again") from e
     return read(data.decode("utf-8-sig", errors="replace"), path.name)
+
+
+class LinkListSource(Source):
+    name = "list"
+
+    def __init__(self, list_dir: Callable[[], Path]):
+        self.list_dir = list_dir
+
+    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+        return fetch(self.list_dir() / name_of(url))
+
+    def claims(self, url: str) -> bool:
+        return bool(name_of(url))

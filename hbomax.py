@@ -14,6 +14,7 @@ from urllib.parse import urljoin, urlparse
 
 from content_length import duration_minutes
 from feeds import MAX_WATCH_PAGE_BYTES, FeedError, open_url
+from source import Source
 
 SITE = "https://www.hbomax.com"
 PAGE_ID = re.compile(r"^/(?:[^/]+/[^/]+/)?(?:show|series)/([\w-]+)(?:/|$)", re.I)
@@ -246,3 +247,16 @@ def fetch_movie(url: str) -> dict:
         raise FeedError(f"couldn't read HBO Max's movie {mid}: {e}") from e
     return {"title": (movie.get("title") or {}).get("full") or mid, "site": url, "icon": f"{SITE}/favicon.ico",
             "items": items, "fetched": time.time(), "feed_url": url, "complete": True}
+
+
+class HBOMaxSource(Source):
+    name = "hbomax"
+
+    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+        return fetch(url)
+
+    def claims(self, url: str) -> bool:
+        return bool(content_route(url))
+
+    def saved_as(self, old: dict) -> bool:
+        return any(p.get("hbomax") for p in old.get("items", []))
