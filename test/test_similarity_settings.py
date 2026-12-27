@@ -7,13 +7,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 import ranking
 import server
+from .support import temporary_data_dir
 
 
 def normal(settings=None):
@@ -25,11 +24,11 @@ def normal(settings=None):
 
 class SimilaritySettingsTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.path = Path(temporary.name) / 'settings.json'
-        for target, key, value in [(server, 'SETTINGS_FILE', self.path),
-                                   (server, 'state_version', 0),
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(temporary_data_dir())
+        self.path = server.SETTINGS_FILE
+        for target, key, value in [(server, 'state_version', 0),
                                    (ranking, 'TERMS', dict(ranking.DEFAULT_TERMS))]:
             patcher = patch.object(target, key, value)
             patcher.start()
@@ -108,7 +107,6 @@ class SimilaritySettingsTests(unittest.TestCase):
             self.assertEqual(server.state_version, version)
 
     def test_running_settings_and_preview_endpoints(self):
-        root = self.path.parent
         sub = 'https://example.com/feed'
         now = time.time()
         posts = [
@@ -118,8 +116,6 @@ class SimilaritySettingsTests(unittest.TestCase):
              'published': now - 30 * 86400, 'estimated_minutes': 40, 'media': None},
         ]
         with contextlib.ExitStack() as stack:
-            for name in ['FEEDS_FILE', 'STATE_FILE']:
-                stack.enter_context(patch.object(server, name, root / name))
             server.FEEDS_FILE.write_text(sub)
             for name in ['cache', 'viewed', 'colors', 'ranked_cache']:
                 stack.enter_context(patch.object(server, name, {}))

@@ -1,14 +1,13 @@
 import contextlib
 import json
-import tempfile
 import time
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 import icalendar_parser
 import ranking
 import server
+from .support import temporary_data_dir
 from .test_caldav import calendar_data
 from .test_ranking import NOW, item
 
@@ -49,10 +48,7 @@ class ServerTestCase(unittest.TestCase):
     def setUp(self):
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
-        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
-        for name in ("FEEDS_FILE", "CACHE_FILE", "FEED_CACHE_FILE", "LIMIT_FILE", "STATE_FILE",
-                     "SETTINGS_FILE", "JELLYFIN_FILE", "CALDAV_FILE"):
-            self.stack.enter_context(patch.object(server, name, root / name, create=True))
+        self.stack.enter_context(temporary_data_dir())
         for name in ("subscriptions", "cache", "viewed", "colors", "ranked_cache", "daily_limit"):
             self.stack.enter_context(patch.object(server, name, {}))
         self.stack.enter_context(patch.object(server, "modes", []))

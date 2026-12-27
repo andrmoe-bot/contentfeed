@@ -1,17 +1,16 @@
 import contextlib
 import copy
 import json
-import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
 from unittest.mock import patch
 
 import ranking
 import server
+from .support import temporary_data_dir
 from .test_ranking import OLD_POINTS
 
 
@@ -19,9 +18,7 @@ class PostPageTests(unittest.TestCase):
     def setUp(self):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
-        root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        for name in ('FEEDS_FILE', 'STATE_FILE'):
-            stack.enter_context(patch.object(server, name, root / name))
+        stack.enter_context(temporary_data_dir())
         for name in ('subscriptions', 'cache', 'viewed', 'colors', 'not_next_up', 'ranked_cache'):
             stack.enter_context(patch.object(server, name, {}))
         stack.enter_context(patch.object(server, 'pending', set()))
