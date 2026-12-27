@@ -28,7 +28,7 @@ class FreeEventTests(unittest.TestCase):
             "TRANSP:OPAQUE\r\nSUMMARY:Lunch\r\nEND:VEVENT",
             "BEGIN:VEVENT\r\nUID:c\r\nDTSTART:20261117T140000Z\r\nSUMMARY:Call\r\nEND:VEVENT",
             "BEGIN:VTODO\r\nUID:d\r\nSUMMARY:Task\r\nEND:VTODO")
-        posts = icalendar_parser.parse_calendar_resource(data.decode(), "https://calendar.test/cal/")
+        posts = icalendar_parser.parse_calendar_items(data.decode(), "https://calendar.test/cal/")
         self.assertEqual({p["title"]: p["free"] for p in posts},
                          {"Work block": True, "Lunch": False, "Call": False, "Task": False})
 
@@ -37,7 +37,7 @@ class FreeEventTests(unittest.TestCase):
             "BEGIN:VEVENT\r\nUID:a\r\nDTSTART;VALUE=DATE:20261117\r\nDTEND;VALUE=DATE:20261118\r\nSUMMARY:Birthday\r\nEND:VEVENT",
             "BEGIN:VEVENT\r\nUID:b\r\nDTSTART:20261117T120000Z\r\nDTEND:20261117T130000Z\r\nSUMMARY:Lunch\r\nEND:VEVENT",
             "BEGIN:VTODO\r\nUID:c\r\nDUE;VALUE=DATE:20261117\r\nSUMMARY:Task\r\nEND:VTODO")
-        posts = icalendar_parser.parse_calendar_resource(data.decode(), "https://calendar.test/cal/")
+        posts = icalendar_parser.parse_calendar_items(data.decode(), "https://calendar.test/cal/")
         self.assertEqual({p["title"]: p["all_day"] for p in posts}, {"Birthday": True, "Lunch": False, "Task": False})
 
 

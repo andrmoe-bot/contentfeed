@@ -54,15 +54,17 @@ class JellyfinImageRelayTests(unittest.TestCase):
         }
         posts = {"feed": {"items": [post]}}
         key = hashlib.sha256(server_url.encode()).hexdigest()[:12]
+        handler = server.Handler.__new__(server.Handler)
         with patch.object(server, "subscriptions", posts), \
                 patch.object(server.jellyfin, "read_logins", return_value=({}, None)), \
-                patch.object(server.jellyfin, "login_for", return_value={"username": "feed"}):
-            result = server.jellyfin_image_target(key, item_id)
-            wrong_server = server.jellyfin_image_target("0" * 12, item_id)
-
-        self.assertEqual(result, ((server_url, {"username": "feed"}),
-                                  f"/Items/{item_id}/Images/Primary?maxWidth=640&tag=image-tag"))
-        self.assertIsNone(wrong_server)
+                patch.object(server.jellyfin, "login_for", return_value={"username": "feed"}), \
+                patch.object(handler, "_open_jellyfin", return_value=None) as open_image, \
+                patch.object(handler, "_not_found") as not_found:
+            handler._relay_image(server.IMAGE_RELAY.fullmatch(f"/jellyfin/{key}/images/{item_id}"))
+            handler._relay_image(server.IMAGE_RELAY.fullmatch(f"/jellyfin/{'0' * 12}/images/{item_id}"))
+        open_image.assert_called_once_with(
+            server_url, {"username": "feed"}, f"/Items/{item_id}/Images/Primary?maxWidth=640&tag=image-tag", {})
+        not_found.assert_called_once_with()
 
     def test_cached_direct_image_is_migrated_to_same_origin_route(self):
         server_url = "http://jellyfin.home.arpa:8096"

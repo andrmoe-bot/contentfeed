@@ -65,8 +65,7 @@ class FromScratchTests(RefreshCase):
         server.viewed[self.old["url"]], server.colors[self.old["url"]] = 123, "green"
         self.pages[self.old["url"]] = {"title": "From its page", "published": DAY, "estimated_minutes": 7}
         self.run_refresh({"title": "Example", "items": [copy.deepcopy(self.post)]})
-        self.assertIn(server.address_only(self.old), self.saved()["items"])
-        self.assertEqual(server.address_only(self.old), {"url": self.old["url"], "title": None, "published": None})
+        self.assertIn({"url": self.old["url"], "title": None, "published": None}, self.saved()["items"])
         post = self.shown(self.old["url"])
         self.assertEqual((post["title"], post["published"], post["estimated_minutes"]), ("From its page", DAY, 7))
         self.assertNotIn("description", {k for k, v in post.items() if v == "Stale"})
@@ -81,7 +80,7 @@ class FromScratchTests(RefreshCase):
     def test_a_post_whose_page_failed_waits_with_what_it_got(self):
         self.pages[self.old["url"]] = 503
         status = self.run_refresh({"title": "Example", "items": [copy.deepcopy(self.post)]})
-        self.assertIn(server.address_only(self.old), self.saved()["items"])
+        self.assertIn({"url": self.old["url"], "title": None, "published": None}, self.saved()["items"])
         result = server.feed("score", subscription_url=self.url)
         self.assertIn(self.old["url"], [p["url"] for p in result["incomplete"]])
         self.assertEqual((status["summary"]["gone"], status["summary"]["failed"]), (0, 1))

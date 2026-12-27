@@ -291,26 +291,16 @@ def audio_file_minutes(url: str) -> float | None:
         return None
 
 
-def read_audio_metadata(response: Response, url: str, item: dict[str, Any]) -> None:
-    """Record a direct audio URL and read the duration when it serves an MP3."""
-    item["audio"] = url
-    if response.headers.get_content_type() in ("audio/mpeg", "audio/mp3") or MP3_FILE.search(urlparse(url).path):
-        item["estimated_minutes"] = mp3_minutes(response.read(AUDIO_HEAD_BYTES), file_size(response))
-
-
-def json_ld_date(blocks: list[str]) -> str | None:
-    for block in blocks:
-        m = re.search(r'"datePublished"\s*:\s*"([^"]+)"', block)
-        if m:
-            return m.group(1)
-    return None
-
-
 def meta_date(parser: MetaParser) -> float | None:
     """The date a page states it was published, in its metadata (see DATE_META), its JSON-LD's
     datePublished or its first <time datetime>; None if it states none. Never a date found in its text."""
     value = next((parser.meta[k] for k in DATE_META if parser.meta.get(k)), None)
-    return page_date(value or json_ld_date(parser.json_ld) or parser.time)
+    if not value:
+        for block in parser.json_ld:
+            if match := re.search(r'"datePublished"\s*:\s*"([^"]+)"', block):
+                value = match.group(1)
+                break
+    return page_date(value or parser.time)
 
 
 def cell_date(text: str) -> float | None:

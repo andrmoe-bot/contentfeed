@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import posixpath
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -15,7 +16,7 @@ from typing import Any, IO
 
 import outbound
 from .feeds import FeedError
-from icalendar_parser import ICalendarError, calendar_result, parse_calendar_data, parse_calendar_resource
+from icalendar_parser import ICalendarError, calendar_result, parse_calendar_items
 from .source import Source
 
 USER_AGENT = outbound.USER_AGENT
@@ -25,7 +26,7 @@ READ_ONLY_METHODS = {"GET", "PROPFIND", "REPORT"}
 DAV = "DAV:"
 CAL = "urn:ietf:params:xml:ns:caldav"
 CS = "http://calendarserver.org/ns/"
-CHECK_TIMEOUT = 2  # seconds to wait for a calendar's version; see version()
+CHECK_TIMEOUT = 2  # seconds to wait for a calendar's version
 # A collection's version changes with every change in it: its sync token (RFC 6578), or else its CTag.
 VERSION_PROPS = '<D:sync-token/><CS:getctag/>'
 
@@ -181,13 +182,6 @@ def _request(url: str, method: str = "GET", body: bytes | None = None, headers: 
         raise CalDAVError(f"couldn't fetch calendar {url}: {e}") from e
 
 
-def _parse_calendar_data(body: bytes, resource_url: str) -> dict[str, Any]:
-    try:
-        return parse_calendar_data(body, resource_url)
-    except ICalendarError as e:
-        raise CalDAVError(str(e)) from e
-
-
 def fetch(url: str, login: object = None) -> dict[str, Any]:
     """Fetch an .ics URL or calendar collection using optional service-side Basic credentials."""
     clean_url, auth = _url_and_auth(url, login)
@@ -198,8 +192,11 @@ def fetch(url: str, login: object = None) -> dict[str, Any]:
         try:
             body, final_url, headers = _request(clean_url, headers={"Accept": "text/calendar, */*"}, auth=auth)
             if body.lstrip().startswith(b"BEGIN:VCALENDAR") or "text/calendar" in headers.get("Content-Type", "").lower():
-                return _parse_calendar_data(body, final_url)
-        except CalDAVError:
+                text = body.decode("utf-8-sig", errors="replace")
+                if not re.search(r"(?im)^BEGIN:VCALENDAR\s*$", text) or not re.search(r"(?im)^END:VCALENDAR\s*$", text):
+                    raise ICalendarError("The .ics response is not a complete iCalendar object.")
+                return calendar_result(parse_calendar_items(text, final_url), None, final_url)
+        except (CalDAVError, ICalendarError):
             pass  # Some CalDAV collection URLs also end in .ics.
 
     root = _propfind(clean_url, "<D:resourcetype/><D:displayname/>" + VERSION_PROPS, auth)
@@ -235,7 +232,11 @@ def fetch(url: str, login: object = None) -> dict[str, Any]:
             resource_url = urllib.parse.urljoin(clean_url, href or "")
             data = response.find(f".//{{{CAL}}}calendar-data")
             if data is not None and data.text:
-                items.extend(parse_calendar_resource(data.text, resource_url))
+                try:
+                    items.extend(parse_calendar_items(data.text, resource_url))
+                except ICalendarError:
+                    # One unreadable resource doesn't hide the rest of the calendar.
+                    continue
     return {**calendar_result(items, title, clean_url), "version": version}
 
 
@@ -256,13 +257,6 @@ def _version_of(root: ET.Element) -> str | None:
         if found is not None and found.text and found.text.strip():
             return found.text.strip()
     return None
-
-
-def version(url: str, login: object = None) -> str | None:
-    """The calendar collection's current version, which changes whenever anything in it does, or None if
-    the server doesn't report one. A quick request that answers within CHECK_TIMEOUT or fails."""
-    clean_url, auth = _url_and_auth(url, login)
-    return _version_of(_propfind(clean_url, VERSION_PROPS, auth, timeout=CHECK_TIMEOUT, paced=False))
 
 
 class CalDAVSource(Source):

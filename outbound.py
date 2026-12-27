@@ -1,7 +1,7 @@
 """Per-host pacing for outbound HTTP requests.
 
 Requests to a host go one at a time, at least MIN_INTERVAL apart. When the host shows it is struggling
-or limiting us (see _failure), the next request to it waits longer, doubling with each such failure in
+or limiting us (see BACKOFF_STATUSES), the next request to it waits longer, doubling with each such failure in
 a row from BACKOFF_BASE up to BACKOFF_MAX, and at least as long as its Retry-After asks. Any answer from
 the host, even an error like 404, ends that: the host is up and answering.
 """
@@ -85,7 +85,7 @@ def _release(host: str, outcome: Literal["answered", "failed", "neither"], *,
              retry_after: float = 0.0, reason: str = "") -> None:
     """Let the host's next request go, MIN_INTERVAL from now, or after a failure the back-off,
     and at least retry_after seconds from now. outcome: "answered" (the host is fine, which
-    ends a back-off), "failed" (see _failure) or "neither", such as for a malformed address, which
+    ends a back-off), "failed" (see BACKOFF_STATUSES) or "neither", such as for a malformed address, which
     leaves the count of failures as it is."""
     with _condition:
         state = _hosts[host]
@@ -118,16 +118,6 @@ def _retry_after(value: str | None) -> float:
             return 0
 
 
-def _failure(error: Exception) -> bool:
-    """Whether an error means the host is limiting us or can't answer now, so it should be left alone a
-    while: one of BACKOFF_STATUSES, a timeout or a connection that failed. Other HTTP errors, such as
-    404, are about the request, not the host."""
-    if isinstance(error, urllib.error.HTTPError):
-        return error.code in BACKOFF_STATUSES
-    reason = error.reason if isinstance(error, urllib.error.URLError) else error
-    return isinstance(reason, (TimeoutError, socket.timeout, ConnectionError, socket.gaierror))
-
-
 def _open(request: str | urllib.request.Request, timeout: float,
           redirect_handler: urllib.request.BaseHandler | None) -> Response:
     if redirect_handler is None:
@@ -151,7 +141,15 @@ def urlopen(request: str | urllib.request.Request, timeout: float = 10, *,
     try:
         response = _open(request, timeout, redirect_handler)
     except BaseException as error:
-        if isinstance(error, Exception) and _failure(error):
+        # A limiting HTTP status or a failed connection or timeout calls for back-off.
+        # Other HTTP errors, such as 404, are about the request rather than the host.
+        if isinstance(error, urllib.error.HTTPError):
+            failed = error.code in BACKOFF_STATUSES
+        else:
+            reason_error = error.reason if isinstance(error, urllib.error.URLError) else error
+            failed = isinstance(error, Exception) and isinstance(
+                reason_error, (TimeoutError, socket.timeout, ConnectionError, socket.gaierror))
+        if failed:
             retry_after = _retry_after(error.headers.get("Retry-After")) if isinstance(error, urllib.error.HTTPError) else 0
             reason = f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else (
                 str(getattr(error, "reason", error)) or type(error).__name__)

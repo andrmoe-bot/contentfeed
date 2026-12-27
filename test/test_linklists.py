@@ -18,12 +18,16 @@ RSS = """<?xml version="1.0" encoding="UTF-8"?>
 </channel></rss>"""
 
 
-class FileNameTests(unittest.TestCase):
+class FileNameTests(ServerCase):
     def test_names_are_kept_without_folders_or_odd_characters(self):
-        self.assertEqual(linklists.file_name("C:\\Users\\a\\Radio 1947 (talar).txt"), "Radio-1947-talar.txt")
-        self.assertEqual(linklists.file_name("../../etc/passwd"), "passwd.txt")
-        self.assertEqual(linklists.file_name("hørespel.xml"), "hørespel.xml")
-        self.assertIsNone(linklists.file_name("..."))
+        with patch.object(server, "subscribe", return_value=None):
+            for name, kept in ((r"C:\Users\a\Radio 1947 (talar).txt", "Radio-1947-talar.txt"),
+                               ("../../etc/passwd", "passwd.txt"), ("hørespel.xml", "hørespel.xml")):
+                with self.subTest(name=name):
+                    self.assertEqual(server.upload_list(name, RSS.encode()), (None, f"list:{kept}"))
+            error, url = server.upload_list("...", RSS.encode())
+            self.assertIsNotNone(error)
+            self.assertIsNone(url)
         self.assertIsNone(linklists.name_of("list:../feeds.txt"))
         self.assertEqual(linklists.name_of("list:radio.xml"), "radio.xml")
 

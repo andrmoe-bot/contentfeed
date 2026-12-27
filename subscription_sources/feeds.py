@@ -434,21 +434,15 @@ def videos_on_page(data: object) -> tuple[list[dict[str, Any]], str | None]:
     return videos, token
 
 
-def youtube_channel_id(feed_url: str) -> str | None:
-    if not youtube_playlist_id(feed_url):
-        return None
-    return parse_qs(urlparse(feed_url).query).get("channel_id", [None])[0]
-
-
 _Entry = TypeVar("_Entry")
 
 
 def channel_playlists(feed_url: str) -> list[dict[str, Any]]:
     """Import public playlists as {"id", "title", "videos": ordered video IDs}; uploads aren't a sequence."""
-    channel = youtube_channel_id(feed_url)
     playlist = youtube_playlist_id(feed_url)
     if not playlist:
         return []
+    channel = parse_qs(urlparse(feed_url).query).get("channel_id", [None])[0]
 
     def browse(url: str, parse: Callable[[Any], tuple[list[_Entry], str | None]]) -> list[_Entry]:
         try:
@@ -550,19 +544,6 @@ YT_DATE = re.compile(rb'itemprop="datePublished" content="([^"]+)"')
 
 def video_thumbnail(video_id: str) -> str:
     return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
-
-
-def watch_page_defaults(url: str) -> dict[str, Any]:
-    """The video ID and thumbnail available even if the watch page fails to load."""
-    if video_id := youtube_id(url):
-        return {"youtube": video_id, "image": video_thumbnail(video_id)}
-    return {}
-
-
-def read_watch_page(response: outbound.Response, charset: str) -> tuple[str, float | None]:
-    """Read a YouTube watch page and extract its runtime from the player data."""
-    html = response.read(MAX_WATCH_PAGE_BYTES).decode(charset, errors="replace")
-    return html, youtube_minutes(html)
 
 
 def video_metadata(video_id: str) -> dict[str, Any]:

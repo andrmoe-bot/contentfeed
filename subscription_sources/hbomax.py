@@ -145,14 +145,6 @@ def parse_date(value: str | None) -> datetime | None:
         return None
 
 
-def season_url(url: str, number: int) -> str:
-    parsed_url = urlparse(url)
-    parts = parsed_url.path.strip("/").split("/")
-    show_index = next((i for i, part in enumerate(parts) if part in ("show", "series")), 0)
-    show_path = "/".join(parts[:show_index + 2])
-    return f"{parsed_url.scheme}://{parsed_url.netloc}/{show_path}/s{number}"
-
-
 def read_page(url: str) -> tuple[str, bytes]:
     with open_url(url, "text/html") as response:
         return response.geturl(), response.read(MAX_WATCH_PAGE_BYTES + 1)
@@ -185,10 +177,14 @@ def fetch(url: str) -> dict[str, Any]:
         known = {tuple(post["episode"]) for post in items}
         season_numbers = {season.get("seasonNumber") for season in show["seasons"]
                           if isinstance(season.get("seasonNumber"), int)}
+        parsed_url = urlparse(final_url)
+        parts = parsed_url.path.strip("/").split("/")
+        show_index = next((i for i, part in enumerate(parts) if part in ("show", "series")), 0)
+        show_path = "/".join(parts[:show_index + 2])
         for number in sorted(season_numbers):
             if any(episode[0] == number for episode in known):
                 continue
-            season_page = season_url(final_url, number)
+            season_page = f"{parsed_url.scheme}://{parsed_url.netloc}/{show_path}/s{number}"
             season_final_url, season_body = read_page(season_page)
             if len(season_body) > MAX_WATCH_PAGE_BYTES:
                 raise FeedError("HBO Max's season page is too large to read")

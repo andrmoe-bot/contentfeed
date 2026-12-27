@@ -94,21 +94,21 @@ class PublishedTests(unittest.TestCase):
 
     def test_years_before_our_era_count_back_from_1_bc(self):
         # 1 BC is the year before AD 1, and a leap year, as in the proleptic Gregorian calendar.
-        self.assertEqual(self.date(publishedYear="1 BC")[0], abs_.start_of_year(1) - 366 * 86400)
-        self.assertEqual(abs_.start_of_year(1), -62135596800)  # 0001-01-01
-        bc_399 = abs_.start_of_year(-398)
+        self.assertEqual(self.date(publishedYear="1 BC")[0], self.date(publishedYear="1")[0] - 366 * 86400)
+        self.assertEqual(self.date(publishedYear="1")[0], -62135596800)  # 0001-01-01
+        bc_399 = self.date(publishedYear="399 BC")[0]
         self.assertEqual(self.date(publishedYear="c. 399 BC"), (bc_399, True))
         self.assertEqual(self.date(publishedYear="399 BCE"), (bc_399, False))
         self.assertEqual(self.date(publishedYear="-399"), (bc_399, False))
         # Counted day by day: each year from 399 BC (astronomical -398) to 1 BC (0) before 1 January AD 1
         leap = lambda y: y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
         days = sum(366 if leap(y) else 365 for y in range(-398, 1))
-        self.assertEqual(bc_399, abs_.start_of_year(1) - days * 86400)
+        self.assertEqual(bc_399, self.date(publishedYear="1")[0] - days * 86400)
 
     def test_a_range_is_approximate_and_counts_as_its_last_year(self):
-        self.assertEqual(self.date(publishedYear="c. 475–221 BC"), (abs_.start_of_year(-220), True))
-        self.assertEqual(self.date(publishedYear="475 BC - 221 BC"), (abs_.start_of_year(-220), True))
-        self.assertEqual(self.date(publishedYear="1840-1850"), (abs_.start_of_year(1850), True))
+        self.assertEqual(self.date(publishedYear="c. 475–221 BC"), (self.date(publishedYear="221 BC")[0], True))
+        self.assertEqual(self.date(publishedYear="475 BC - 221 BC"), (self.date(publishedYear="221 BC")[0], True))
+        self.assertEqual(self.date(publishedYear="1840-1850"), (self.date(publishedYear="1850")[0], True))
 
     def test_what_is_no_year_falls_back_to_when_it_was_added(self):
         for value in ("0", "-0", "221–475 BC", "380 BC AD", "unknown", ""):
@@ -121,8 +121,8 @@ class PublishedTests(unittest.TestCase):
         self.assertFalse(server.missing_details(old))  # nothing could make an ancient book's date exact
 
     def test_an_ancient_age_is_counted_in_calendar_years(self):
-        now = abs_.start_of_year(2026)
-        self.assertEqual(ranking.hours_label(int((now - abs_.start_of_year(-398)) // 3600)), "2424 years")
+        now = self.date(publishedYear="2026")[0]
+        self.assertEqual(ranking.hours_label(int((now - self.date(publishedYear="399 BC")[0]) // 3600)), "2424 years")
         self.assertEqual(ranking.hours_label(3 * 365 * 24), "3 years")  # as YouTube's "3 years ago" is read
 
 

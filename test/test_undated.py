@@ -2,6 +2,7 @@
 server.missing_details); first_seen, once used as its date, is gone."""
 
 import time
+from unittest.mock import patch
 
 import ranking
 import server
@@ -63,6 +64,12 @@ class FirstSeenTests(ServerCase):
 
     def test_saved_posts_lose_it_when_loaded(self):
         server.subscriptions[self.url]["items"][0]["first_seen"] = 1
-        self.assertTrue(server.migrate_first_seen())
+        server.save_json(server.FEED_CACHE_FILE, server.subscriptions)
+        args = ["server.py", "--data-dir", str(server.FEED_CACHE_FILE.parent)]
+        with patch("sys.argv", args), patch.object(server, "FeedHTTPServer"), \
+                patch.object(server, "feed_interval", server.feed_interval), \
+                patch.object(server, "feed"), patch.object(server, "lan_addresses", return_value=[]), \
+                patch.object(server.threading, "Thread"), patch("builtins.print"):
+            server.main()
         self.assertNotIn("first_seen", server.subscriptions[self.url]["items"][0])
-        self.assertFalse(server.migrate_first_seen())
+        self.assertNotIn("first_seen", server.load_json(server.FEED_CACHE_FILE)[self.url]["items"][0])

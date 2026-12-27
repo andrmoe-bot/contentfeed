@@ -112,14 +112,6 @@ def missing_login(url: str, logins: dict[str, Any], problem: str | None, path: P
     return f"{server} is a Jellyfin server, but there's no login for it: {why}. Add one like {example}"
 
 
-def is_jellyfin(url: str) -> bool:
-    """Whether url is on a Jellyfin server, for a helpful error when jellyfin.json has no login for it."""
-    try:
-        return "jellyfin" in request(server_of(url), "/System/Info/Public").get("ProductName", "").lower()
-    except (OSError, ValueError, AttributeError):
-        return False
-
-
 def open_url(server: str, path: str, token: str | None = None, body: dict[str, Any] | None = None, headers: dict[str, str] | None = None,
              timeout: float = FETCH_TIMEOUT) -> outbound.Response:
     auth = CLIENT + (f', Token="{token}"' if token else "")
@@ -187,13 +179,6 @@ def image(server: str, item: dict[str, Any]) -> str | None:
     return None
 
 
-def title(item: dict[str, Any]) -> str:
-    if item["Type"] == "Episode":
-        number = f"S{item.get('ParentIndexNumber') or 0}E{item['IndexNumber']}" if item.get("IndexNumber") is not None else ""
-        return " · ".join(x for x in (item.get("SeriesName"), number, item["Name"]) if x)
-    return f"{item['Name']} ({item['ProductionYear']})" if item.get("ProductionYear") else item["Name"]
-
-
 def post(server: str, item: dict[str, Any]) -> dict[str, Any]:
     # When it came out: its air or release date, or its year, and only when neither is known, when it was added.
     year = item.get("ProductionYear")
@@ -204,9 +189,14 @@ def post(server: str, item: dict[str, Any]) -> dict[str, Any]:
         # Keep preview loading on the feed origin; the server relays the image with its Jellyfin login.
         key = hashlib.sha256(server.encode()).hexdigest()[:12]
         picture = f"/jellyfin/{key}/images/{normal_id(item['Id'])}"
+    if item["Type"] == "Episode":
+        number = f"S{item.get('ParentIndexNumber') or 0}E{item['IndexNumber']}" if item.get("IndexNumber") is not None else ""
+        title = " · ".join(x for x in (item.get("SeriesName"), number, item["Name"]) if x)
+    else:
+        title = f"{item['Name']} ({year})" if year else item["Name"]
     p = {
         "url": f"{server}/web/#/details?id={quote(item['Id'])}&serverId={quote(item.get('ServerId', ''))}",
-        "title": title(item)[:300],
+        "title": title[:300],
         "description": (item.get("Overview") or "")[:500],
         "image": picture,
         "_jellyfin_image": image(server, item),
@@ -306,11 +296,6 @@ def playback(url: str, login: dict[str, Any]) -> tuple[str, bool]:
     if not source.get("TranscodingUrl"):
         raise FeedError("Jellyfin can't convert this item for the browser")
     return without_token(source["TranscodingUrl"]), True
-
-
-def stream(server: str, login: dict[str, Any], path: str, headers: dict[str, str]) -> outbound.Response:
-    """Open a video, playlist or segment as the user; the caller closes it."""
-    return as_user(server, login, lambda token, user: open_url(server, path, token, headers=headers, timeout=STREAM_TIMEOUT))
 
 
 class JellyfinSource(Source):

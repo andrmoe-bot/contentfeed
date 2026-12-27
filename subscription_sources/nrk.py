@@ -50,20 +50,6 @@ class _Image(TypedDict):
     url: str
 
 
-def image(images: list[_Image] | None) -> str | None:
-    """The smallest of NRK's sizes that is at least IMAGE_WIDTH wide, or else the largest."""
-    images = sorted(images or [], key=lambda im: im.get("width", 0))
-    return next((im["url"] for im in images if im.get("width", 0) >= IMAGE_WIDTH), images[-1]["url"] if images else None)
-
-
-def parse_date(value: str | None) -> datetime | None:
-    """NRK's dates, such as 2015-09-25T20:30:00+02:00, in Norwegian time."""
-    try:
-        return datetime.fromisoformat(value) if value else None
-    except ValueError:
-        return None
-
-
 MONTHS = ["januar", "februar", "mars", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "desember"]
 # Episodes of the last week are titled by day, such as "I dag · …" or "Fredag · …"; older ones by date.
 RELATIVE_DAY = re.compile(r"^(I dag|I går|Mandag|Tirsdag|Onsdag|Torsdag|Fredag|Lørdag|Søndag)\b")
@@ -71,7 +57,16 @@ RELATIVE_DAY = re.compile(r"^(I dag|I går|Mandag|Tirsdag|Onsdag|Torsdag|Fredag|
 
 def post(series: str, season: str, episode: dict[str, Any], number: list[int] | None) -> dict[str, Any]:
     titles = episode.get("titles") or {}
-    published = parse_date(episode.get("releaseDateOnDemand") or episode.get("usageRights", {}).get("from", {}).get("date"))
+    # NRK's dates, such as 2015-09-25T20:30:00+02:00, in Norwegian time.
+    date = episode.get("releaseDateOnDemand") or episode.get("usageRights", {}).get("from", {}).get("date")
+    try:
+        published = datetime.fromisoformat(date) if date else None
+    except ValueError:
+        published = None
+    # The smallest of NRK's sizes that is at least IMAGE_WIDTH wide, or else the largest.
+    pictures: list[_Image] = sorted(episode.get("image") or [], key=lambda im: im.get("width", 0))
+    image = next((im["url"] for im in pictures if im.get("width", 0) >= IMAGE_WIDTH),
+                 pictures[-1]["url"] if pictures else None)
     name = titles.get("title") or episode["prfId"]
     # A day such as "I går" is replaced by its date, so the title stays right.
     if published:
@@ -80,7 +75,7 @@ def post(series: str, season: str, episode: dict[str, Any], number: list[int] | 
         "url": f"{SITE}/serie/{series}/sesong/{quote(season)}/episode/{quote(episode['prfId'])}",
         "title": (f"S{number[0]}E{number[1]} · {name}" if number else name)[:300],
         "description": (titles.get("subtitle") or "")[:500],
-        "image": image(episode.get("image")),
+        "image": image,
         "youtube": None,
         "estimated_minutes": duration_minutes(episode.get("duration")),
         "published": published.timestamp() if published else None,
