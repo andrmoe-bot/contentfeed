@@ -205,16 +205,16 @@ def post(server: str, item: dict) -> dict:
         "published": published,
         "jellyfin": True,
         "estimated_minutes": (item.get("RunTimeTicks") or 0) / 600_000_000 or None,
-        # A season is a series whose episodes follow each other in episode order; a movie is a series of its own.
-        "series": item["Id"],
+        # A season is a sequence whose episodes follow each other in episode order; a movie is a sequence of its own.
+        "sequence": item["Id"],
     }
     if item["Type"] == "Episode":
         season = item.get("ParentIndexNumber") or 0
-        p["series"] = item.get("SeasonId") or f"{item.get('SeriesId') or item['Id']}:{season}"
+        p["sequence"] = item.get("SeasonId") or f"{item.get('SeriesId') or item['Id']}:{season}"
         if item.get("SeasonId"):
-            p["series_url"] = (f"{server}/web/#/details?id={quote(item['SeasonId'])}"
+            p["sequence_url"] = (f"{server}/web/#/details?id={quote(item['SeasonId'])}"
                                f"&serverId={quote(item.get('ServerId', ''))}")
-        p["series_title"] = " · ".join(x for x in (item.get("SeriesName"), item.get("SeasonName") or f"Season {season}") if x)
+        p["sequence_title"] = " · ".join(x for x in (item.get("SeriesName"), item.get("SeasonName") or f"Season {season}") if x)
         p["episode"] = [season, item.get("IndexNumber") or 0]
     return p
 

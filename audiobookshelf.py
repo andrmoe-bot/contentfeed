@@ -1,7 +1,7 @@
 """Subscriptions to audiobooks on an Audiobookshelf server: a book's chapters, as feed posts.
 
 A subscription is a book's page on the server, such as https://abs.example/item/…, or a series' page,
-such as https://abs.example/library/…/series/…, for every book in the series. Each book is a series in
+such as https://abs.example/library/…/series/…, for every book in the series. Each book is a sequence in
 the feed, like a season of a TV show, and each of its chapters is a post (each audio file, for a book
 without chapters). The login for each server is kept in audiobookshelf.json in the data directory:
 
@@ -270,10 +270,10 @@ def posts(server: str, book: dict, series_id: str | None = None) -> list[dict]:
             "audiobookshelf": True,
             "audio": audio(server, book["id"], files, c["start"], c["end"]),
             "estimated_minutes": max(c["end"] - c["start"], 0) / 60 or None,
-            # Each book is a series of its own, like a season of a show; its chapters follow each other.
-            "series": book["id"],
-            "series_title": book_title[:300],
-            "series_url": f"{server}/item/{quote(book['id'])}",
+            # Each book is a sequence of its own, like a season of a show; its chapters follow each other.
+            "sequence": book["id"],
+            "sequence_title": book_title[:300],
+            "sequence_url": f"{server}/item/{quote(book['id'])}",
             "episode": [sequence, i + 1],
             **({"date_approx": True} if approximate else {}),
         })

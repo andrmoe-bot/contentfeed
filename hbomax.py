@@ -125,10 +125,10 @@ def catalog(body: bytes, url: str) -> tuple[dict, list[dict]]:
                 "youtube": None,
                 "estimated_minutes": duration_minutes(ep.get("duration")),
                 "published": published.timestamp() if published else None,
-                "series": f"{sid}:{sn}",
+                "sequence": f"{sid}:{sn}",
                 "episode": [sn, en],
-                "series_url": f"{parsed_url.scheme}://{parsed_url.netloc}/{show_path}/s{sn}",
-                "series_title": f"Season {sn}",
+                "sequence_url": f"{parsed_url.scheme}://{parsed_url.netloc}/{show_path}/s{sn}",
+                "sequence_title": f"Season {sn}",
                 "hbomax": True,
             }
             posts.append(post)

@@ -21,7 +21,7 @@ def post(url, sub, folder=None, date=NOW, age=None, **extra):
 
 
 def measures_on(terms):
-    return bool(terms["similar_base_percent"] or terms["similar_series_percent"]
+    return bool(terms["similar_base_percent"] or terms["similar_sequence_percent"]
                 or terms["similar_age_weight"] or terms["similar_length_weight"])
 
 
@@ -110,12 +110,12 @@ class FolderSimilarityTests(unittest.TestCase):
                           date=NOW - rng.choice([0, 1, 5, 20, 40]) * 86400 - rng.randrange(3),
                           age=rng.choice([None, None, None, 2, 30]),
                           estimated_minutes=rng.choice([None, 5, 10, 30]),
-                          series_ids=rng.choice([[], ["x"]]))
+                          sequence_ids=rng.choice([[], ["x"]]))
                 it["color"] = rng.choice([None, None, "green", "white"])
                 items.append(it)
             terms = dict(TERMS_ON, above_similarity_penalty=rng.choice([-15, -7.3, -1, 4]),
                          similar_folder_percent=rng.choice([0, 10, 25, 33, 100]),
-                         similar_base_percent=rng.choice([0, 50]), similar_series_percent=rng.choice([0, 75]),
+                         similar_base_percent=rng.choice([0, 50]), similar_sequence_percent=rng.choice([0, 75]),
                          similar_age_weight=rng.choice([0, 1]), similar_length_weight=rng.choice([0, 1]))
             with self.subTest(case=case):
                 self.assertEqual(summary(ranking.rank("score", items, NOW, terms)),
@@ -126,7 +126,7 @@ class FolderSimilarityTests(unittest.TestCase):
     def test_without_folders_the_folder_code_never_runs(self):
         rng = random.Random(7)
         items = [post(f"u{i}", f"s{i % 5}", date=NOW - rng.random() * 90 * 86400) for i in range(60)]
-        for terms in (TERMS_ON, dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0,
+        for terms in (TERMS_ON, dict(TERMS_ON, similar_base_percent=0, similar_sequence_percent=0,
                                      similar_age_weight=0, similar_length_weight=0)):
             off = ranking.rank("score", items, NOW, dict(terms, similar_folder_percent=0))
             with patch.object(ranking, "recent_folder_index", side_effect=AssertionError("indexed folders")):
@@ -135,7 +135,7 @@ class FolderSimilarityTests(unittest.TestCase):
             # With the setting on but no folders, the ranking is the same and spreading has no folders to group.
             self.assertEqual(summary(ranking.rank("score", items, NOW, terms)), summary(off))
         # With every measure off and no folders, it's a plain sort, as before folders existed.
-        plain = dict(TERMS_ON, similar_base_percent=0, similar_series_percent=0,
+        plain = dict(TERMS_ON, similar_base_percent=0, similar_sequence_percent=0,
                      similar_age_weight=0, similar_length_weight=0)
         with patch.object(ranking, "spread_by_similarity", side_effect=AssertionError("spread")):
             ranking.rank("score", items, NOW, plain)
@@ -178,7 +178,7 @@ class FolderSimilarityTests(unittest.TestCase):
                     self.assertEqual(got["similar"]["percent"], want["similar"]["percent"])
 
     def test_folder_alone_matches_only_across_subscriptions(self):
-        terms = dict(TERMS_ON, similar_penalty=-40, similar_base_percent=0, similar_series_percent=0,
+        terms = dict(TERMS_ON, similar_penalty=-40, similar_base_percent=0, similar_sequence_percent=0,
                      similar_age_weight=0, similar_length_weight=0, similar_folder_percent=25)
         opened = post("esa-1", "esa", "space", age=12)
         sibling = post("esa-2", "esa", "space")

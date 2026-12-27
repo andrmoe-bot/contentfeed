@@ -89,22 +89,22 @@ class JellyfinSeasonTests(unittest.TestCase):
             "Id": f"{season}{number}".ljust(32, "0"), "Type": "Episode", "Name": f"E{number}", "SeriesId": "show",
             "SeriesName": "Show", "ParentIndexNumber": season, "IndexNumber": number, **extra})
 
-    def test_each_season_is_a_series(self):
+    def test_each_season_is_a_sequence(self):
         a, b = self.episode(1, 1, SeasonId="s1", SeasonName="Season 1"), self.episode(1, 2, SeasonId="s1")
         c = self.episode(2, 1, SeasonId="s2", SeasonName="Season 2")
-        self.assertEqual((a["series"], b["series"], c["series"]), ("s1", "s1", "s2"))
-        self.assertEqual((a["series_title"], c["series_title"]), ("Show · Season 1", "Show · Season 2"))
-        self.assertEqual(c["series_url"], "http://jf.example/web/#/details?id=s2&serverId=")
+        self.assertEqual((a["sequence"], b["sequence"], c["sequence"]), ("s1", "s1", "s2"))
+        self.assertEqual((a["sequence_title"], c["sequence_title"]), ("Show · Season 1", "Show · Season 2"))
+        self.assertEqual(c["sequence_url"], "http://jf.example/web/#/details?id=s2&serverId=")
 
     def test_season_without_an_id_goes_by_its_number(self):
-        self.assertEqual(self.episode(3, 1)["series"], "show:3")
-        self.assertEqual(self.episode(3, 1)["series_title"], "Show · Season 3")
-        self.assertNotIn("series_url", self.episode(3, 1))
+        self.assertEqual(self.episode(3, 1)["sequence"], "show:3")
+        self.assertEqual(self.episode(3, 1)["sequence_title"], "Show · Season 3")
+        self.assertNotIn("sequence_url", self.episode(3, 1))
 
     def test_next_season_is_not_next_up_after_a_finale(self):
-        import series
+        import sequences
         posts = [self.episode(1, 1, SeasonId="s1"), self.episode(1, 2, SeasonId="s1"), self.episode(2, 1, SeasonId="s2")]
-        groups = series.groups({"title": "Server", "items": posts})
+        groups = sequences.groups({"title": "Server", "items": posts})
         self.assertEqual(sorted(g["title"] for g in groups), ["Show · Season 1", "Show · Season 2"])
         season1 = next(g for g in groups if g["id"] == "s1")
         self.assertEqual(season1["prev"], {posts[1]["url"]: posts[0]})

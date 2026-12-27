@@ -43,10 +43,10 @@ class PlaylistTests(unittest.TestCase):
         subscription = {"items": posts, "youtube_playlists": [{"id": "PL", "videos": ["b", "a"]}]}
         with patch.object(server, "subscriptions", {"channel": subscription}), \
              patch.object(server, "viewed", {}):
-            nxt, unstarted = server.series_state({"channel": []})
+            nxt, unstarted = server.sequence_state({"channel": []})
             self.assertEqual(unstarted, {"a": "Unrelated title"})
             with patch.object(server, "viewed", {"b": 10}):
-                nxt, _ = server.series_state({"channel": []})
+                nxt, _ = server.sequence_state({"channel": []})
                 self.assertEqual(nxt, {"a": "Unrelated title"})
 
     def test_existing_channels_are_backfilled(self):
@@ -57,14 +57,14 @@ class PlaylistTests(unittest.TestCase):
             submit.assert_called_once_with(server.load_older, "channel")
 
 
-class SeriesStateTests(unittest.TestCase):
+class SequenceStateTests(unittest.TestCase):
     def state(self, playlists, *, viewed=None, colors=None, ids=('a', 'b', 'c', 'd')):
         posts = [{"url": v, "youtube": v, "title": v} for v in ids]
         with patch.object(server, 'subscriptions', {'channel': {
                 'items': posts, 'youtube_playlists': [dict(id=str(i), videos=p) for i, p in enumerate(playlists)]}}), \
              patch.object(server, 'viewed', viewed or {}), \
              patch.object(server, 'colors', colors or {}):
-            return server.series_state({'channel': []})
+            return server.sequence_state({'channel': []})
 
     def test_overlapping_playlists_offer_both_successors(self):
         self.assertEqual(self.state([['a', 'b'], ['a', 'c']], viewed={'a': 1})[0], {'b': 'a', 'c': 'a'})
@@ -99,7 +99,7 @@ class SeriesStateTests(unittest.TestCase):
         posts = [{'url': v, 'title': 'Part ' + str(i)} for i, v in enumerate(('a', 'b'), 1)]
         with patch.object(server, 'subscriptions', {'feed': {'items': posts}}), \
              patch.object(server, 'viewed', {}):
-            self.assertEqual(server.series_state({'feed': []})[1], {'b': 'Part 1'})
+            self.assertEqual(server.sequence_state({'feed': []})[1], {'b': 'Part 1'})
 
 
 class ImportLifecycleTests(unittest.TestCase):
@@ -230,7 +230,7 @@ class PlaylistIntegrationTests(server_tests.FeedCacheTests):
         entry.update(feed_url='https://www.youtube.com/feeds/videos.xml?channel_id=UCabc', items=[second, first])
         # Populate the ranking cache before import; importing must invalidate it.
         before = server.feed('score')
-        self.assertFalse(any(p.get('series_first') for p in before['items']))
+        self.assertFalse(any(p.get('sequence_first') for p in before['items']))
         with patch.object(feeds, 'older_videos', return_value=[]), \
              patch.object(feeds, 'channel_playlists', return_value=[{'id': 'PL', 'videos': ['a', 'b']}]):
             server.load_older(self.url)
@@ -239,14 +239,14 @@ class PlaylistIntegrationTests(server_tests.FeedCacheTests):
         ranked = {p['youtube']: p for p in server.feed('score')['items']}
         playlist = [{'title': 'YouTube playlist · PL', 'url': 'https://www.youtube.com/playlist?list=PL',
                      'first': first['url']}]
-        self.assertEqual((ranked['a']['series_list'], ranked['b']['series_list']), (playlist, playlist))
-        self.assertEqual(ranked['b']['series_first'], 'First')
-        self.assertEqual(ranked['b']['score'], ranked['a']['score'] + ranking.TERMS['series_penalty'])
+        self.assertEqual((ranked['a']['sequence_list'], ranked['b']['sequence_list']), (playlist, playlist))
+        self.assertEqual(ranked['b']['sequence_first'], 'First')
+        self.assertEqual(ranked['b']['score'], ranked['a']['score'] + ranking.TERMS['sequence_penalty'])
         self.refresh({'items': [dict(second)], 'title': 'Example'})
         self.assertEqual(server.subscriptions[self.url]['youtube_playlists'], [{'id': 'PL', 'videos': ['a', 'b']}])
         server.viewed[first['url']] = 100
         server.state_version += 1
         ranked = {p['youtube']: p for p in server.feed('score')['items']}
         self.assertEqual(ranked['b']['next_after'], 'First')
-        self.assertIsNone(ranked['b']['series_first'])
+        self.assertIsNone(ranked['b']['sequence_first'])
 
