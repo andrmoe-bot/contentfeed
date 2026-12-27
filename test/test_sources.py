@@ -12,7 +12,7 @@ PRIOR = {"feed_url": "https://blog.example/feed.xml", "etag": "e1", "modified": 
 
 class SourceTableTests(unittest.TestCase):
     def test_every_saved_kind_has_an_entry(self):
-        self.assertEqual(set(server.SOURCES), {"list", "nrk", "hbomax", "citations", "scholar", "jellyfin",
+        self.assertEqual(set(server.SOURCE_BY_NAME), {"list", "nrk", "hbomax", "citations", "scholar", "jellyfin",
                                                "audiobookshelf", "caldav", "feed", "page"})
 
     def test_a_feed_with_a_prior_is_asked_whether_it_changed(self):

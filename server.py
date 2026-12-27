@@ -854,7 +854,6 @@ SOURCE_TABLE = (
            pages=False),
 )
 SOURCE_BY_NAME = {source.name: source for source in SOURCE_TABLE}
-SOURCES = tuple(SOURCE_BY_NAME)
 
 
 def known_source(url: str, old: dict) -> str | None:
