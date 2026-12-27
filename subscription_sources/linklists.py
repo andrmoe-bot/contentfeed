@@ -16,6 +16,7 @@ Uploading a file with the same name again replaces the list, and links no longer
 import re
 import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 from .feeds import FeedError, parse, youtube_id
@@ -49,9 +50,9 @@ def is_feed(text: str) -> bool:
     return text.lstrip("﻿ \t\r\n").startswith("<")
 
 
-def plain_posts(text: str) -> list[dict]:
+def plain_posts(text: str) -> list[dict[str, Any]]:
     """The links in a plain list, in file order, each once, with the title after the link if it has one."""
-    posts: dict[str, dict] = {}
+    posts: dict[str, dict[str, Any]] = {}
     for line in text.splitlines():
         url, title = (line.split(None, 1) + ["", ""])[:2]
         if urlparse(url).scheme not in ("http", "https") or not urlparse(url).netloc or url in posts:
@@ -61,7 +62,7 @@ def plain_posts(text: str) -> list[dict]:
     return list(posts.values())
 
 
-def read(text: str, name: str) -> dict:
+def read(text: str, name: str) -> dict[str, Any]:
     """The subscription a list file makes, like feeds.fetch(): all its links, as the whole list ("complete"),
     so links taken out of the file leave the feed."""
     if is_feed(text):
@@ -83,7 +84,7 @@ def read(text: str, name: str) -> dict:
     }
 
 
-def fetch(path: Path) -> dict:
+def fetch(path: Path) -> dict[str, Any]:
     try:
         data = path.read_bytes()
     except FileNotFoundError as e:
@@ -94,8 +95,11 @@ def fetch(path: Path) -> dict:
 class LinkListSource(Source):
     name = "list"
 
-    def read(self, url: str, prior: dict | None, force: bool) -> dict:
-        return fetch(self.data_files["LISTS_DIR"] / name_of(url))
+    def read(self, url: str, prior: dict[str, Any] | None, force: bool) -> dict[str, Any]:
+        name = name_of(url)
+        if name is None:
+            raise FeedError(f"invalid link list URL: {url}")
+        return fetch(self.data_files["LISTS_DIR"] / name)
 
     def claims(self, url: str) -> bool:
         return bool(name_of(url))

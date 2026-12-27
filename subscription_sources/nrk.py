@@ -14,7 +14,9 @@ import json
 import re
 import time
 import urllib.error
+from collections.abc import Set
 from datetime import datetime
+from typing import Any, NotRequired, TypedDict
 from urllib.parse import quote, urlparse
 
 from content_length import duration_minutes
@@ -42,12 +44,18 @@ def series_id(url: str) -> str | None:
     return m.group(1) if m else None
 
 
-def request(path: str) -> dict:
+def request(path: str) -> dict[str, Any]:
     with open_url(API + path, "application/json") as r:
-        return json.loads(r.read(MAX_FEED_BYTES))
+        data: dict[str, Any] = json.loads(r.read(MAX_FEED_BYTES))
+        return data
 
 
-def image(images: list | None) -> str | None:
+class _Image(TypedDict):
+    width: NotRequired[int]
+    url: str
+
+
+def image(images: list[_Image] | None) -> str | None:
     """The smallest of NRK's sizes that is at least IMAGE_WIDTH wide, or else the largest."""
     images = sorted(images or [], key=lambda im: im.get("width", 0))
     return next((im["url"] for im in images if im.get("width", 0) >= IMAGE_WIDTH), images[-1]["url"] if images else None)
@@ -75,7 +83,7 @@ def dated(name: str, day: datetime | None) -> str:
     return RELATIVE_DAY.sub(f"{day.day}. {MONTHS[day.month - 1]}", name) if day else name
 
 
-def post(series: str, season: str, episode: dict, number: list[int] | None) -> dict:
+def post(series: str, season: str, episode: dict[str, Any], number: list[int] | None) -> dict[str, Any]:
     titles = episode.get("titles") or {}
     published = parse_date(episode.get("releaseDateOnDemand") or episode.get("usageRights", {}).get("from", {}).get("date"))
     name = dated(titles.get("title") or episode["prfId"], published)
@@ -97,18 +105,21 @@ def post(series: str, season: str, episode: dict, number: list[int] | None) -> d
     return p
 
 
-def available(episode: dict) -> bool:
+def available(episode: dict[str, Any]) -> bool:
     """Whether it can be watched now: not one that's coming later, or no longer available."""
     return episode.get("availability", {}).get("status", "available") == "available" and bool(episode.get("prfId"))
 
 
-def fetch(url: str, known: set[str] = frozenset()) -> dict:
+def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:
     """The series' episodes that can be watched, like feeds.fetch(). known: urls the feed already has."""
     series = series_id(url)
+    if series is None:
+        raise FeedError(f"invalid NRK TV series URL: {url}")
     try:
         data = request(f"/tv/catalog/series/{quote(series)}")
         embedded = data.get("_embedded", {})
-        info = data.get(data.get("seriesType")) or {}  # such as data["sequential"], with its titles
+        series_type = data.get("seriesType") or ""
+        info = data.get(series_type) or {}  # such as data["sequential"], with its titles
         if data.get("seriesType") == "sequential":
             items = [
                 post(series, last_part(season["_links"]["self"]["href"]), ep,
@@ -149,7 +160,7 @@ def fetch(url: str, known: set[str] = frozenset()) -> dict:
 class NRKSource(Source):
     name = "nrk"
 
-    def read(self, url: str, prior: dict | None, force: bool) -> dict:
+    def read(self, url: str, prior: dict[str, Any] | None, force: bool) -> dict[str, Any]:
         return fetch(url, saved_urls(prior))
 
     def claims(self, url: str) -> bool:

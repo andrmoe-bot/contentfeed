@@ -12,7 +12,10 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from email.message import Message
 from email.utils import parsedate_to_datetime
+from types import TracebackType
+from typing import Any, Literal, Protocol, Self, TypedDict, cast
 from urllib.parse import urlparse
 
 MIN_INTERVAL = 1.0
@@ -22,30 +25,54 @@ RETRY_AFTER_MAX = 3600.0  # the longest Retry-After honoured
 BACKOFF_STATUSES = {429, 502, 503, 504}  # too many requests, or the host (or its gateway) can't serve now
 USER_AGENT = "Mozilla/5.0 (compatible; ContentFeed/1.0)"  # for web pages, feeds and calendars
 _condition = threading.Condition()
-_hosts = {}
+
+
+class _HostState(TypedDict):
+    active: bool
+    next: float
+    failures: int
+
+
+_hosts: dict[str, _HostState] = {}
+
+
+class Response(Protocol):
+    @property
+    def headers(self) -> Message: ...
+
+    @property
+    def status(self) -> int: ...
+
+    def read(self, *args: int) -> bytes: ...
+    def geturl(self) -> str: ...
+    def close(self) -> None: ...
+    def __enter__(self) -> Self: ...
+    def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None,
+                 traceback: TracebackType | None) -> None: ...
 
 
 class _Response:
-    def __init__(self, response, host):
+    def __init__(self, response: Response, host: str) -> None:
         self._response, self._host, self._closed, self._failed = response, host, False, False
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> Any:
         return getattr(self._response, name)
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *args):
+    def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None,
+                 traceback: TracebackType | None) -> None:
         self.close()
 
-    def read(self, *args):
+    def read(self, *args: int) -> bytes:
         try:
             return self._response.read(*args)
         except (TimeoutError, ConnectionError):  # the host stopped answering partway
             self._failed = True
             raise
 
-    def close(self):
+    def close(self) -> None:
         if not self._closed:
             self._closed = True
             try:
@@ -54,7 +81,8 @@ class _Response:
                 _release(self._host, "failed" if self._failed else "answered", reason="stopped answering partway")
 
 
-def _release(host, outcome, *, retry_after=0.0, reason=""):
+def _release(host: str, outcome: Literal["answered", "failed", "neither"], *,
+             retry_after: float = 0.0, reason: str = "") -> None:
     """Let the host's next request go, MIN_INTERVAL from now, or after a failure the back-off (see
     _backoff), and at least retry_after seconds from now. outcome: "answered" (the host is fine, which
     ends a back-off), "failed" (see _failure) or "neither", such as for a malformed address, which
@@ -74,16 +102,16 @@ def _release(host, outcome, *, retry_after=0.0, reason=""):
         _condition.notify_all()
 
 
-def _backoff(failures):
+def _backoff(failures: int) -> float:
     """The wait after this many failures in a row: BACKOFF_BASE, doubling each time, up to BACKOFF_MAX."""
     return min(BACKOFF_MAX, BACKOFF_BASE * 2 ** min(failures - 1, 30))
 
 
-def _ordinal(n):
+def _ordinal(n: int) -> str:
     return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
-def _retry_after(value):
+def _retry_after(value: str | None) -> float:
     """Seconds to wait from a Retry-After header, given as seconds or as a date; 0 if there's none."""
     if not value:
         return 0
@@ -96,24 +124,25 @@ def _retry_after(value):
             return 0
 
 
-def _failure(error):
+def _failure(error: Exception) -> bool:
     """Whether an error means the host is limiting us or can't answer now, so it should be left alone a
     while: one of BACKOFF_STATUSES, a timeout or a connection that failed. Other HTTP errors, such as
     404, are about the request, not the host."""
     if isinstance(error, urllib.error.HTTPError):
         return error.code in BACKOFF_STATUSES
-    if isinstance(error, urllib.error.URLError):
-        error = error.reason
-    return isinstance(error, (TimeoutError, socket.timeout, ConnectionError, socket.gaierror))
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    return isinstance(reason, (TimeoutError, socket.timeout, ConnectionError, socket.gaierror))
 
 
-def _open(request, timeout, redirect_handler):
+def _open(request: str | urllib.request.Request, timeout: float,
+          redirect_handler: urllib.request.BaseHandler | None) -> Response:
     if redirect_handler is None:
-        return urllib.request.urlopen(request, timeout=timeout)
-    return urllib.request.build_opener(redirect_handler).open(request, timeout=timeout)
+        return cast(Response, urllib.request.urlopen(request, timeout=timeout))
+    return cast(Response, urllib.request.build_opener(redirect_handler).open(request, timeout=timeout))
 
 
-def urlopen(request, timeout=10, *, redirect_handler=None, paced=True):
+def urlopen(request: str | urllib.request.Request, timeout: float = 10, *,
+            redirect_handler: urllib.request.BaseHandler | None = None, paced: bool = True) -> Response:
     """Open one request at a time per host, spaced and backed off as the module says. paced=False skips
     that, for tiny requests that must answer at once, such as checking whether a calendar changed."""
     if not paced:

@@ -7,6 +7,8 @@ feed at all are read by pages.py instead.
 """
 
 import json
+from collections.abc import Callable, Iterator
+from typing import Any, TypeVar
 import re
 import time
 import urllib.error
@@ -39,7 +41,7 @@ class NoFeed(FeedError):
     """The page has no feed, so pages.py can read its posts from the page itself."""
 
 
-def open_url(url: str, accept: str, headers: dict | None = None):
+def open_url(url: str, accept: str, headers: dict[str, str] | None = None) -> outbound.Response:
     """urlopen with our User-Agent. YouTube gets a cookie that skips its EU consent page."""
     h = {"User-Agent": USER_AGENT, "Accept": accept, **(headers or {})}
     if urlparse(url).netloc.lower().endswith("youtube.com"):
@@ -83,21 +85,21 @@ class MetaParser(HTMLParser):
 
     MAX_TEXT = 20_000
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.meta: dict[str, str] = {}
         self.icon: str | None = None
         self.time: str | None = None
         self.video: str | None = None  # the src of the first <video>, or of a <source> in it
         self.audio: str | None = None  # the same for <audio>
-        self._in_media = None  # "video" or "audio" while inside one
+        self._in_media: str | None = None  # "video" or "audio" while inside one
         self.json_ld: list[str] = []
-        self._in = None  # "title", "json_ld", "script" or "style" while inside one
+        self._in: str | None = None  # "title", "json_ld", "script" or "style" while inside one
         self.title = ""
         self.text: list[str] = []  # the page's visible text, up to MAX_TEXT characters
         self._text_length = 0
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = {k.lower(): (v or "") for k, v in attrs}
         if tag == "meta":
             key = (a.get("property") or a.get("name") or a.get("itemprop") or "").lower()
@@ -121,13 +123,13 @@ class MetaParser(HTMLParser):
         elif tag == "source" and self._in_media and not getattr(self, self._in_media):
             setattr(self, self._in_media, a.get("src") or None)
 
-    def handle_endtag(self, tag):
+    def handle_endtag(self, tag: str) -> None:
         if tag in ("title", "script", "style"):
             self._in = None
         elif tag == self._in_media:
             self._in_media = None
 
-    def handle_data(self, data):
+    def handle_data(self, data: str) -> None:
         if self._in == "title":
             self.title += data
         elif self._in == "json_ld":
@@ -140,17 +142,17 @@ class MetaParser(HTMLParser):
 class LinkFinder(HTMLParser):
     """Collects <link rel="alternate" type="...rss/atom..."> feed links from a page."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.feeds: list[str] = []
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = {k.lower(): (v or "") for k, v in attrs}
         if tag == "link" and "alternate" in a.get("rel", "").lower() and a.get("type", "").lower() in FEED_TYPES:
             self.feeds.append(a.get("href", ""))
 
 
-def fetch(url: str, etag: str | None = None, modified: str | None = None) -> dict | None:
+def fetch(url: str, etag: str | None = None, modified: str | None = None) -> dict[str, Any] | None:
     """Fetch and parse a feed. Returns None if unchanged since etag/modified (HTTP 304)."""
     headers = {}
     if etag:
@@ -203,8 +205,8 @@ def discover(url: str) -> str:
     m = re.search(r"feeds/videos\.xml\?channel_id=(UC[\w-]+)", text) or re.search(
         r'"(?:externalId|channelId)":"(UC[\w-]+)"', text
     )
-    if m:
-        return known_feed_url(f"https://www.youtube.com/channel/{m.group(1)}")
+    if m and (channel_feed := known_feed_url(f"https://www.youtube.com/channel/{m.group(1)}")):
+        return channel_feed
     usual = usual_feed(final_url)
     if usual:
         return usual
@@ -224,41 +226,41 @@ def usual_feed(page_url: str) -> str | None:
     return None
 
 
-def local(tag) -> str:
+def local(tag: object) -> str:
     return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
 
 
-def child(el, name: str):
+def child(el: ET.Element, name: str) -> ET.Element | None:
     return next((c for c in el if local(c.tag) == name), None)
 
 
-def text_of(el, *names: str) -> str:
+def text_of(el: ET.Element, *names: str) -> str:
     for name in names:
         c = child(el, name)
         if c is not None and (c.text or "").strip():
-            return c.text.strip()
+            return (c.text or "").strip()
     return ""
 
 
 class TextAndImage(HTMLParser):
     """Plain text of an HTML fragment, plus its first image."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self.image: str | None = None
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "img" and not self.image:
             self.image = dict(attrs).get("src")
         if tag in BLOCK_TAGS:
             self.parts.append(" ")
 
-    def handle_endtag(self, tag):
+    def handle_endtag(self, tag: str) -> None:
         if tag in BLOCK_TAGS:
             self.parts.append(" ")
 
-    def handle_data(self, data):
+    def handle_data(self, data: str) -> None:
         self.parts.append(data)
 
 
@@ -286,20 +288,20 @@ def parse_date(value: str) -> float | None:
     return dt.timestamp()
 
 
-def item_link(entry) -> str:
+def item_link(entry: ET.Element) -> str:
     for c in entry:
         if local(c.tag) == "link":
             if c.get("href") and c.get("rel", "alternate") == "alternate":
-                return c.get("href")  # Atom
+                return c.get("href", "")  # Atom
             if (c.text or "").strip():
-                return c.text.strip()  # RSS
+                return (c.text or "").strip()  # RSS
     guid = child(entry, "guid")
     if guid is not None and guid.get("isPermaLink", "true") == "true" and (guid.text or "").startswith("http"):
-        return guid.text.strip()
+        return (guid.text or "").strip()
     return ""
 
 
-def item_image(entry) -> str | None:
+def item_image(entry: ET.Element) -> str | None:
     for el in entry.iter():
         name = local(el.tag)
         if name == "thumbnail" and el.get("url"):  # media:thumbnail
@@ -321,7 +323,7 @@ def is_audio_url(url: str) -> bool:
     return bool(AUDIO_FILE.search(urlparse(url).path))
 
 
-def item_audio(entry) -> str | None:
+def item_audio(entry: ET.Element) -> str | None:
     """A podcast episode's audio file: its <enclosure>, or a media:content that is audio."""
     for el in entry.iter():
         name, url, kind = local(el.tag), el.get("url") or "", el.get("type", "")
@@ -331,7 +333,7 @@ def item_audio(entry) -> str | None:
     return None
 
 
-def parse(body: bytes, base_url: str, limit: int | None = MAX_ITEMS_PER_FEED) -> dict:
+def parse(body: bytes, base_url: str, limit: int | None = MAX_ITEMS_PER_FEED) -> dict[str, Any]:
     """Parse RSS 2.0, RSS 1.0 (RDF) or Atom into {title, site, items}, with the newest limit items (None: all)."""
     try:
         root = ET.fromstring(body)
@@ -419,7 +421,7 @@ def youtube_playlist_id(feed_url: str) -> str | None:
     return q.get("playlist_id", [None])[0]
 
 
-def find_all(obj, key: str):
+def find_all(obj: object, key: str) -> Iterator[Any]:
     """Every value stored under key, anywhere in nested JSON."""
     if isinstance(obj, dict):
         if key in obj:
@@ -442,7 +444,7 @@ def parse_ago(text: str, now: float) -> float | None:
     return now - int(m.group(1)) * AGO_UNITS[unit]
 
 
-def videos_on_page(data) -> tuple[list[dict], str | None]:
+def videos_on_page(data: object) -> tuple[list[dict[str, Any]], str | None]:
     """The videos in a playlist page or continuation response, and the token for the next batch."""
     videos = []
     for lockup in find_all(data, "lockupViewModel"):
@@ -450,7 +452,8 @@ def videos_on_page(data) -> tuple[list[dict], str | None]:
         if lockup.get("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO" or not vid:
             continue
         meta = lockup.get("metadata", {})
-        title = next(find_all(meta, "title"), {}).get("content", "")
+        title_data: dict[str, Any] = next(find_all(meta, "title"), {})
+        title = title_data.get("content", "")
         parts = [part for row in find_all(meta, "metadataParts") for part in row]
         labels = [part.get("accessibilityLabel", "") for part in parts]
         labels += [part.get("text", {}).get("content", "") for part in parts]
@@ -469,20 +472,23 @@ def videos_on_page(data) -> tuple[list[dict], str | None]:
     return videos, token
 
 
-def youtube_channel_id(feed_url):
+def youtube_channel_id(feed_url: str) -> str | None:
     if not youtube_playlist_id(feed_url):
         return None
     return parse_qs(urlparse(feed_url).query).get("channel_id", [None])[0]
 
 
-def channel_playlists(feed_url):
+_Entry = TypeVar("_Entry")
+
+
+def channel_playlists(feed_url: str) -> list[dict[str, Any]]:
     """Import public playlists as {"id", "title", "videos": ordered video IDs}; uploads aren't a sequence."""
     channel = youtube_channel_id(feed_url)
     playlist = youtube_playlist_id(feed_url)
     if not playlist:
         return []
 
-    def browse(url, parse):
+    def browse(url: str, parse: Callable[[Any], tuple[list[_Entry], str | None]]) -> list[_Entry]:
         try:
             with open_url(url, "text/html") as r:
                 page = r.read(MAX_FEED_BYTES * 2).decode("utf-8", errors="replace")
@@ -505,7 +511,7 @@ def channel_playlists(feed_url):
         except (OSError, ValueError) as e:
             raise FeedError(f"couldn't import playlists: {e}") from e
 
-    def playlist_ids(data):
+    def playlist_ids(data: object) -> tuple[list[str], str | None]:
         ids = [v["contentId"] for v in find_all(data, "lockupViewModel")
                if v.get("contentType") == "LOCKUP_CONTENT_TYPE_PLAYLIST" and v.get("contentId")]
         for key in ("gridPlaylistRenderer", "playlistRenderer"):
@@ -518,9 +524,9 @@ def channel_playlists(feed_url):
     for pid in dict.fromkeys(ids):
         if channel and pid == playlist:
             continue
-        title = None
+        title: str | None = None
 
-        def playlist_page(data):
+        def playlist_page(data: dict[str, Any]) -> tuple[list[dict[str, Any]], str | None]:
             nonlocal title  # the playlist's name, from its first page
             title = title or data.get("metadata", {}).get("playlistMetadataRenderer", {}).get("title")
             return videos_on_page(data)
@@ -530,7 +536,7 @@ def channel_playlists(feed_url):
     return result
 
 
-def older_videos(feed_url: str) -> list[dict]:
+def older_videos(feed_url: str) -> list[dict[str, Any]]:
     """All videos of a YouTube channel or playlist feed, newest first, as feed items with approximate dates.
     How many is limited by the subscriptions' daily limit (see server.DAILY_CHANGE_LIMIT), not here."""
     playlist = youtube_playlist_id(feed_url)
@@ -584,20 +590,20 @@ def video_thumbnail(video_id: str) -> str:
     return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
 
 
-def watch_page_defaults(url: str) -> dict:
+def watch_page_defaults(url: str) -> dict[str, Any]:
     """The video ID and thumbnail available even if the watch page fails to load."""
     if video_id := youtube_id(url):
         return {"youtube": video_id, "image": video_thumbnail(video_id)}
     return {}
 
 
-def read_watch_page(response, charset: str) -> tuple[str, float | None]:
+def read_watch_page(response: outbound.Response, charset: str) -> tuple[str, float | None]:
     """Read a YouTube watch page and extract its runtime from the player data."""
     html = response.read(MAX_WATCH_PAGE_BYTES).decode(charset, errors="replace")
     return html, youtube_minutes(html)
 
 
-def video_metadata(video_id: str) -> dict:
+def video_metadata(video_id: str) -> dict[str, Any]:
     """Read exact publication time and runtime together from one watch-page request."""
     result = {}
     try:
@@ -624,12 +630,12 @@ def video_metadata(video_id: str) -> dict:
 class FeedSource(Source):
     name = "feed"
 
-    def read(self, url: str, prior: dict | None, force: bool) -> dict | None:
+    def read(self, url: str, prior: dict[str, Any] | None, force: bool) -> dict[str, Any] | None:
         if prior is None:
             return fetch(discover(url))
         if force:
             return fetch(prior["feed_url"])
         return fetch(prior["feed_url"], prior.get("etag"), prior.get("modified"))
 
-    def saved_as(self, old: dict) -> bool:
+    def saved_as(self, old: dict[str, Any]) -> bool:
         return bool(old.get("feed_url"))

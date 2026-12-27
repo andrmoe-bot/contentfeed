@@ -10,16 +10,19 @@ import importlib.util
 import random
 import statistics
 import time
+from types import ModuleType
+from typing import Any
 
 import ranking
 
 NOW = 2_000_000_000
 
 
-def fixture(count=10_000, subscriptions=50, span_days=365, recent=True, folders=0):
+def fixture(count: int = 10_000, subscriptions: int = 50, span_days: int = 365,
+            recent: bool = True, folders: int = 0) -> list[dict[str, Any]]:
     """folders: put the subscriptions in this many folders, round robin; 0 for none."""
     rng = random.Random(831)
-    items = []
+    items: list[dict[str, Any]] = []
     for i in range(count):
         sub = f'sub-{i % subscriptions}'
         folder = f'f{i % subscriptions % folders}' if folders else None
@@ -35,7 +38,7 @@ def fixture(count=10_000, subscriptions=50, span_days=365, recent=True, folders=
     return items
 
 
-def terms(module, mode):
+def terms(module: ModuleType, mode: str) -> dict[str, float]:
     # Both similarity penalties are off by default; the benchmark is about them, so turn them on.
     values = dict(module.DEFAULT_TERMS, green_bonus_points=20, length_per_minute=-0.1,
                   similar_penalty=-40, above_similarity_penalty=-15)
@@ -46,7 +49,8 @@ def terms(module, mode):
     return values
 
 
-def measure(module, items, mode, runs, first_page=False):
+def measure(module: ModuleType, items: list[dict[str, Any]], mode: str, runs: int,
+            first_page: bool = False) -> float:
     settings = terms(module, mode)
     module.rank('score', items, NOW, settings)  # warm caches/imports
     samples = []
@@ -65,7 +69,7 @@ def measure(module, items, mode, runs, first_page=False):
     return statistics.median(samples)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline')
     parser.add_argument('--items', type=int, default=10_000)
@@ -77,6 +81,8 @@ def main():
     baseline = None
     if args.baseline:
         spec = importlib.util.spec_from_file_location('baseline_ranking', args.baseline)
+        if spec is None or spec.loader is None:
+            parser.error(f"cannot load baseline {args.baseline}")
         baseline = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(baseline)
     folders = f', {args.folders} folder{"s" if args.folders != 1 else ""}' if args.folders else ''
