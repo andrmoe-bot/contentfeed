@@ -252,11 +252,6 @@ def audio(server: str, book_id: str, files: list[dict[str, Any]], start: float, 
     return f"/audiobookshelf/{relay_key(server)}/{book_id}/{f['ino']}#t={a:.3f},{b:.3f}"
 
 
-def plain(text: str) -> str:
-    """A description without its HTML."""
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text or ""))).strip()
-
-
 def posts(server: str, book: dict[str, Any], series_id: str | None = None) -> list[dict[str, Any]]:
     """A post for each chapter of the book; in a series' subscription, ordered by the book's place in it."""
     meta = book.get("media", {}).get("metadata", {})
@@ -267,12 +262,13 @@ def posts(server: str, book: dict[str, Any], series_id: str | None = None) -> li
     book_title = f"#{place['sequence']} · {title}" if place and place.get("sequence") else title
     files = tracks(book)
     date, approximate = published(book)
+    description = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", meta.get("description") or ""))).strip()
     out = []
     for i, c in enumerate(chapters(book, files)):
         out.append({
             "url": f"{server}/item/{quote(book['id'])}#chapter={i + 1}",
             "title": f"{title} · {c['title']}"[:300],
-            "description": plain(meta.get("description"))[:500],
+            "description": description[:500],
             "image": f"/audiobookshelf/{relay_key(server)}/{book['id']}/cover" if book["media"].get("coverPath") else None,
             "youtube": None,
             "published": date,

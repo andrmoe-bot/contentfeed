@@ -11,9 +11,7 @@ from unittest.mock import patch
 
 import ranking
 import server
-from .support import temporary_data_dir
-
-REAL_SCHEDULE = server.schedule  # ServerCase replaces it; tests that run fetches use it
+from .support import REAL_SUBMIT, mock_page_jobs, temporary_data_dir
 
 
 class ServerCase(unittest.TestCase):
@@ -31,7 +29,7 @@ class ServerCase(unittest.TestCase):
         # One mode, on whatever the calendar holds, whose settings are ranking.TERMS.
         self.stack.enter_context(patch.object(server, "modes", [{"name": "Normal", "when": dict.fromkeys(server.SITUATIONS, True),
                                                       "terms": ranking.TERMS}]))
-        self.stack.enter_context(patch.object(server, "schedule", return_value=None))
+        self.page_jobs = self.stack.enter_context(mock_page_jobs())
         self.stack.enter_context(patch.object(server, "schedule_subscription", return_value=None))
         self.stack.enter_context(patch.object(server, "schedule_video_metadata", return_value=None))
         self.stack.enter_context(patch.object(server.jellyfin, "read_logins", return_value=({}, None)))
@@ -43,6 +41,14 @@ class ServerCase(unittest.TestCase):
         server.subscriptions[self.url] = {"title": "Example", "feed_url": self.url, "source": "feed",
                                            "items": [self.post], "fetched": 1}
         self.fetched_long_ago(self.post)
+
+    def assert_forced_page_job(self, url, *, once=False):
+        if once:
+            self.assertEqual(self.page_jobs.call_count, 1)
+        args, kwargs = self.page_jobs.call_args
+        self.assertEqual(args, (url,))
+        with patch.dict(server.cache, {url: {}}):
+            self.assertFalse(kwargs["unless"]())
 
     def fetched_long_ago(self, *posts):
         """Mark posts' pages as read long ago, so the ones missing details are due to be fetched again
@@ -259,7 +265,7 @@ class FeedCacheTests(ServerCase):
             with self.subTest(green=green):
                 server.save_json(server.SETTINGS_FILE, {"version": 1, "terms": dict(old, green_bonus_points=green)})
                 server.load_settings()
-                self.assertEqual((server.terms_for("Normal")["green_points"], server.terms_for("Normal")["white_points"], server.terms_for("Normal")["red_points"]),
+                self.assertEqual((server.mode_terms("Normal")["green_points"], server.mode_terms("Normal")["white_points"], server.mode_terms("Normal")["red_points"]),
                                  (expected, -5, -100))
 
     def test_settings_are_saved_with_their_version_and_served_with_limits(self):
@@ -267,7 +273,7 @@ class FeedCacheTests(ServerCase):
         saved = server.load_json(server.SETTINGS_FILE)
         self.assertEqual(saved["version"], server.SETTINGS_VERSION)
         server.load_settings()  # task_bonus is the fixed term here, not the old deadline ramp
-        self.assertEqual((server.terms_for("Normal")["task_bonus"], server.terms_for("Normal")["task_deadline_bonus"]), (5, 20))
+        self.assertEqual((server.mode_terms("Normal")["task_bonus"], server.mode_terms("Normal")["task_deadline_bonus"]), (5, 20))
         limits = server.settings()["limits"]
         self.assertEqual(limits["seen_bonus"], {"min": -ranking.LIMIT, "max": ranking.LIMIT, "integer": False})
         self.assertEqual(limits["post_limit"], {"min": 0, "max": ranking.LIMIT, "integer": True})
@@ -275,22 +281,22 @@ class FeedCacheTests(ServerCase):
     def test_saved_settings_ignore_removed_tag_similarity(self):
         server.save_json(server.SETTINGS_FILE, {"terms": dict(ranking.DEFAULT_TERMS, tag_similarity=99)})
         server.load_settings()
-        self.assertEqual(server.terms_for("Normal"), ranking.DEFAULT_TERMS)
+        self.assertEqual(server.mode_terms("Normal"), ranking.DEFAULT_TERMS)
 
     def test_settings_saved_under_the_old_weights_key_still_load(self):
         server.save_json(server.SETTINGS_FILE, {"weights": dict(ranking.DEFAULT_TERMS, seen_bonus=-50)})
         server.load_settings()
-        self.assertEqual(server.terms_for("Normal")["seen_bonus"], -50)
+        self.assertEqual(server.mode_terms("Normal")["seen_bonus"], -50)
 
     def test_old_calendar_urgency_values_migrate_to_renamed_settings(self):
         old = {key: value for key, value in ranking.DEFAULT_TERMS.items() if key != "task_deadline_bonus"}
         old.update(task_bonus=60, event_urgency_bonus=80)  # the removed event ramp is dropped
         server.save_json(server.SETTINGS_FILE, {"terms": old})
         server.load_settings()
-        self.assertEqual(server.terms_for("Normal")["task_deadline_bonus"], 60)
-        self.assertEqual(server.terms_for("Normal")["task_bonus"], 0)
-        self.assertNotIn("event_urgency_bonus", server.terms_for("Normal"))
-        self.assertEqual(server.terms_for("Normal")["event_lead_minutes"], 0)
+        self.assertEqual(server.mode_terms("Normal")["task_deadline_bonus"], 60)
+        self.assertEqual(server.mode_terms("Normal")["task_bonus"], 0)
+        self.assertNotIn("event_urgency_bonus", server.mode_terms("Normal"))
+        self.assertEqual(server.mode_terms("Normal")["event_lead_minutes"], 0)
 
     def test_state_changed_during_ranking_is_not_cached(self):
         original_rank = ranking.rank
@@ -328,7 +334,7 @@ class FeedCacheTests(ServerCase):
         self.assertEqual(len(cached.items), 10)  # nothing past the page is ranked to find more
         shown = [it['url'] for it in result['items'] if not it.get('estimated_minutes')]
         self.assertEqual(len(shown), 5)
-        self.assertEqual([call.args[0] for call in server.schedule.call_args_list], shown)
+        self.assertEqual([call.args[0] for call in self.page_jobs.call_args_list], shown)
 
     def test_the_main_feed_fetches_the_posts_it_leaves_out(self):
         server.subscriptions[self.url]['items'] = self.fetched_long_ago(*(
@@ -336,7 +342,7 @@ class FeedCacheTests(ServerCase):
             for i in range(40)))
         result = server.feed('score', limit=10)
         self.assertEqual((result['total'], result['waiting']), (20, 20))
-        self.assertEqual(len(server.schedule.call_args_list), 20)
+        self.assertEqual(len(self.page_jobs.call_args_list), 20)
 
 
 class LengthEnrichmentTests(ServerCase):
@@ -349,18 +355,18 @@ class LengthEnrichmentTests(ServerCase):
     def test_missing_subscription_length_is_scheduled_and_used(self):
         ranking.TERMS["length_per_minute"] = -2
         result = server.feed("score", enrich=True, subscription_url=self.url)
-        server.schedule.assert_called_with(self.post["url"], force=True)
+        self.assert_forced_page_job(self.post["url"])
         self.assertEqual(result["items"][0]["score"], 0)
         server.cache[self.post["url"]] = {"estimated_minutes": 12, "length_version": 1}
         server.state_version += 1
-        server.schedule.reset_mock()
+        self.page_jobs.reset_mock()
         result = server.feed("score", subscription_url=self.url)
         self.assertEqual(result["items"][0]["score"], -24)
-        server.schedule.assert_not_called()
+        self.page_jobs.assert_not_called()
 
     def test_missing_length_is_not_fetched_with_zero_weight(self):
         server.feed("score", subscription_url=self.url)
-        server.schedule.assert_not_called()
+        self.page_jobs.assert_not_called()
 
     def test_feed_refresh_preserves_known_runtime(self):
         old = dict(self.post, estimated_minutes=20)
@@ -409,7 +415,7 @@ class LengthEnrichmentTests(ServerCase):
         with patch.object(server, 'schedule_video_metadata') as schedule:
             server.feed('score', enrich=True, subscription_url=self.url)
         schedule.assert_called_once_with('abc')
-        server.schedule.assert_not_called()
+        self.page_jobs.assert_not_called()
 
     def test_opening_video_updates_missing_runtime_even_with_exact_date(self):
         self.post.update(youtube='abc')
@@ -433,17 +439,17 @@ class LengthEnrichmentTests(ServerCase):
                       estimated_minutes=10 if i == 9 else None) for i in range(10)]
         server.subscriptions[self.url]['items'] = self.fetched_long_ago(*posts)
         server.feed('score', enrich=True, subscription_url=self.url)
-        self.assertEqual([call.args[0] for call in server.schedule.call_args_list],
+        self.assertEqual([call.args[0] for call in self.page_jobs.call_args_list],
                          [f'https://example.com/{i}' for i in range(8, -1, -1)])
-        server.schedule.reset_mock()
+        self.page_jobs.reset_mock()
         server.feed('score', subscription_url=self.url)
-        server.schedule.assert_not_called()
+        self.page_jobs.assert_not_called()
 
     def test_only_when_asked_also_on_a_cached_feed(self):
         server.feed('score', subscription_url=self.url)
-        server.schedule.assert_not_called()
+        self.page_jobs.assert_not_called()
         server.feed('score', enrich=True, subscription_url=self.url)
-        server.schedule.assert_called_once_with(self.post['url'], force=True)
+        self.assert_forced_page_job(self.post['url'], once=True)
 
 
 class MissingDetailsTests(ServerCase):
@@ -458,7 +464,7 @@ class MissingDetailsTests(ServerCase):
     def test_a_post_enters_the_feed_once_its_details_are_fetched(self):
         result = server.feed('score')
         self.assertEqual((result['items'], result['total'], result['waiting']), ([], 0, 1))
-        server.schedule.assert_called_once_with(self.post['url'], force=True)  # without being asked
+        self.assert_forced_page_job(self.post['url'], once=True)  # without being asked
         self.assertEqual(len(server.feed('score', subscription_url=self.url)['items']), 1)  # its page lists it
         server.cache[self.post['url']] = {"url": self.post['url'], "fetched": time.time(), "length_version": 1,
                                           "estimated_minutes": 12, "media": None}
@@ -514,7 +520,7 @@ class MissingDetailsTests(ServerCase):
         server.subscriptions[self.url]['items'] = [episode, video]
         result = server.feed('score')
         self.assertEqual((len(result['items']), result['waiting']), (2, 0))
-        server.schedule.assert_not_called()
+        self.page_jobs.assert_not_called()
 
     def test_reading_a_page_records_what_it_is(self):
         class Page:
@@ -540,7 +546,7 @@ class MissingDetailsTests(ServerCase):
         result = server.feed('score')
         self.assertEqual((result['items'], result['waiting']), ([], 2))
         # The file is read for its length; the episode's page isn't, as its text would give a reading time.
-        server.schedule.assert_called_once_with(audio['url'], force=True)
+        self.assert_forced_page_job(audio['url'], once=True)
 
 
 class SiteQueueTests(unittest.TestCase):
@@ -607,7 +613,7 @@ class FullRefreshTests(ServerCase):
         def fetch(url):
             release.wait(5)
             return {"url": url, "fetched": 2, "length_version": 1, "estimated_minutes": 229, "media": "video"}
-        with patch.object(server, "schedule", REAL_SCHEDULE), patch.object(server, "fetch_metadata", side_effect=fetch):
+        with patch.object(server, "submit_once", REAL_SUBMIT), patch.object(server, "fetch_metadata", side_effect=fetch):
             server.full_refresh_subscription(self.url)
             with server.lock:
                 status = server.full_refresh_status(self.url)

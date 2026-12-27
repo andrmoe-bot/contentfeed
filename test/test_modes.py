@@ -7,7 +7,7 @@ from unittest.mock import patch
 import icalendar_parser
 import ranking
 import server
-from .support import temporary_data_dir
+from .support import mock_page_jobs, temporary_data_dir
 from .test_caldav import calendar_data
 from .test_ranking import NOW, item
 
@@ -55,7 +55,7 @@ class ServerTestCase(unittest.TestCase):
         self.stack.enter_context(patch.object(server, "pending", set()))
         self.stack.enter_context(patch.object(server, "state_version", 0))
         self.stack.enter_context(patch.object(ranking, "TERMS", dict(ranking.DEFAULT_TERMS)))
-        self.stack.enter_context(patch.object(server, "schedule", return_value=None))
+        self.stack.enter_context(mock_page_jobs())
         self.stack.enter_context(patch.object(server, "schedule_subscription", return_value=None))
         self.feed_url, self.cal_url = "https://example.com/feed", "https://example.com/cal.ics"
         server.FEEDS_FILE.write_text(f"{self.feed_url}\n{self.cal_url}\n")
@@ -511,7 +511,7 @@ class LeadTimeTests(ServerTestCase):
         saved = server.feed("score")
         self.assertEqual((saved["mode"]["until"], past(saved)), (self.at(60), []))
         # A 10-minute lead opens a gap from 10 to 20 minutes from now: the mode changes at the first's end.
-        preview = server.feed("score", terms=dict(server.terms_for("Meeting"), event_lead_minutes=10))
+        preview = server.feed("score", terms=dict(server.mode_terms("Meeting"), event_lead_minutes=10))
         self.assertEqual((preview["mode"]["until"], preview["mode"]["next"]), (self.at(10), "Normal"))
         self.assertEqual(len(past(preview)), 1)
         self.assertIn(past(preview)[0], ("runs 35 minutes past the mode change", "runs 36 minutes past the mode change"))
