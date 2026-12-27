@@ -12,12 +12,22 @@ function show(list, folderList = folders, paused = undefined) {
   render();
   if (paused !== undefined) showPaused(paused, load);
   // While a check is running, look again shortly so its result appears.
-  clearTimeout(pollTimer);
-  if (subs.some((s) => s.checking || s.older === "loading" || refreshing(s))) pollTimer = setTimeout(load, 2000);
+  if (subs.some((s) => s.checking || s.older === "loading" || refreshing(s))) schedulePoll();
+  else clearTimeout(pollTimer);
 }
 
-async function load() {
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(() => load(true), 2000);
+}
+
+async function load(background = false) {
   const { data } = await api("/api/subscriptions");
+  // Replacing a focused native select closes its picker. Retry even if the check has finished.
+  if (background && document.activeElement?.matches("#list .folder-edit select")) {
+    schedulePoll();
+    return;
+  }
   show(data.subscriptions || [], data.folders || [], data.paused ?? null);
 }
 
