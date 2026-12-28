@@ -27,7 +27,8 @@ USER_AGENT = outbound.USER_AGENT
 FETCH_TIMEOUT = 10
 MAX_FEED_BYTES = 20_000_000  # some blogs put every whole post in their feed
 MAX_ITEMS_PER_FEED = 50
-MAX_WATCH_PAGE_BYTES = 4_000_000  # see server.update_video_metadata
+MAX_WATCH_PAGE_BYTES = 4_000_000
+YOUTUBE_HOST = "www.youtube.com"
 FEED_TYPES = ("application/rss+xml", "application/atom+xml", "application/feed+xml", "application/rdf+xml")
 # Where feeds usually are when a page doesn't link to one, tried under the page and then the site
 USUAL_FEEDS = ("feed", "rss.xml", "feed.xml", "index.xml", "atom.xml", "rss")
@@ -537,7 +538,40 @@ def older_videos(feed_url: str) -> list[dict[str, Any]]:
     return items
 
 
+def youtube_minutes(html: str) -> float | None:
+    """YouTube exposes runtime in player data even without duration meta tags."""
+    match = re.search(r'"lengthSeconds"\s*:\s*"?(\d+)', html)
+    if not match:
+        match = re.search(r'"approxDurationMs"\s*:\s*"?(\d+)', html)
+        return duration_minutes(float(match[1]) / 1000) if match else None
+    return duration_minutes(match[1])
+
+
 YT_DATE = re.compile(rb'itemprop="datePublished" content="([^"]+)"')
+
+
+def youtube_metadata(video: str) -> dict[str, float]:
+    """Read the exact publication date and runtime from a YouTube watch page."""
+    metadata: dict[str, float] = {}
+    try:
+        with open_url(f"https://{YOUTUBE_HOST}/watch?v={video}&hl=en", "text/html") as r:
+            page = b""
+            while len(page) < MAX_WATCH_PAGE_BYTES:
+                chunk = r.read(min(256_000, MAX_WATCH_PAGE_BYTES - len(page)))
+                if not chunk:
+                    break
+                page += chunk
+                if match := YT_DATE.search(page):
+                    if date := parse_date(match.group(1).decode()):
+                        metadata["published"] = date
+                if minutes := youtube_minutes(page.decode("utf-8", errors="replace")):
+                    metadata["estimated_minutes"] = minutes
+                # Don't stop at the date: runtime may be in a later chunk.
+                if len(metadata) == 2:
+                    break
+    except OSError:
+        pass
+    return metadata
 
 
 def video_thumbnail(video_id: str) -> str:

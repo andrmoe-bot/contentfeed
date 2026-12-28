@@ -15,7 +15,7 @@ from html import unescape
 from typing import Any
 from urllib.parse import quote, unquote, urlparse
 
-from subscription_sources.feeds import FeedError, open_url
+from .feeds import FeedError, open_url
 
 MANIFEST = "https://api.nb.no/catalog/v3/iiif/{}/manifest"
 ITEM = re.compile(r"^/items/([^/?#]+)")

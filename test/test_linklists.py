@@ -3,8 +3,7 @@ from io import BytesIO
 import unittest
 from unittest.mock import patch
 
-from subscription_sources import linklists
-import nb
+from subscription_sources import linklists, nb
 import ranking
 import server
 from .support import fetch_post_metadata
