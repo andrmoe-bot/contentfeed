@@ -1,11 +1,12 @@
 """The one way a subscription's saved entry changes (see server.apply_change), and a page that says
-it's gone (see server.fetch_metadata)."""
+it's gone (see server.refresh)."""
 
 import copy
 import urllib.error
 from unittest.mock import patch
 
 import server
+from .support import fetch_post_metadata
 from .test_server import ServerCase
 
 
@@ -46,7 +47,7 @@ class GoneTests(ServerCase):
     def fetch(self, code):
         error = urllib.error.HTTPError("https://example.com/post", code, "", {}, None)
         with patch.object(server.feeds, "open_url", side_effect=error):
-            return server.fetch_metadata("https://example.com/post")
+            return fetch_post_metadata("https://example.com/post")
 
     def test_a_page_that_says_its_gone(self):
         for code in (404, 410):

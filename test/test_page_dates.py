@@ -4,6 +4,7 @@ import unittest
 from unittest import mock
 
 import server
+from .support import fetch_post_metadata
 from . import test_content_length
 
 PAGE = "https://blog.example/posts/1"
@@ -11,10 +12,10 @@ DAY = 1_772_712_000  # 2026-03-05T12:00:00Z
 
 
 def fetch(html: str) -> dict:
-    """fetch_metadata of PAGE, served as html."""
+    """Run the metadata job for PAGE, served as html."""
     page = test_content_length.Response(html.encode(), "text/html; charset=utf-8", PAGE)
     with mock.patch.object(server.feeds, "open_url", return_value=page):
-        return server.fetch_metadata(PAGE)
+        return fetch_post_metadata(PAGE)
 
 
 class PageDateTests(unittest.TestCase):

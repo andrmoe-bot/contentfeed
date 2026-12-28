@@ -3,6 +3,7 @@ import random
 import unittest
 
 import ranking
+from .support import match_percent
 from .test_ranking import NOW, item, TERMS_ON
 from .test_above_similarity import greedy_reference
 
@@ -16,21 +17,21 @@ class SubscriptionSimilarityTests(unittest.TestCase):
         self.assertEqual(ranking.DEFAULT_TERMS['similar_base_percent'], 50)
         for days, expected in [(30, 100), (24, 90), (15, 75), (0, 50), (300, 55)]:
             with self.subTest(days=days):
-                self.assertEqual(ranking.similarity(*self.pair(days), ranking.DEFAULT_TERMS, NOW)[0], expected)
+                self.assertEqual(match_percent(*self.pair(days), ranking.DEFAULT_TERMS, NOW), expected)
 
     def test_zero_restores_component_only_and_full_base_ignores_components(self):
         first, second = self.pair(18)
         for base, expected in [(0, 60), (25, 70), (50, 80), (100, 100)]:
             terms = dict(TERMS_ON, similar_base_percent=base)
-            self.assertEqual(ranking.similarity(first, second, terms, NOW)[0], expected)
+            self.assertEqual(match_percent(first, second, terms, NOW), expected)
 
     def test_base_does_not_match_other_subscriptions_or_independent_links(self):
         first, second = self.pair()
         for sub in ['other', None]:
             second['sub'] = sub
-            self.assertEqual(ranking.similarity(first, second, ranking.DEFAULT_TERMS, NOW)[0], 0)
+            self.assertEqual(match_percent(first, second, ranking.DEFAULT_TERMS, NOW), 0)
         first['sub'] = None
-        self.assertEqual(ranking.similarity(first, first, ranking.DEFAULT_TERMS, NOW)[0], 100)
+        self.assertEqual(match_percent(first, first, ranking.DEFAULT_TERMS, NOW), 100)
 
     def test_base_alone_works_without_available_components(self):
         terms = dict(TERMS_ON, similar_age_weight=0,

@@ -5,7 +5,7 @@ import threading
 from unittest.mock import patch
 
 import server
-from .support import REAL_SUBMIT
+from .support import mock_post_metadata, refresh_status, REAL_SUBMIT
 from .test_server import ServerCase
 
 DAY = 1_772_712_000
@@ -22,7 +22,7 @@ class RefreshCase(ServerCase):
         server.subscriptions[self.url].update(items=[self.post, self.old], etag="e", older_loaded=1, error="old error",
                                               title="Stale name")
         self.fetched_long_ago(self.old)
-        self.pages = {}  # url -> what fetch_metadata gives, or an HTTP status
+        self.pages = {}  # url -> the metadata the page provides, or an HTTP status
 
     def page(self, url):
         answer = self.pages.get(url, {"title": "Some page", "published": DAY, "estimated_minutes": 4})
@@ -34,13 +34,12 @@ class RefreshCase(ServerCase):
     def run_refresh(self, fresh, source="feed"):
         with patch.object(server, "read_source", return_value=(source, fresh)) as read, \
                 patch.object(server, "submit_once", REAL_SUBMIT), \
-                patch.object(server, "fetch_metadata", side_effect=self.page):
+                mock_post_metadata(self.page):
             server.full_refresh_subscription(self.url)
             run = server.full_refreshes[self.url]
             self.assertTrue(run.get("error") or run["batch"].wait(5))
         read.assert_called_once_with(self.url, None, True)  # found again and read whole
-        with server.lock:
-            return server.full_refresh_status(self.url)
+        return refresh_status(self.url)
 
     def saved(self):
         return server.subscriptions[self.url]
@@ -124,14 +123,13 @@ class CancelTests(RefreshCase):
             release.wait(5)  # the first fetch is under way while the others wait in example.com's queue
             return self.page(url)
         with patch.object(server, "read_source", return_value=("feed", {"title": "Example", "items": posts})), \
-                patch.object(server, "submit_once", REAL_SUBMIT), patch.object(server, "fetch_metadata", side_effect=page):
+                patch.object(server, "submit_once", REAL_SUBMIT), mock_post_metadata(page):
             server.full_refresh_subscription(self.url)
             self.assertTrue(started.wait(5))
             self.assertEqual(server.cancel_full_refresh_api({"url": self.url})[1], 200)
             release.set()
             self.assertTrue(server.full_refreshes[self.url]["batch"].wait(5))
-        with server.lock:
-            status = server.full_refresh_status(self.url)
+        status = refresh_status(self.url)
         self.assertEqual(len(fetched), 1)
         self.assertEqual((status["phase"], status["cancelled"], status["done"], status["total"]), ("done", True, 1, 5))
         self.assertIsNotNone(status["summary"])
@@ -146,11 +144,10 @@ class CancelTests(RefreshCase):
             server.cancel_full_refresh_api({"url": self.url})
             return "feed", {"title": "Example", "items": []}
         with patch.object(server, "read_source", side_effect=read), \
-                patch.object(server, "fetch_metadata", side_effect=AssertionError("nothing is fetched")):
+                patch.object(server, "fetch_page_metadata", side_effect=AssertionError("nothing is fetched")):
             server.full_refresh_subscription(self.url)
         self.assertEqual(self.saved(), before)
-        with server.lock:
-            status = server.full_refresh_status(self.url)
+        status = refresh_status(self.url)
         self.assertEqual((status["phase"], status["cancelled"], status["total"]), ("done", True, 0))
 
     def test_nothing_to_cancel(self):
@@ -163,17 +160,16 @@ class CancelTests(RefreshCase):
 class StartTests(RefreshCase):
     def test_a_refresh_shows_under_way_as_soon_as_its_started(self):
         with patch.object(server, "submit_once") as submit:
-            self.assertTrue(server.start_full_refresh(self.url))
-            self.assertTrue(server.start_full_refresh(self.url))  # one at a time
+            self.assertTrue(server.start_full_refresh_api({'url': self.url})[0]['ok'])
+            self.assertTrue(server.start_full_refresh_api({'url': self.url})[0]['ok'])  # one at a time
         submit.assert_called_once_with(server.full_refresh_subscription, self.url)
         status = server.subscription_status()[0]["full_refresh"]
         self.assertEqual((status["phase"], status["cancelled"]), ("queued", False))
 
     def test_cancelled_before_it_started_it_reads_nothing(self):
         with patch.object(server, "submit_once"):
-            server.start_full_refresh(self.url)
+            server.start_full_refresh_api({'url': self.url})[0]['ok']
         self.assertEqual(server.cancel_full_refresh_api({"url": self.url})[1], 200)
         with patch.object(server, "read_source", side_effect=AssertionError("nothing is read")):
             server.full_refresh_subscription(self.url)
-        with server.lock:
-            self.assertEqual(server.full_refresh_status(self.url)["phase"], "done")
+        self.assertEqual(refresh_status(self.url)["phase"], "done")

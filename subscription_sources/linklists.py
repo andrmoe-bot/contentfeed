@@ -40,18 +40,6 @@ def is_feed(text: str) -> bool:
     return text.lstrip("﻿ \t\r\n").startswith("<")
 
 
-def plain_posts(text: str) -> list[dict[str, Any]]:
-    """The links in a plain list, in file order, each once, with the title after the link if it has one."""
-    posts: dict[str, dict[str, Any]] = {}
-    for line in text.splitlines():
-        url, title = (line.split(None, 1) + ["", ""])[:2]
-        if urlparse(url).scheme not in ("http", "https") or not urlparse(url).netloc or url in posts:
-            continue
-        posts[url] = {"url": url, "title": " ".join(title.split())[:300] or url, "description": "",
-                      "image": None, "youtube": youtube_id(url), "published": None}
-    return list(posts.values())
-
-
 def read(text: str, name: str) -> dict[str, Any]:
     """The subscription a list file makes, like feeds.fetch(): all its links, as the whole list ("complete"),
     so links taken out of the file leave the feed."""
@@ -60,7 +48,16 @@ def read(text: str, name: str) -> dict[str, Any]:
         items, title = feed["items"], feed["title"]
         icon = feed["icon"] if feed["site"].startswith("http") else None  # the site the list's <link> names
     else:
-        items, title, icon = plain_posts(text), "", None
+        # Keep distinct links in file order, with any title written after the URL.
+        posts: dict[str, dict[str, Any]] = {}
+        for line in text.splitlines():
+            url, label = (line.split(None, 1) + ["", ""])[:2]
+            parsed = urlparse(url)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc or url in posts:
+                continue
+            posts[url] = {"url": url, "title": " ".join(label.split())[:300] or url, "description": "",
+                          "image": None, "youtube": youtube_id(url), "published": None}
+        items, title, icon = list(posts.values()), "", None
     if not items:
         raise FeedError("no links in the file: put one link per line, starting with http:// or https://, "
                         "or upload an RSS or Atom file")

@@ -5,7 +5,7 @@ import time
 
 import ranking
 import server
-from .support import run_startup
+from .support import compare_match, run_startup
 from .test_server import ServerCase
 
 
@@ -41,7 +41,7 @@ class UndatedPostTests(ServerCase):
     def test_its_age_is_left_out_of_similarity(self):
         item, other = ({**p, "date": p["published"], "sub": self.url} for p in (self.undated, self.post))
         now = time.time()
-        percent, reason = ranking.similarity(item, other, ranking.TERMS, now)
+        percent, reason = compare_match(item, other, ranking.TERMS, now)
         self.assertIn("age unknown; using length only", reason)
         length_only = round(50 + 0.5 * 100 * 5 / 7)  # the base, plus the remainder times the lengths' ratio
         self.assertEqual(percent, length_only)

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import ranking
 import server
-from .support import mock_page_jobs, temporary_data_dir
+from .support import match_percent, mock_page_jobs, temporary_data_dir
 from .test_ranking import OLD_POINTS
 
 
@@ -167,7 +167,7 @@ class PostPageTests(unittest.TestCase):
         self.assertNotIn(self.url, self.urls(page['similar']['items']))
         self.assertEqual(page['similar']['total'], 2)
         for p in page['similar']['items']:
-            self.assertEqual(p['related_percent'], ranking.similarity(page['item'], p, ranking.TERMS, server.time.time())[0])
+            self.assertEqual(p['related_percent'], match_percent(page['item'], p, ranking.TERMS, server.time.time()))
         self.assertEqual(server.viewed, {})  # Browsing the page does not open its source.
 
     def test_overlapping_playlists_keep_imported_order(self):
@@ -223,7 +223,7 @@ class PostPageTests(unittest.TestCase):
         page = self.page()
         self.assertEqual(page['item']['score'], ranking.TERMS['sequence_penalty'])
         self.assertEqual(server.feed('score'), before)
-        server.set_viewed(self.url)
+        server.viewed_api({'url': self.url})[0]['ok']
         page = self.page()
         self.assertIsNotNone(page['item']['last_viewed'])
         for group in page['sequences']:
@@ -240,7 +240,7 @@ class PostPageTests(unittest.TestCase):
         self.assertEqual(set(self.urls(page['items'])), set(self.urls(self.posts)))
         self.assertTrue(all(post['sub'] == self.sub for post in page['items']))
         self.assertEqual(self.page(url=url)['error'], 'Post not found')
-        self.assertFalse(server.set_viewed(url))
+        self.assertFalse(server.viewed_api({'url': url})[0]['ok'])
         self.assertEqual(legacy.read_text(), url + '\n')
 
     def test_enrichment_happens_only_when_requested(self):

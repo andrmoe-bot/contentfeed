@@ -195,19 +195,6 @@ def published(book: dict[str, Any]) -> tuple[float | None, bool]:
     return (book["addedAt"] / 1000 if book.get("addedAt") else None), False
 
 
-def tracks(book: dict[str, Any]) -> list[dict[str, Any]]:
-    """The book's audio files in playing order, each with "ino", "start" and "end" in seconds of the book."""
-    files = sorted((f for f in book.get("media", {}).get("audioFiles", []) if not f.get("exclude") and not f.get("invalid")),
-                   key=lambda f: f.get("index") or 0)
-    out, start = [], 0.0
-    for f in files:
-        end = start + (f.get("duration") or 0)
-        out.append({"ino": str(f["ino"]), "start": start, "end": end,
-                    "title": re.sub(r"\.\w+$", "", (f.get("metadata") or {}).get("filename") or "")})
-        start = end
-    return out
-
-
 def posts(server: str, book: dict[str, Any], series_id: str | None = None) -> list[dict[str, Any]]:
     """A post for each chapter of the book; in a series' subscription, ordered by the book's place in it."""
     meta = book.get("media", {}).get("metadata", {})
@@ -221,7 +208,16 @@ def posts(server: str, book: dict[str, Any], series_id: str | None = None) -> li
         sequence = 0
     # The series' name is the subscription's, so the book is just its place in it and its title.
     book_title = f"#{place['sequence']} · {title}" if place and place.get("sequence") else title
-    files = tracks(book)
+    # Sum the lengths in playback order to place each audio file on the book's timeline.
+    ordered = sorted((f for f in book.get("media", {}).get("audioFiles", [])
+                      if not f.get("exclude") and not f.get("invalid")), key=lambda f: f.get("index") or 0)
+    files: list[dict[str, Any]] = []
+    start = 0.0
+    for f in ordered:
+        end = start + (f.get("duration") or 0)
+        files.append({"ino": str(f["ino"]), "start": start, "end": end,
+                      "title": re.sub(r"\.\w+$", "", (f.get("metadata") or {}).get("filename") or "")})
+        start = end
     date, approximate = published(book)
     # A description without its HTML.
     description = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", meta.get("description") or ""))).strip()

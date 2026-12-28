@@ -5,6 +5,7 @@ from fractions import Fraction
 from unittest.mock import patch
 
 import ranking
+from .support import match_percent, compare_match
 
 
 NOW = 2_000_000
@@ -32,7 +33,7 @@ def brute_force(items, terms):
         matches = 0
         if terms["similar_penalty"] and (terms["similar_base_percent"] or terms["similar_sequence_percent"] or terms["similar_age_weight"] or terms["similar_length_weight"]):
             for other in recent:
-                percent, why = ranking.similarity(it, other, terms, NOW)
+                percent, why = compare_match(it, other, terms, NOW)
                 hours = ranking.hours_since(NOW, other["last_viewed"])
                 strength = percent * (1 - hours / terms["similar_hours"])
                 if strength:
@@ -210,21 +211,21 @@ class NormalizedSimilarityTests(unittest.TestCase):
         for publish, length, expected in [(1, 1, 38), (3, 1, 44), (1, 3, 31),
                                            (1, 0, 50), (0, 1, 25), (0.5, 1.5, 31)]:
             with self.subTest(publish=publish, length=length):
-                self.assertEqual(ranking.similarity(first, second, self.terms(publish, length), NOW)[0], expected)
+                self.assertEqual(match_percent(first, second, self.terms(publish, length), NOW), expected)
         # The agreed 15- and 30-day-old, 10/20-minute example is exactly 50%.
-        self.assertEqual(ranking.similarity(*self.pair(), self.terms(), NOW)[0], 50)
+        self.assertEqual(match_percent(*self.pair(), self.terms(), NOW), 50)
 
     def test_self_is_always_100_percent(self):
         for publish, length in [(1, 1), (5, 2), (0, 1), (1, 0), (0, 0)]:
             for minutes in [None, 0, -1, float('nan'), 10, 300]:
                 with self.subTest(publish=publish, length=length, minutes=minutes):
                     it = dict(item("self"), estimated_minutes=minutes)
-                    self.assertEqual(ranking.similarity(it, it, self.terms(publish, length), NOW), (100, "itself"))
+                    self.assertEqual(compare_match(it, it, self.terms(publish, length), NOW), (100, "itself"))
 
     def test_identical_components_are_100_for_any_nonzero_weights(self):
         first, second = self.pair(days=30, first=10, second=10)
         for publish, length in [(1, 1), (3, 7), (0, 1), (1, 0), (1e-8, 1e7)]:
-            self.assertEqual(ranking.similarity(first, second, self.terms(publish, length), NOW)[0], 100)
+            self.assertEqual(match_percent(first, second, self.terms(publish, length), NOW), 100)
 
     def test_unknown_or_invalid_lengths_omit_the_length_weight(self):
         invalid = [None, 0, -10, True, False, '10', float('nan'), float('inf'), -float('inf')]
@@ -232,43 +233,42 @@ class NormalizedSimilarityTests(unittest.TestCase):
             for first, second in [(value, 10), (10, value), (value, value)]:
                 with self.subTest(first=first, second=second):
                     a, b = self.pair(first=first, second=second)
-                    percent, why = ranking.similarity(a, b, self.terms(1, 9), NOW)
+                    percent, why = compare_match(a, b, self.terms(1, 9), NOW)
                     self.assertEqual(percent, 50)
                     self.assertIn('length unknown', why)
-                    self.assertEqual(ranking.similarity(a, b, self.terms(0, 1), NOW)[0], 0)
+                    self.assertEqual(match_percent(a, b, self.terms(0, 1), NOW), 0)
 
     def test_age_uses_age_ratio_like_length(self):
         for days, age_similarity in [(30, 100), (15, 50), (3, 10), (0, 0), (60, 50), (300, 10)]:
             first, second = self.pair(days=days, first=10, second=10)
-            self.assertEqual(ranking.similarity(first, second, self.terms(1, 0), NOW)[0], age_similarity)
-            self.assertEqual(ranking.similarity(first, second, self.terms(), NOW)[0],
+            self.assertEqual(match_percent(first, second, self.terms(1, 0), NOW), age_similarity)
+            self.assertEqual(match_percent(first, second, self.terms(), NOW),
                              round((age_similarity + 100) / 2))
         # Only the ratio counts, not the gap: 1 and 2 days old match like 100 and 200 days old.
         young = self.pair(days=1)[1], dict(item("c", "feed", date=NOW - 2 * 86400), estimated_minutes=20)
         old = (dict(item("d", "feed", date=NOW - 100 * 86400), estimated_minutes=20),
                dict(item("e", "feed", date=NOW - 200 * 86400), estimated_minutes=20))
-        self.assertEqual(ranking.similarity(*young, self.terms(1, 0), NOW)[0], 50)
-        self.assertEqual(ranking.similarity(*old, self.terms(1, 0), NOW)[0], 50)
+        self.assertEqual(match_percent(*young, self.terms(1, 0), NOW), 50)
+        self.assertEqual(match_percent(*old, self.terms(1, 0), NOW), 50)
         # Posts published now, or in the future, are age 0: alike to each other, not to older ones.
         now_a, now_b = item("f", "feed"), item("g", "feed", date=NOW + 3600)
-        self.assertEqual(ranking.similarity(now_a, now_b, self.terms(1, 0), NOW)[0], 100)
-        self.assertEqual(ranking.similarity(now_a, old[0], self.terms(1, 0), NOW)[0], 0)
+        self.assertEqual(match_percent(now_a, now_b, self.terms(1, 0), NOW), 100)
+        self.assertEqual(match_percent(now_a, old[0], self.terms(1, 0), NOW), 0)
 
     def test_length_only_uses_duration_ratio(self):
         for first, second, expected in [(10, 10, 100), (10, 20, 50), (10, 60, 17),
                                         (0.25, 0.5, 50), (1e-9, 1e9, 0)]:
-            self.assertEqual(ranking.similarity(*self.pair(first=first, second=second),
-                                               self.terms(0, 1), NOW)[0], expected)
+            self.assertEqual(match_percent(*self.pair(first=first, second=second), self.terms(0, 1), NOW), expected)
 
     def test_same_length_does_not_match_unrelated_subscriptions(self):
         first, second = self.pair(days=30, first=10, second=10)
         first['sub'], second['sub'] = 'a', 'b'
-        self.assertEqual(ranking.similarity(first, second, self.terms(), NOW)[0], 0)
+        self.assertEqual(match_percent(first, second, self.terms(), NOW), 0)
 
     def test_both_zero_disables_penalty_including_self(self):
         it = dict(item('opened', 'feed', age=0), estimated_minutes=10, similar={'stale': True})
         terms = self.terms(0, 0, seen_bonus=0)
-        with patch.object(ranking, 'similarity', wraps=ranking.similarity) as compare:
+        with patch.object(ranking.SimilarityMetric, 'percent') as compare:
             ranked = ranking.rank('score', [it], NOW, terms)
         compare.assert_not_called()
         self.assertEqual(ranked[0]['score'], 0)
@@ -281,18 +281,18 @@ class NormalizedSimilarityTests(unittest.TestCase):
             first, second = rng.randint(1, 1000), rng.randint(1, 1000)
             publish, length = rng.choice([(1, 0), (0, 1), (1, 1), (2, 3)])
             a, b = self.pair(days, first, second)
-            actual = ranking.similarity(a, b, self.terms(publish, length), NOW)[0]
+            actual = match_percent(a, b, self.terms(publish, length), NOW)
             expected = round(100 * (publish * Fraction(min(days, 30), max(days, 30))
                                    + length * Fraction(min(first, second), max(first, second))) / (publish + length))
             self.assertEqual(actual, expected)
-            self.assertEqual(actual, ranking.similarity(b, a, self.terms(publish, length), NOW)[0])
-            self.assertEqual(actual, ranking.similarity(a, b, self.terms(10 * publish, 10 * length), NOW)[0])
+            self.assertEqual(actual, match_percent(b, a, self.terms(publish, length), NOW))
+            self.assertEqual(actual, match_percent(a, b, self.terms(10 * publish, 10 * length), NOW))
             self.assertTrue(0 <= actual <= 100)
 
     def test_default_weights_blend_base_and_publish_time(self):
         self.assertEqual(ranking.DEFAULT_TERMS['similar_length_weight'], 0)
         for days, expected in [(30, 100), (21, 85), (15, 75), (0, 50), (60, 75)]:
-            self.assertEqual(ranking.similarity(*self.pair(days, 1, 1000), TERMS_ON, NOW)[0], expected)
+            self.assertEqual(match_percent(*self.pair(days, 1, 1000), TERMS_ON, NOW), expected)
 
     def test_component_weights_are_validated(self):
         for key in ['similar_age_weight', 'similar_length_weight']:

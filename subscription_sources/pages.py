@@ -200,33 +200,6 @@ def page_date(value: str | None) -> float | None:
     return parse_date(value.replace("Z", "+00:00")) or text_date(value)
 
 
-def page_video_file(parser: MetaParser, page_url: str) -> str | None:
-    """The address of the video file a page plays: its <video>'s, or its og:video where that is an MP4
-    file rather than a player to embed."""
-    if parser.video and not parser.video.startswith("blob:"):
-        url = urljoin(page_url, parser.video)
-    else:
-        m = parser.meta
-        url = urljoin(page_url, m.get("og:video:secure_url") or m.get("og:video:url") or m.get("og:video") or "")
-        if not MP4_FILE.search(urlparse(url).path):
-            return None
-    return url if urlparse(url).scheme in ("http", "https") else None
-
-
-def video_file_minutes(url: str) -> float | None:
-    """A video file's length from its MP4 header, read in a few small ranges rather than downloaded.
-    None if the address isn't such a file, or its server won't send parts of it."""
-    def read(start: int, length: int) -> bytes:
-        with feeds.open_url(url, "video/*", {"Range": f"bytes={start}-{start + length - 1}"}) as resp:
-            if resp.headers.get_content_type() not in VIDEO_FILE_TYPES or (start and resp.status != 206):
-                return b""
-            return resp.read(length)
-    try:
-        return mp4_minutes(read)
-    except (OSError, ValueError):
-        return None
-
-
 def file_size(resp: Response) -> int:
     """A file's whole size from a response to a range of it, or to all of it: 0 if not given."""
     total = (resp.headers.get("Content-Range") or "").rpartition("/")[2]
@@ -423,7 +396,7 @@ def read_post(post: dict[str, Any]) -> dict[str, Any]:
         return item
     m = parser.meta
     # A page that plays a video file, such as stortinget.no's archive, isn't given the time to read its
-    # text: without a length, it waits for its page's fetch to read the file's (see server.fetch_metadata).
+    # text: without a length, it waits for its page's fetch to read the file's (see server.refresh).
     item["estimated_minutes"] = page_minutes(parser, video=bool(m.get("og:video") or m.get("og:video:url")))
     title = m.get("og:title") or m.get("twitter:title") or m.get("citation_title") or parser.title.strip()
     image = m.get("og:image") or m.get("og:image:url") or m.get("twitter:image")
@@ -440,19 +413,6 @@ def read_post(post: dict[str, Any]) -> dict[str, Any]:
     if parser.video and not parser.video.startswith("blob:"):
         item["video"] = urljoin(post["url"], parser.video)
     return item
-
-
-def without_shared(items: list[dict[str, Any]]) -> None:
-    """Posts whose pages share a title, such as each episode's page being titled with the series' name,
-    get the title the list gives them instead. A description they share, such as the site's, is dropped."""
-    titles = Counter(it["title"] for it in items)
-    descriptions = Counter(it["description"] for it in items)
-    for it in items:
-        list_title = it.pop("list_title")
-        if titles[it["title"]] > 1 and list_title != it["url"]:
-            it["title"] = list_title
-        if descriptions[it["description"]] > 1:
-            it["description"] = ""
 
 
 def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:
@@ -487,7 +447,15 @@ def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:
     with ThreadPoolExecutor(WORKERS) as pool:
         items = list(pool.map(read_post, new))
     read = [it for it in items if not it.get("audio")]
-    without_shared(read)
+    # Prefer the list's title when multiple pages use the same one, and drop descriptions they share.
+    titles = Counter(it["title"] for it in read)
+    descriptions = Counter(it["description"] for it in read)
+    for it in read:
+        list_title = it.pop("list_title")
+        if titles[it["title"]] > 1 and list_title != it["url"]:
+            it["title"] = list_title
+        if descriptions[it["description"]] > 1:
+            it["description"] = ""
     # Strip the site's name from titles using og:site_name or a suffix all the titles share.
     endings = [TITLE_SUFFIX.search(it["title"]) for it in read]
     suffixes = {e.group() for e in endings if e}

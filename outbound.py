@@ -106,19 +106,6 @@ def _release(host: str, outcome: Literal["answered", "failed", "neither"], *,
         _condition.notify_all()
 
 
-def _retry_after(value: str | None) -> float:
-    """Seconds to wait from a Retry-After header, given as seconds or as a date; 0 if there's none."""
-    if not value:
-        return 0
-    try:
-        return max(0, min(RETRY_AFTER_MAX, float(value)))
-    except ValueError:
-        try:
-            return max(0, min(RETRY_AFTER_MAX, (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()))
-        except (TypeError, ValueError, OverflowError):
-            return 0
-
-
 def _open(request: str | urllib.request.Request, timeout: float,
           redirect_handler: urllib.request.BaseHandler | None) -> Response:
     if redirect_handler is None:
@@ -151,7 +138,17 @@ def urlopen(request: str | urllib.request.Request, timeout: float = 10, *,
             failed = isinstance(error, Exception) and isinstance(
                 reason_error, (TimeoutError, socket.timeout, ConnectionError, socket.gaierror))
         if failed:
-            retry_after = _retry_after(error.headers.get("Retry-After")) if isinstance(error, urllib.error.HTTPError) else 0
+            retry_after = 0.0
+            # Retry-After may be a delay in seconds or an HTTP date.
+            if isinstance(error, urllib.error.HTTPError) and (value := error.headers.get("Retry-After")):
+                try:
+                    retry_after = max(0, min(RETRY_AFTER_MAX, float(value)))
+                except ValueError:
+                    try:
+                        seconds = (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()
+                        retry_after = max(0, min(RETRY_AFTER_MAX, seconds))
+                    except (TypeError, ValueError, OverflowError):
+                        pass
             reason = f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else (
                 str(getattr(error, "reason", error)) or type(error).__name__)
             _release(host, "failed", retry_after=retry_after, reason=reason)

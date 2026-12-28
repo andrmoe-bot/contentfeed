@@ -299,25 +299,9 @@ def similarity_percent(item: dict[str, Any], other: dict[str, Any], terms: dict[
         return 100
     if item["sub"] != other["sub"]:
         return folder_percent(terms) if same_folder(item, other) else 0
+    # The shared sequence can raise the base. Missing lengths are omitted from the weighted average.
     return metric.percent(age(item, now), known_minutes(item), age(other, now), known_minutes(other),
                           same_sequence(item, other))
-
-
-# Only posts from the same subscription match; an item always matches itself. Posts in the same
-# sequence start from the sequence base instead of the subscription base, when it's higher.
-# Missing lengths are omitted from the normalized weighted average.
-def similarity(item: dict[str, Any], other: dict[str, Any], terms: dict[str, Any], now: float) -> tuple[int, str]:
-    """Whole-percent similarity, plus the components that explain it."""
-    if item["url"] == other["url"]:
-        return 100, "itself"
-    if item["sub"] != other["sub"]:
-        folder = same_folder(item, other)
-        if folder and folder_percent(terms):
-            return folder_percent(terms), f"same folder “{folder}”"
-        return 0, "different subscriptions"
-    metric = metric_for(terms)
-    return (similarity_percent(item, other, terms, metric, now),
-            similarity_reason(item, other, metric, known_minutes(item), known_minutes(other), now))
 
 
 def similarity_breakdown(item: dict[str, Any], other: dict[str, Any], terms: dict[str, Any], now: float) -> dict[str, Any]:
@@ -571,7 +555,7 @@ def media_type(item: dict[str, Any]) -> str | None:
     other audio files, otherwise "article". A recording with no
     file to play here, such as a radio programme at the National Library, says which it is in "media".
     An article only once something has checked: reading the post's page, or the source, says in "media"
-    what recording it is, None for none (see server.fetch_metadata). Until then a post without any of the
+    what recording it is, None for none (see server.refresh). Until then a post without any of the
     signs above has no type yet (None), as a length or a date can be missing (see server.missing_details).
     A post without one gets no points for its type."""
     return media_type_reason(item)[0]

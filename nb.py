@@ -38,33 +38,9 @@ def first(value: dict[str, list[str]] | None) -> str:
     return texts[0] or ""
 
 
-def date(text: str) -> float | None:
-    m = DATE.match(text.strip())
-    if not m:
-        return None
-    day, month, year = map(int, m.groups())
-    try:
-        return datetime(year, month, day, 12, tzinfo=timezone.utc).timestamp()
-    except ValueError:
-        return None
-
-
-def media(manifest: dict[str, Any]) -> str | None:
-    """"audio" or "video" when the item's canvases hold a recording of that kind, else None (a book, a
-    newspaper or a picture)."""
-    for canvas in manifest.get("items", []):
-        for page in canvas.get("items", []):
-            for annotation in page.get("items", []):
-                body = annotation.get("body")
-                for b in body if isinstance(body, list) else [body]:
-                    if isinstance(b, dict) and b.get("type") in CONTENT_TYPES:
-                        return CONTENT_TYPES[b["type"]]
-    return None
-
-
 def details(url: str) -> dict[str, str | float | None]:
     """The item's title, description, date ("published", None when NB gives only a year or none), length
-    in minutes ("estimated_minutes", None when it has none) and kind ("media", see media)."""
+    in minutes ("estimated_minutes", None when it has none) and kind ("media")."""
     item = item_id(url)
     if item is None:
         raise FeedError(f"not an item on nb.no: {url}")
@@ -73,11 +49,32 @@ def details(url: str) -> dict[str, str | float | None]:
     meta = {first(m.get("label")): first(m.get("value")) for m in manifest.get("metadata", [])}
     seconds = sum(c.get("duration") or 0 for c in manifest.get("items", []))
     summary = " ".join(unescape(first(manifest.get("summary"))).split()).strip(" -")
+    # NB gives a day, month and year. Use noon UTC and leave partial or invalid dates unknown.
+    published = None
+    if match := DATE.match(meta.get("Dato", "").strip()):
+        day, month, year = map(int, match.groups())
+        try:
+            published = datetime(year, month, day, 12, tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            pass
+    # Audio and video are marked in canvas annotations. Books, newspapers and pictures have no media kind.
+    bodies = (
+        annotation.get("body")
+        for canvas in manifest.get("items", [])
+        for page in canvas.get("items", [])
+        for annotation in page.get("items", [])
+    )
+    media = next((
+        CONTENT_TYPES[recording["type"]]
+        for body in bodies
+        for recording in (body if isinstance(body, list) else [body])
+        if isinstance(recording, dict) and recording.get("type") in CONTENT_TYPES
+    ), None)
     return {
         "title": first(manifest.get("label")) or meta.get("Tittel") or url,
         "description": summary,
-        "published": date(meta.get("Dato", "")),
+        "published": published,
         "estimated_minutes": seconds / 60 if seconds else None,
         "site": "Nasjonalbiblioteket",
-        "media": media(manifest),
+        "media": media,
     }

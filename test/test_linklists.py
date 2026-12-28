@@ -1,4 +1,5 @@
 import json
+from io import BytesIO
 import unittest
 from unittest.mock import patch
 
@@ -6,6 +7,7 @@ from subscription_sources import linklists
 import nb
 import ranking
 import server
+from .support import fetch_post_metadata
 from subscription_sources.feeds import FeedError
 from .test_server import ServerCase
 
@@ -155,7 +157,7 @@ class NbTests(unittest.TestCase):
             def read(self, n): return json.dumps(manifest).encode()
 
         with patch.object(nb, "open_url", return_value=Response()) as opened:
-            item = server.fetch_metadata("https://www.nb.no/items/URN:NBN:no-nb_dra_1996-06714P")
+            item = fetch_post_metadata("https://www.nb.no/items/URN:NBN:no-nb_dra_1996-06714P")
         self.assertIn("/iiif/URN:NBN:no-nb_dra_1996-06714P/manifest", opened.call_args[0][0])
         self.assertEqual((item["title"], item["description"]), ("Proklamasjon", "Dansk reporter skildrer"))
         self.assertAlmostEqual(item["estimated_minutes"], 1115 / 60)
@@ -167,10 +169,11 @@ class NbTests(unittest.TestCase):
     def test_kind_of_item(self):
         def manifest(kind):
             return {"items": [{"items": [{"items": [{"body": {"id": "x", "type": kind}}]}]}]}
-        self.assertEqual(nb.media(manifest("Sound")), "audio")
-        self.assertEqual(nb.media(manifest("Video")), "video")
-        self.assertIsNone(nb.media(manifest("Image")))  # a scanned book or newspaper
-        self.assertIsNone(nb.media({}))
+        # Images are scanned books or newspapers, which have no audio or video kind.
+        for data, expected in ((manifest("Sound"), "audio"), (manifest("Video"), "video"),
+                               (manifest("Image"), None), ({}, None)):
+            with patch.object(nb, "open_url", return_value=BytesIO(json.dumps(data).encode())):
+                self.assertEqual(nb.details("https://www.nb.no/items/x")["media"], expected)
 
     def test_a_list_post_takes_the_kind_from_its_page(self):
         post = server.resolve({"source": "list"}, {"url": "https://www.nb.no/items/x", "title": "Radio"},

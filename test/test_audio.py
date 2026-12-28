@@ -8,6 +8,7 @@ from email.message import Message
 import content_length
 import ranking
 import server
+from .support import fetch_post_metadata
 from subscription_sources import feeds, pages
 from . import test_content_length
 
@@ -132,7 +133,7 @@ class AudioFileLengthTests(unittest.TestCase):
         response.headers["Content-Range"] = f"bytes 0-{len(head) - 1}/{len(head) + 128000 // 8 * 90}"
         response.geturl = lambda: "https://archive.example/documents/1/a.mp3/f5f4-91"
         with mock.patch.object(server.feeds, "open_url", return_value=response) as opened:
-            result = server.fetch_metadata(response.geturl())
+            result = fetch_post_metadata(response.geturl())
         self.assertEqual(opened.call_args.args[2], {"Range": f"bytes=0-{pages.AUDIO_HEAD_BYTES - 1}"})
         self.assertAlmostEqual(result["estimated_minutes"], 1.5, places=2)
         self.assertEqual(result["audio"], response.geturl())
@@ -208,7 +209,7 @@ class PageAudioFileTests(unittest.TestCase):
     FILE = "https://cdn.example/ep12.mp3"
 
     def fetch(self, html, file=b"", ctype="audio/mpeg"):
-        """fetch_metadata of PAGE, whose audio file, at any address, is file served as ctype."""
+        """Run the metadata job for PAGE, whose audio file, at any address, is file served as ctype."""
         self.opened = []
 
         def open_url(url, accept, headers=None):
@@ -220,7 +221,7 @@ class PageAudioFileTests(unittest.TestCase):
             resp.headers["Content-Range"] = f"bytes {start}-{min(end, len(file) - 1)}/{len(file)}"
             return resp
         with mock.patch.object(server.feeds, "open_url", side_effect=open_url):
-            return server.fetch_metadata(self.PAGE)
+            return fetch_post_metadata(self.PAGE)
 
     def mp3(self, seconds):
         return mp3_head() + bytes(128000 // 8 * seconds)  # at 128 kbit/s

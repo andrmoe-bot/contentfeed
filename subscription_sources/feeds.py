@@ -263,20 +263,6 @@ def item_link(entry: ET.Element) -> str:
     return ""
 
 
-def item_image(entry: ET.Element) -> str | None:
-    for el in entry.iter():
-        name = local(el.tag)
-        if name == "thumbnail" and el.get("url"):  # media:thumbnail
-            return el.get("url")
-        if name == "content" and el.get("url") and (el.get("medium") == "image" or el.get("type", "").startswith("image/")):
-            return el.get("url")  # media:content
-        if name == "enclosure" and el.get("type", "").startswith("image/"):
-            return el.get("url")
-        if name == "image" and el.get("href"):  # itunes:image
-            return el.get("href")
-    return None
-
-
 # Audio files, by their extension: also where the file's name is followed by an id, as in /talk.mp3/f5f4914e-…
 AUDIO_FILE = re.compile(r"\.(mp3|m4a|aac|oga|ogg|opus|wav|flac)(/[^/]*)?$", re.I)
 
@@ -330,7 +316,23 @@ def parse(body: bytes, base_url: str, limit: int | None = MAX_ITEMS_PER_FEED) ->
         title = html_to_text(text_of(entry, "title"))[0]
         if not title:  # e.g. Mastodon posts have no title; use the start of the text
             title, description = description[:120], (description if len(description) > 120 else "")
-        image = item_image(entry) or inline_image or (cover if audio else None)
+        # Prefer an explicit feed image to artwork in the description or the podcast's cover.
+        image = None
+        for el in entry.iter():
+            name, kind = local(el.tag), el.get("type", "")
+            if name == "thumbnail" and el.get("url"):  # media:thumbnail
+                image = el.get("url")
+                break
+            if name == "content" and el.get("url") and (el.get("medium") == "image" or kind.startswith("image/")):
+                image = el.get("url")  # media:content
+                break
+            if name == "enclosure" and kind.startswith("image/"):
+                image = el.get("url")
+                break
+            if name == "image" and el.get("href"):  # itunes:image
+                image = el.get("href")
+                break
+        image = image or inline_image or (cover if audio else None)
         video = text_of(entry, "videoId") or youtube_id(link)
         post = {
             "url": link,
