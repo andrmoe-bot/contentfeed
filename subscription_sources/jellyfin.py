@@ -277,24 +277,6 @@ def normal_id(item: str) -> str:
     return item.replace("-", "").lower()
 
 
-def playback(url: str, login: dict[str, Any]) -> tuple[str, bool]:
-    """How a browser can play the item at url: (path on its server, without the token; whether it's HLS)."""
-    server, item = server_of(url), item_id(url)
-    if item is None:
-        raise FeedError("Jellyfin URL has no item ID")
-    info = get(server, login, f"/Items/{quote(item)}/PlaybackInfo", {}, {"DeviceProfile": BROWSER})
-    sources = info.get("MediaSources") or []
-    if not sources:
-        raise FeedError("Jellyfin has nothing to play for this item")
-    source = sources[0]
-    if source.get("SupportsDirectPlay"):
-        query = urlencode({"static": "true", "mediaSourceId": source["Id"], "playSessionId": info.get("PlaySessionId", "")})
-        return f"/videos/{normal_id(item)}/stream?{query}", False
-    if not source.get("TranscodingUrl"):
-        raise FeedError("Jellyfin can't convert this item for the browser")
-    return without_token(source["TranscodingUrl"]), True
-
-
 class JellyfinSource(Source):
     name = "jellyfin"
     pages = False

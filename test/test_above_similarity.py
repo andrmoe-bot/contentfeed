@@ -185,9 +185,17 @@ class AboveSimilarityTests(unittest.TestCase):
         self.assertLess(calls, 1_000_000)  # versus ~50 million cross-subscription comparisons
 
 
+    def paging_posts(self):
+        rng = random.Random(831)
+        return [
+            dict(item(str(i), f"sub-{i % 5}", date=NOW - rng.randrange(365) * 86400,
+                      age=rng.randrange(24) if i < 10 else None),
+                 estimated_minutes=rng.choice([None, 5, 10, 20, 30, 60, 120]))
+            for i in range(200)
+        ]
+
     def test_progressive_pages_match_full_order_and_do_not_mutate_previous_pages(self):
-        from benchmark_ranking import fixture
-        posts = fixture(count=200, subscriptions=5)
+        posts = self.paging_posts()
         for length_weight in [0, 1]:
             terms = self.terms(similar_length_weight=length_weight)
             expected = ranking.rank('score', posts, NOW, terms)
@@ -203,8 +211,7 @@ class AboveSimilarityTests(unittest.TestCase):
 
     def test_concurrent_page_extensions_remain_exact(self):
         from concurrent.futures import ThreadPoolExecutor
-        from benchmark_ranking import fixture
-        posts = fixture(count=200, subscriptions=5)
+        posts = self.paging_posts()
         expected = ranking.rank('score', posts, NOW)
         lazy = ranking.rank('score', posts, NOW, lazy=True)
         sizes = [20, 150, 50, 100, 200, 30]

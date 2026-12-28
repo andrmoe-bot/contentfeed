@@ -245,15 +245,15 @@ class FolderFileTests(ServerCase):
 
     def test_move_a_subscription(self):
         self.write(HN, NASA, "", "[Space]", ESA, "", "[Comics]", XKCD)
-        self.assertIsNone(server.set_subscription_folder(NASA, "Space"))
+        self.assertIsNone(server.subscription_folder_api({'url': NASA, 'folder': 'Space'})[0]['error'])
         self.assertEqual(self.lines(), [HN, "", "[Space]", ESA, NASA, "", "[Comics]", XKCD])
-        self.assertIsNone(server.set_subscription_folder(XKCD, None))
+        self.assertIsNone(server.subscription_folder_api({'url': XKCD, 'folder': None})[0]['error'])
         self.assertEqual(self.lines(), [HN, XKCD, "", "[Space]", ESA, NASA, "", "[Comics]"])
         # A new folder is made at the end; the name's case follows an existing folder's.
-        self.assertIsNone(server.set_subscription_folder(HN, "Tech"))
-        self.assertIsNone(server.set_subscription_folder(XKCD, "space"))
+        self.assertIsNone(server.subscription_folder_api({'url': HN, 'folder': 'Tech'})[0]['error'])
+        self.assertIsNone(server.subscription_folder_api({'url': XKCD, 'folder': 'space'})[0]['error'])
         self.assertEqual(self.lines(), ["", "[Space]", ESA, NASA, XKCD, "", "[Comics]", "", "[Tech]", HN])
-        self.assertEqual(server.set_subscription_folder("https://gone.example/feed", "Space"),
+        self.assertEqual(server.subscription_folder_api({'url': 'https://gone.example/feed', 'folder': 'Space'})[0]['error'],
                          "That subscription is no longer in feeds.txt.")
 
     def test_new_subscriptions_go_above_the_first_folder(self):
@@ -264,19 +264,19 @@ class FolderFileTests(ServerCase):
 
     def test_rename_folder(self):
         self.write("[Space]", NASA, "[Comics]", XKCD, "[Space]", ESA)
-        self.assertIsNone(server.rename_folder("Space", "Outer  space"))
+        self.assertIsNone(server.folders_api({'rename': 'Space', 'to': 'Outer  space'})[0]['error'])
         self.assertEqual(self.lines(), ["[Outer space]", NASA, "[Comics]", XKCD, "[Outer space]", ESA])
-        self.assertEqual(server.rename_folder("Comics", "outer SPACE"), "There's already a folder called outer SPACE.")
-        self.assertEqual(server.rename_folder("Nope", "x"), "There's no folder called Nope.")
-        self.assertIsNone(server.rename_folder("Comics", "comics"))  # only its case
+        self.assertEqual(server.folders_api({'rename': 'Comics', 'to': 'outer SPACE'})[0]['error'], "There's already a folder called outer SPACE.")
+        self.assertEqual(server.folders_api({'rename': 'Nope', 'to': 'x'})[0]['error'], "There's no folder called Nope.")
+        self.assertIsNone(server.folders_api({'rename': 'Comics', 'to': 'comics'})[0]['error'])  # only its case
         self.assertEqual(server.read_folders()[0], ["Outer space", "comics"])
 
     def test_remove_folder_keeps_its_subscriptions(self):
         self.write(HN, "", "[Space]", NASA, "# agencies", ESA, "", "[Comics]", XKCD)
-        self.assertIsNone(server.remove_folder("Space"))
+        self.assertIsNone(server.folders_api({'remove': 'Space'})[0]['error'])
         self.assertEqual(self.lines(), [HN, NASA, "# agencies", ESA, "", "[Comics]", XKCD])
         self.assertEqual(server.read_folders(), (["Comics"], {XKCD: "Comics"}))
-        self.assertEqual(server.remove_folder("Space"), "There's no folder called Space.")
+        self.assertEqual(server.folders_api({'remove': 'Space'})[0]['error'], "There's no folder called Space.")
 
     def test_apis_report_folders(self):
         self.write(self.url, "", "[Space]", "", "[Comics]")

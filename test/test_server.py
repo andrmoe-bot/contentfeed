@@ -2,6 +2,7 @@ import contextlib
 from email.message import Message
 import copy
 import json
+from io import BytesIO
 import os
 import tempfile
 import threading
@@ -207,7 +208,7 @@ class FeedCacheTests(ServerCase):
             server.feed("score")
             self.assertTrue(server.viewed_api({'url': self.post['url']})[0]['ok'])
             self.assertIsNotNone(server.feed("score")["items"][0]["last_viewed"])
-            self.assertIsNone(server.save_settings(dict(ranking.TERMS, similar_penalty=0)))
+            self.assertIsNone(server.settings_api({'terms': dict(ranking.TERMS, similar_penalty=0)})[0]['error'])
             self.assertIsNone(server.feed("score")["items"][0]["similar"])
         self.assertEqual(rank.call_count, 3)
 
@@ -269,7 +270,7 @@ class FeedCacheTests(ServerCase):
                                  (expected, -5, -100))
 
     def test_settings_are_saved_with_their_version_and_served_with_limits(self):
-        self.assertIsNone(server.save_settings(dict(ranking.DEFAULT_TERMS, task_bonus=5)))
+        self.assertIsNone(server.settings_api({'terms': dict(ranking.DEFAULT_TERMS, task_bonus=5)})[0]['error'])
         saved = server.load_json(server.SETTINGS_FILE)
         self.assertEqual(saved["version"], server.SETTINGS_VERSION)
         server.load_settings()  # task_bonus is the fixed term here, not the old deadline ramp
@@ -399,10 +400,10 @@ class LengthEnrichmentTests(ServerCase):
         duplicate = dict(self.post)
         server.subscriptions['other'] = {'items': [duplicate]}
         server.pending.add('video:abc')
-        with patch.object(server.feeds, 'video_metadata', return_value={
-                'published': 900000, 'estimated_minutes': 12}) as fetch:
+        page = b'<meta itemprop="datePublished" content="1970-01-11T10:00:00+00:00">{"lengthSeconds":"720"}'
+        with patch.object(server.feeds, 'open_url', return_value=BytesIO(page)) as fetch:
             server.update_video_metadata('abc')
-        fetch.assert_called_once_with('abc')
+        fetch.assert_called_once_with('https://www.youtube.com/watch?v=abc&hl=en', 'text/html')
         for post in [server.subscriptions[self.url]['items'][0], server.subscriptions['other']['items'][0]]:
             self.assertEqual(post['published'], 900000)
             self.assertEqual(post['estimated_minutes'], 12)
@@ -425,7 +426,7 @@ class LengthEnrichmentTests(ServerCase):
 
     def test_failed_video_update_keeps_approximate_date_and_can_retry(self):
         self.post.update(youtube='abc', date_approx=True)
-        with patch.object(server.feeds, 'video_metadata', return_value={}):
+        with patch.object(server.feeds, 'open_url', side_effect=OSError):
             server.update_video_metadata('abc')
         self.assertTrue(self.post['date_approx'])
         self.assertNotIn('video:abc', server.pending)
@@ -643,7 +644,7 @@ class FullRefreshTests(ServerCase):
 
 
 class DailyLimitTests(ServerCase):
-    """The daily limit on how many posts the subscriptions gain and lose (see server.admit_change)."""
+    """The daily limit on how many posts the subscriptions gain and lose (see server.apply_change)."""
 
     def setUp(self):
         super().setUp()
@@ -679,18 +680,18 @@ class DailyLimitTests(ServerCase):
 
     def test_allowing_lets_that_change_through_once(self):
         self.refresh({"title": "Example", "items": self.posts(1, 2, 3, 4)})
-        self.assertTrue(server.allow_paused())
+        self.assertTrue(server.allow_paused_api({})[0]['ok'])
         server.schedule_subscription.assert_called_once_with(self.url, force=True)
         self.refresh({"title": "Example", "items": self.posts(1, 2, 3, 4, 5)})  # one more since
         self.assertEqual(len(self.urls()), 6)
         self.assertEqual(server.daily_limit["added"], 1)  # beyond what you allowed, it counts
-        self.assertFalse(server.allow_paused())  # not paused
+        self.assertFalse(server.allow_paused_api({})[0]['ok'])  # not paused
 
     def test_what_you_allowed_one_subscription_isnt_anothers(self):
         self.refresh({"title": "Example", "items": self.posts(1, 2, 3, 4)})
         server.unsubscribe(self.url)  # instead of letting it through
         self.assertEqual(server.paused_now()["subscriptions"], [])
-        self.assertTrue(server.allow_paused())
+        self.assertTrue(server.allow_paused_api({})[0]['ok'])
         self.assertEqual(server.daily_limit["allowance"], {})
 
     def test_removals_count_too(self):
@@ -709,7 +710,7 @@ class DailyLimitTests(ServerCase):
             server.load_older(self.url)
             self.assertNotIn("older_loaded", server.subscriptions[self.url])
             self.assertTrue(server.paused_now())
-            server.allow_paused()
+            server.allow_paused_api({})[0]['ok']
             server.load_older(self.url)
         self.assertIn("older_loaded", server.subscriptions[self.url])
         self.assertEqual(len(self.urls()), 5)

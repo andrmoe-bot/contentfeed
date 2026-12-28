@@ -166,14 +166,14 @@ class ModeChangeServerTests(unittest.TestCase):
         self.assertTrue(self.past_mode_change(result, self.long["url"]))
 
     def test_post_limit_cuts_the_feed_but_not_a_subscription_page(self):
-        server.save_settings(dict(LEAD_30, post_limit=1))
+        server.settings_api({'terms': dict(LEAD_30, post_limit=1)})[0]['error']
         result = server.feed("score")
         self.assertEqual(len(result["items"]), 1)
         self.assertEqual((result["total"], result["post_limit"]), (2, 1))
         self.assertEqual(len(server.feed("score", subscription_url=self.url)["items"]), 2)
-        server.save_settings(dict(LEAD_30, post_limit=0))
+        server.settings_api({'terms': dict(LEAD_30, post_limit=0)})[0]['error']
         self.assertEqual(server.feed("score")["items"], [])  # an empty feed
-        server.save_settings(dict(LEAD_30))
+        server.settings_api({'terms': dict(LEAD_30)})[0]['error']
         self.assertIsNone(server.feed("score")["post_limit"])  # no limit
 
     def test_events_are_not_feed_items(self):
@@ -217,7 +217,7 @@ class ModeChangeServerTests(unittest.TestCase):
         for key in ("stop_at", "stopped", "stop_event", "ongoing_event", "stopped_until", "next_event"):
             self.assertNotIn(key, result)
         server.modes[0]["terms"] = dict(ranking.TERMS)  # Meeting's own, not shared with Normal
-        server.save_settings(dict(LEAD_30, post_limit=0), "Meeting")
+        server.settings_api({'terms': dict(LEAD_30, post_limit=0), 'mode': 'Meeting'})[0]['error']
         result = server.feed("score")
         self.assertEqual((result["items"], result["post_limit"]), ([], 0))
         self.assertEqual(len(server.feed("score", subscription_url=self.url)["items"]), 2)  # its page still lists them

@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from subscription_sources import jellyfin
 import server
+from .support import run_startup, temporary_data_dir
 
 
 class JellyfinPublishedTests(unittest.TestCase):
@@ -60,8 +61,9 @@ class JellyfinImageRelayTests(unittest.TestCase):
                 patch.object(server.jellyfin, "login_for", return_value={"username": "feed"}), \
                 patch.object(handler, "_open_jellyfin", return_value=None) as open_image, \
                 patch.object(handler, "_not_found") as not_found:
-            handler._relay_image(server.IMAGE_RELAY.fullmatch(f"/jellyfin/{key}/images/{item_id}"))
-            handler._relay_image(server.IMAGE_RELAY.fullmatch(f"/jellyfin/{'0' * 12}/images/{item_id}"))
+            for server_key in (key, "0" * 12):
+                handler.path = f"/jellyfin/{server_key}/images/{item_id}"
+                handler.do_GET()
         open_image.assert_called_once_with(
             server_url, {"username": "feed"}, f"/Items/{item_id}/Images/Primary?maxWidth=640&tag=image-tag", {})
         not_found.assert_called_once_with()
@@ -75,12 +77,13 @@ class JellyfinImageRelayTests(unittest.TestCase):
             "jellyfin": True,
             "image": source,
         }]}}
-        with patch.object(server, "subscriptions", subscriptions):
-            changed = server.migrate_jellyfin_images()
+        with temporary_data_dir(), patch.object(server, "subscriptions", subscriptions), \
+                patch.object(server, "save_json", wraps=server.save_json) as save:
+            run_startup()
+            self.assertTrue(any(call.args[0] == server.FEED_CACHE_FILE for call in save.call_args_list))
 
         post = subscriptions["feed"]["items"][0]
         key = hashlib.sha256(server_url.encode()).hexdigest()[:12]
-        self.assertTrue(changed)
         self.assertEqual(post["image"], f"/jellyfin/{key}/images/{item_id}")
         self.assertEqual(post["_jellyfin_image"], source)
 

@@ -44,26 +44,6 @@ def measure(module: ModuleType, items: list[dict[str, Any]], mode: str, runs: in
     return statistics.median(samples)
 
 
-def fixture(count: int = 10_000, subscriptions: int = 50, span_days: int = 365,
-            recent: bool = True, folders: int = 0) -> list[dict[str, Any]]:
-    """folders: put the subscriptions in this many folders, round robin; 0 for none."""
-    rng = random.Random(831)
-    items: list[dict[str, Any]] = []
-    for i in range(count):
-        sub = f'sub-{i % subscriptions}'
-        folder = f'f{i % subscriptions % folders}' if folders else None
-        items.append({
-            'url': f'https://example.com/{i}', 'domain': 'example.com', 'title': f'Post {i}', 'sub': sub,
-            'feed': sub, 'tags': [],
-            'folder': folder,
-            'date': NOW - rng.random() * span_days * 86400,
-            'last_viewed': NOW - rng.randrange(24) * 3600 if recent and i < 2 * subscriptions else None,
-            'color': rng.choices(['white', 'green', 'red'], weights=[97, 2, 1])[0],
-            'estimated_minutes': rng.choice([None, 5, 10, 20, 30, 60, 120]),
-        })
-    return items
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline')
@@ -88,7 +68,21 @@ def main() -> None:
                                ('publish-no-views', 365, False), ('disabled', 365, True)]:
         if args.cases and mode not in args.cases:
             continue
-        items = fixture(args.items, args.subs, span, recent, args.folders)
+        # Give each case reproducible posts and assign subscriptions to folders round robin.
+        rng = random.Random(831)
+        items: list[dict[str, Any]] = []
+        for i in range(args.items):
+            sub = f'sub-{i % args.subs}'
+            folder = f'f{i % args.subs % args.folders}' if args.folders else None
+            items.append({
+                'url': f'https://example.com/{i}', 'domain': 'example.com', 'title': f'Post {i}', 'sub': sub,
+                'feed': sub, 'tags': [],
+                'folder': folder,
+                'date': NOW - rng.random() * span * 86400,
+                'last_viewed': NOW - rng.randrange(24) * 3600 if recent and i < 2 * args.subs else None,
+                'color': rng.choices(['white', 'green', 'red'], weights=[97, 2, 1])[0],
+                'estimated_minutes': rng.choice([None, 5, 10, 20, 30, 60, 120]),
+            })
         seconds = measure(ranking, items, mode, args.runs)
         page = measure(ranking, items, mode, args.runs, first_page=True)
         if baseline:

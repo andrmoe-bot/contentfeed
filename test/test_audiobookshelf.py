@@ -1,6 +1,6 @@
 import unittest
 from contextlib import ExitStack
-from unittest.mock import patch
+from unittest.mock import MagicMock, call, patch
 
 from subscription_sources import audiobookshelf as abs_
 import ranking
@@ -84,7 +84,8 @@ class ChapterPostTests(unittest.TestCase):
 
 class PublishedTests(unittest.TestCase):
     def date(self, **meta):
-        return abs_.published(book("b", "Old", **meta))
+        post = abs_.posts(SERVER, book("b", "Old", **meta))[0]
+        return post["published"], post.get("date_approx", False)
 
     def test_dates_and_years_of_our_era(self):
         self.assertEqual(self.date(publishedDate="2011-05-03"), (1304380800, False))
@@ -147,7 +148,7 @@ class FetchTests(unittest.TestCase):
     def test_login_with_password_uses_the_access_token(self):
         abs_.tokens.clear()
         with patch.object(abs_, "request", return_value={"user": {"accessToken": "fresh", "token": "old"}}) as request:
-            self.assertEqual(abs_.log_in(SERVER, {"username": "me", "password": "pw"}), "fresh")
+            self.assertEqual(abs_.as_user(SERVER, {"username": "me", "password": "pw"}, lambda token: token), "fresh")
         request.assert_called_once_with(SERVER, "/login", body={"username": "me", "password": "pw"})
 
 
@@ -164,11 +165,19 @@ class RelayTests(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def test_relays_only_files_and_covers_of_posts_in_the_feed(self):
-        self.assertEqual(server.audiobookshelf_relay_target(KEY, "b1", "7"), (SERVER, {"token": "t"}, "/api/items/b1/file/7"))
-        self.assertEqual(server.audiobookshelf_relay_target(KEY, "b1", "cover")[2], "/api/items/b1/cover?width=640")
-        self.assertIsNone(server.audiobookshelf_relay_target(KEY, "b1", "8"))
-        self.assertIsNone(server.audiobookshelf_relay_target(KEY, "b9", "7"))
-        self.assertIsNone(server.audiobookshelf_relay_target("0" * 12, "b1", "7"))
+        handler = server.Handler.__new__(server.Handler)
+        handler.headers = {}
+        with patch.object(abs_, "tokens", {}), patch.object(abs_, "open_url", return_value=MagicMock()) as open_file, \
+                patch.object(handler, "_stream"), patch.object(handler, "_not_found") as not_found:
+            for key, book_id, part in ((KEY, "b1", "7"), (KEY, "b1", "cover"), (KEY, "b1", "8"),
+                                       (KEY, "b9", "7"), ("0" * 12, "b1", "7")):
+                handler.path = f"/audiobookshelf/{key}/{book_id}/{part}"
+                handler.do_GET()
+        self.assertEqual(open_file.call_args_list, [
+            call(SERVER, "/api/items/b1/file/7", "t", headers={}, timeout=abs_.STREAM_TIMEOUT),
+            call(SERVER, "/api/items/b1/cover?width=640", "t", headers={}, timeout=abs_.STREAM_TIMEOUT),
+        ])
+        self.assertEqual(not_found.call_count, 3)
         self.assertTrue(server.ABS_RELAY.fullmatch(f"/audiobookshelf/{KEY}/b1/7"))
 
     def test_source_and_details(self):

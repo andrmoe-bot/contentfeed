@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import ranking
 import server
@@ -81,6 +82,12 @@ class SubPostTest(unittest.TestCase):
 
 
 class MediaTypeCountsTest(unittest.TestCase):
+    def counts(self, posts):
+        with patch.object(server, "read_entries", return_value=["sub"]), \
+                patch.object(server, "read_folders", return_value=([], {})), \
+                patch.object(server, "cache", {}), patch.object(server, "subscriptions", {"sub": {"items": posts}}):
+            return server.subscription_status()[0]["media_types"]
+
     def test_types_and_rules_most_posts_first(self):
         posts = [
             {"url": "https://pod.example/1", "title": "Episode 1", "audio": "https://pod.example/1.mp3"},
@@ -89,7 +96,7 @@ class MediaTypeCountsTest(unittest.TestCase):
             {"url": "https://pod.example/news", "media": None},
             {"url": "https://cal.example/1", "title": "A task", "calendar_kind": "task"},  # has no media type
         ]
-        counts = server.media_type_counts(posts)
+        counts = self.counts(posts)
         self.assertEqual([(t["type"], t["count"]) for t in counts], [("audio", 3), ("article", 1)])
         self.assertEqual([(r["count"], r["example"]) for r in counts[0]["reasons"]],
                          [(2, "Episode 1"), (1, "Radio")])
@@ -98,7 +105,7 @@ class MediaTypeCountsTest(unittest.TestCase):
     def test_not_known_yet_comes_last(self):
         posts = [{"url": "https://a.example/a", "title": "A"}, {"url": "https://b.example/b", "title": "B"},
                  {"url": "https://a.example/post", "title": "C", "media": None}]
-        self.assertEqual([(t["type"], t["count"]) for t in server.media_type_counts(posts)], [("article", 1), (None, 2)])
+        self.assertEqual([(t["type"], t["count"]) for t in self.counts(posts)], [("article", 1), (None, 2)])
 
     def test_no_posts(self):
-        self.assertEqual(server.media_type_counts([]), [])
+        self.assertEqual(self.counts([]), [])

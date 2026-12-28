@@ -9,6 +9,7 @@ import ranking
 import server
 from .support import fetch_post_metadata
 from subscription_sources.feeds import FeedError
+from .test_resolve import resolve_post
 from .test_server import ServerCase
 
 RSS = """<?xml version="1.0" encoding="UTF-8"?>
@@ -176,6 +177,6 @@ class NbTests(unittest.TestCase):
                 self.assertEqual(nb.details("https://www.nb.no/items/x")["media"], expected)
 
     def test_a_list_post_takes_the_kind_from_its_page(self):
-        post = server.resolve({"source": "list"}, {"url": "https://www.nb.no/items/x", "title": "Radio"},
+        post = resolve_post({"source": "list"}, {"url": "https://www.nb.no/items/x", "title": "Radio"},
                               {"title": "Radio", "media": "audio"})
         self.assertEqual(ranking.media_type(post), "audio")
