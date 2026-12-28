@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import ranking
 import server
-from .support import REAL_SUBMIT, mock_page_jobs, temporary_data_dir
+from .support import mock_post_metadata, refresh_status, fetch_post_metadata, REAL_SUBMIT, mock_page_jobs, temporary_data_dir
 
 
 class ServerCase(unittest.TestCase):
@@ -205,7 +205,7 @@ class FeedCacheTests(ServerCase):
     def test_view_and_settings_changes_invalidate_cache(self):
         with patch.object(ranking, "rank", wraps=ranking.rank) as rank:
             server.feed("score")
-            self.assertTrue(server.set_viewed(self.post["url"]))
+            self.assertTrue(server.viewed_api({'url': self.post['url']})[0]['ok'])
             self.assertIsNotNone(server.feed("score")["items"][0]["last_viewed"])
             self.assertIsNone(server.save_settings(dict(ranking.TERMS, similar_penalty=0)))
             self.assertIsNone(server.feed("score")["items"][0]["similar"])
@@ -249,13 +249,13 @@ class FeedCacheTests(ServerCase):
     def test_tags_only_set_the_tag(self):
         """No tag counts as opening the item; "none" removes the tag."""
         for tag in ranking.TAGS:
-            self.assertTrue(server.set_color(self.post["url"], tag))
+            self.assertTrue(server.color_api({'url': self.post['url'], 'color': tag})[0]['ok'])
             self.assertEqual(server.colors[self.post["url"]], tag)
             self.assertNotIn(self.post["url"], server.viewed)
             self.assertEqual(server.load_json(server.STATE_FILE)["items"][self.post["url"]], {"color": tag})
-        self.assertTrue(server.set_color(self.post["url"], "none"))
+        self.assertTrue(server.color_api({'url': self.post['url'], 'color': 'none'})[0]['ok'])
         self.assertNotIn(self.post["url"], server.colors)
-        self.assertFalse(server.set_color(self.post["url"], "blue"))
+        self.assertFalse(server.color_api({'url': self.post['url'], 'color': 'blue'})[0]['ok'])
 
     def test_saved_green_points_carry_over_only_if_changed(self):
         old = dict(ranking.DEFAULT_TERMS)
@@ -390,7 +390,7 @@ class LengthEnrichmentTests(ServerCase):
         response.headers['Content-Type'] = 'text/html; charset=utf-8'
         response.geturl = lambda: 'https://www.youtube.com/watch?v=abcdefghijk'
         with patch.object(server.feeds, "open_url", return_value=response):
-            result = server.fetch_metadata(response.geturl())
+            result = fetch_post_metadata(response.geturl())
         self.assertEqual(result['estimated_minutes'], 12)
         self.assertEqual(result['length_version'], 1)
 
@@ -420,7 +420,7 @@ class LengthEnrichmentTests(ServerCase):
     def test_opening_video_updates_missing_runtime_even_with_exact_date(self):
         self.post.update(youtube='abc')
         with patch.object(server, 'schedule_video_metadata') as schedule:
-            self.assertTrue(server.set_viewed(self.post['url']))
+            self.assertTrue(server.viewed_api({'url': self.post['url']})[0]['ok'])
         schedule.assert_called_once_with('abc')
 
     def test_failed_video_update_keeps_approximate_date_and_can_retry(self):
@@ -430,7 +430,7 @@ class LengthEnrichmentTests(ServerCase):
         self.assertTrue(self.post['date_approx'])
         self.assertNotIn('video:abc', server.pending)
         with patch.object(server, 'schedule_video_metadata') as schedule:
-            server.set_viewed(self.post['url'])
+            server.viewed_api({'url': self.post['url']})[0]['ok']
         schedule.assert_called_once_with('abc')
 
 
@@ -533,11 +533,11 @@ class MissingDetailsTests(ServerCase):
             def geturl(self): return "https://a.example/p"
             def read(self, n=-1): return self.html
         with patch.object(server.feeds, "open_url", return_value=Page("<title>Text</title><p>words</p>")):
-            self.assertIsNone(server.fetch_metadata("https://a.example/p")["media"])  # checked: not a recording
+            self.assertIsNone(fetch_post_metadata("https://a.example/p")["media"])  # checked: not a recording
         with patch.object(server.feeds, "open_url", return_value=Page('<title>Clip</title><video src="c.mp4"></video>')):
-            self.assertEqual(server.fetch_metadata("https://a.example/p")["media"], "video")
+            self.assertEqual(fetch_post_metadata("https://a.example/p")["media"], "video")
         with patch.object(server.feeds, "open_url", side_effect=OSError("down")):
-            self.assertNotIn("media", server.fetch_metadata("https://a.example/p"))  # not checked: try again later
+            self.assertNotIn("media", fetch_post_metadata("https://a.example/p"))  # not checked: try again later
 
     def test_an_audio_file_without_a_length_waits_and_is_fetched(self):
         audio = dict(self.post, url='https://archive.example/a.mp3', audio='https://archive.example/a.mp3')
@@ -613,15 +613,13 @@ class FullRefreshTests(ServerCase):
         def fetch(url):
             release.wait(5)
             return {"url": url, "fetched": 2, "length_version": 1, "estimated_minutes": 229, "media": "video"}
-        with patch.object(server, "submit_once", REAL_SUBMIT), patch.object(server, "fetch_metadata", side_effect=fetch):
+        with patch.object(server, "submit_once", REAL_SUBMIT), mock_post_metadata(fetch):
             server.full_refresh_subscription(self.url)
-            with server.lock:
-                status = server.full_refresh_status(self.url)
+            status = refresh_status(self.url)
             self.assertEqual((status["phase"], status["done"], status["total"]), ("details", 0, 1))
             release.set()
             self.assertTrue(server.full_refreshes[self.url]["batch"].wait(5))
-        with server.lock:
-            status = server.full_refresh_status(self.url)
+        status = refresh_status(self.url)
         self.assertEqual((status["phase"], status["done"]), ("done", 1))
         change, = status["summary"]["changed"]
         self.assertEqual((change["before"]["minutes"], change["before"]["media"]), (1, "article"))
@@ -631,8 +629,8 @@ class FullRefreshTests(ServerCase):
     def test_shown_with_the_subscription(self):
         self.assertIsNone(server.subscription_status()[0]["full_refresh"])
         with patch.object(server, "submit_once") as submit:
-            self.assertTrue(server.start_full_refresh(self.url))
-            self.assertFalse(server.start_full_refresh("https://elsewhere.example/feed"))
+            self.assertTrue(server.start_full_refresh_api({'url': self.url})[0]['ok'])
+            self.assertFalse(server.start_full_refresh_api({'url': 'https://elsewhere.example/feed'})[0]['ok'])
         submit.assert_called_once_with(server.full_refresh_subscription, self.url)
         server.full_refresh_subscription(self.url)
         self.assertEqual(server.subscription_status()[0]["full_refresh"]["phase"], "done")  # nothing pending

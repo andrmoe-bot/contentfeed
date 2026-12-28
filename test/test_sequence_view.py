@@ -57,9 +57,11 @@ class SequenceSummaryTests(unittest.TestCase):
                   "series_title": "Season 1", "series_url": "https://tv.example/s1"}
         loose = {"url": "news", "title": "News 2", "no_series": True}
         items = [second, first, loose]
-        with patch.object(server, "subscriptions", {"sub": {"items": items}}):
-            self.assertTrue(server.migrate_cached_sequences())
-            self.assertFalse(server.migrate_cached_sequences())
+        with temporary_data_dir(), patch.object(server, "subscriptions", {"sub": {"items": items}}):
+            run_startup()
+            with patch.object(server, "save_json", wraps=server.save_json) as save:
+                run_startup()
+            self.assertFalse(any(call.args[0] == server.FEED_CACHE_FILE for call in save.call_args_list))
         self.assertEqual(loose, {"url": "news", "title": "News 2", "no_sequence": True})
         self.assertEqual([(group["title"], group["url"], group["first"], group["posts"])
                           for group in self.summary(items)],

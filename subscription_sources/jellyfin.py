@@ -129,26 +129,24 @@ def request(server: str, path: str, token: str | None = None,
         return data
 
 
-def log_in(server: str, login: dict[str, Any]) -> tuple[str, str]:
-    try:
-        data = request(server, "/Users/AuthenticateByName", body={
-            "Username": login.get("username", ""), "Pw": login.get("password", "")})
-    except urllib.error.HTTPError as e:
-        if e.code == 401:
-            raise FeedError(f"Jellyfin at {server} didn't accept the password for user "
-                            f"\"{login.get('username', '')}\" in jellyfin.json") from e
-        raise
-    tokens[server] = (data["AccessToken"], data["User"]["Id"])
-    return tokens[server]
-
-
 _Result = TypeVar("_Result")
 
 
 def as_user(server: str, login: dict[str, Any], call: Callable[[str, str], _Result]) -> _Result:
     """call(token, user id), logging in first, and again if the server has forgotten the token."""
     for attempt in range(2):
-        token, user = tokens.get(server) or log_in(server, login)
+        credentials = tokens.get(server)
+        if not credentials:
+            try:
+                data = request(server, "/Users/AuthenticateByName", body={
+                    "Username": login.get("username", ""), "Pw": login.get("password", "")})
+            except urllib.error.HTTPError as e:
+                if e.code == 401:
+                    raise FeedError(f"Jellyfin at {server} didn't accept the password for user "
+                                    f"\"{login.get('username', '')}\" in jellyfin.json") from e
+                raise
+            credentials = tokens[server] = (data["AccessToken"], data["User"]["Id"])
+        token, user = credentials
         try:
             return call(token, user)
         except urllib.error.HTTPError as e:
@@ -224,17 +222,6 @@ def parse_date(value: str | None) -> float | None:
     return calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) if m else None
 
 
-def icon(server: str) -> str | None:
-    try:
-        with outbound.urlopen(urllib.request.Request(server + "/web/", headers={"User-Agent": USER_AGENT}),
-                                    timeout=FETCH_TIMEOUT) as r:
-            page = r.read(1_000_000).decode("utf-8", errors="replace")
-    except OSError:
-        return None
-    m = re.search(r'<link[^>]*rel="(?:shortcut )?icon"[^>]*href="([^"]+)"', page)
-    return urljoin(server + "/web/", m.group(1)) if m else None
-
-
 def fetch(url: str, login: dict[str, Any]) -> dict[str, Any]:
     """The movies and episodes on the server, or in the page url points at, newest added first, like feeds.fetch()."""
     server = server_of(url)
@@ -254,10 +241,20 @@ def fetch(url: str, login: dict[str, Any]) -> dict[str, Any]:
         raise FeedError(f"HTTP {e.code} from Jellyfin at {server}") from e
     except (OSError, ValueError, KeyError) as e:
         raise FeedError(f"couldn't read Jellyfin at {server}: {e}") from e
+    # The server's web client declares its icon, which may be a relative URL.
+    icon = None
+    try:
+        with outbound.urlopen(urllib.request.Request(server + "/web/", headers={"User-Agent": USER_AGENT}),
+                               timeout=FETCH_TIMEOUT) as response:
+            page = response.read(1_000_000).decode("utf-8", errors="replace")
+        if match := re.search(r'<link[^>]*rel="(?:shortcut )?icon"[^>]*href="([^"]+)"', page):
+            icon = urljoin(server + "/web/", match.group(1))
+    except OSError:
+        pass
     return {
         "title": name,
         "site": server + "/web/",
-        "icon": icon(server),
+        "icon": icon,
         "items": [post(server, it) for it in items if it.get("Type") in ("Movie", "Episode")],
         "fetched": time.time(),
         "feed_url": url,

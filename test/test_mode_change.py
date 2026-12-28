@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import ranking
 import server
-from .support import mock_page_jobs, temporary_data_dir
+from .support import run_startup, mock_page_jobs, temporary_data_dir
 from .test_ranking import NOW, item
 
 # These tests use a 30-minute lead time (the default is 0).
@@ -227,10 +227,12 @@ class ModeChangeServerTests(unittest.TestCase):
     def test_events_saved_among_posts_move_to_events_at_startup(self):
         event = self.dinner(120)
         server.subscriptions[self.url]["items"].append(event)
-        self.assertTrue(server.migrate_calendar_events())
+        run_startup()
         self.assertEqual(server.subscriptions[self.url]["events"], [event])
         self.assertNotIn(event, server.subscriptions[self.url]["items"])
-        self.assertFalse(server.migrate_calendar_events())  # nothing left to move
+        with patch.object(server, "save_json", wraps=server.save_json) as save:
+            run_startup()
+        self.assertFalse(any(call.args[0] == server.FEED_CACHE_FILE for call in save.call_args_list))  # nothing left to move
 
     def test_events_are_not_counted_as_posts(self):
         server.subscriptions[self.url]["events"] = [self.dinner(120)]

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import ranking
 import server
+from .support import match_percent, compare_match
 from .test_ranking import NOW, TERMS_ON, brute_force, item
 from .test_above_similarity import reference_similarity
 from .test_server import ServerCase
@@ -71,16 +72,15 @@ class FolderSimilarityTests(unittest.TestCase):
         a = post("a", "nasa", "space")
         b = post("b", "esa", "space", date=NOW - 400 * 86400)
         c = post("c", "hn", "tech")
-        self.assertEqual(ranking.similarity(a, b, terms, NOW), (25, "same folder “space”"))
-        self.assertEqual(ranking.similarity(a, c, terms, NOW)[0], 0)
-        self.assertEqual(ranking.similarity(a, b, dict(terms, similar_folder_percent=0), NOW)[0], 0)
+        self.assertEqual(compare_match(a, b, terms, NOW), (25, "space"))
+        self.assertEqual(match_percent(a, c, terms, NOW), 0)
+        self.assertEqual(match_percent(a, b, dict(terms, similar_folder_percent=0), NOW), 0)
         # Within a subscription, the folder changes nothing.
         same = post("d", "nasa", "space", date=NOW - 400 * 86400)
-        self.assertEqual(ranking.similarity(a, same, terms, NOW), ranking.similarity(
-            post("a", "nasa"), post("d", "nasa", date=NOW - 400 * 86400), terms, NOW))
+        self.assertEqual(compare_match(a, same, terms, NOW), compare_match(post('a', 'nasa'), post('d', 'nasa', date=NOW - 400 * 86400), terms, NOW))
         # Links and tasks never have a folder.
         link = post("e", None)
-        self.assertEqual(ranking.similarity(a, link, terms, NOW)[0], 0)
+        self.assertEqual(match_percent(a, link, terms, NOW), 0)
 
     def test_spreading_shifts_other_subscriptions_in_the_folder(self):
         terms = dict(TERMS_ON, above_similarity_penalty=-20, similar_folder_percent=50)
@@ -235,12 +235,12 @@ class FolderFileTests(ServerCase):
 
     def test_add_folder(self):
         self.write(HN, "", "")
-        self.assertIsNone(server.add_folder("  Space [news] "))
+        self.assertIsNone(server.folders_api({'add': '  Space [news] '})[0]['error'])
         self.assertEqual(self.lines(), [HN, "", "[Space news]"])
-        self.assertEqual(server.add_folder("space NEWS"), "There's already a folder called space NEWS.")
-        self.assertEqual(server.add_folder(" [ ] "), "A folder needs a name.")
+        self.assertEqual(server.folders_api({'add': 'space NEWS'})[0]['error'], "There's already a folder called space NEWS.")
+        self.assertEqual(server.folders_api({'add': ' [ ] '})[0]['error'], "A folder needs a name.")
         server.FEEDS_FILE.write_text("")
-        self.assertIsNone(server.add_folder("Comics"))
+        self.assertIsNone(server.folders_api({'add': 'Comics'})[0]['error'])
         self.assertEqual(self.lines(), ["[Comics]"])
 
     def test_move_a_subscription(self):

@@ -10,7 +10,7 @@ class Source(ABC):
     """A kind of subscription: how to read its posts, and how to tell a subscription is one."""
 
     name: str
-    # Whether posts have their own pages to read details from (see fetch_metadata).
+    # Whether posts have their own pages to read details from (see server.refresh).
     pages: bool = True
 
     def __init__(self, data_files: Mapping[str, Path]) -> None:

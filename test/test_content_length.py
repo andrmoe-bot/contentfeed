@@ -9,7 +9,7 @@ import server
 from content_length import duration_minutes, page_minutes, youtube_minutes
 from subscription_sources.feeds import MetaParser, parse
 import ranking
-from .support import temporary_data_dir
+from .support import run_startup, fetch_post_metadata, temporary_data_dir
 from .test_ranking import item, NOW
 
 
@@ -149,7 +149,7 @@ class VideoPageLengthTests(unittest.TestCase):
             start, end = map(int, headers["Range"].removeprefix("bytes=").split("-"))
             return Response(file[start:end + 1], "video/mp4", url, 206)
         with mock.patch.object(server.feeds, "open_url", side_effect=open_url):
-            return server.fetch_metadata(self.PAGE)
+            return fetch_post_metadata(self.PAGE)
 
     def test_a_page_with_an_mp4_but_no_length_gives_the_files_length(self):
         # as stortinget.no's video archive: an og:video file, and only a few words of text
@@ -177,7 +177,9 @@ class SummaryLengthMigrationTests(unittest.TestCase):
         subs = {"https://nasa.example/feed": {"source": "feed", "items": posts},
                 "https://site.example/": {"source": "page", "items": [{"url": "e", "estimated_minutes": 1}]}}
         with temporary_data_dir(), mock.patch.object(server, "subscriptions", subs):
-            self.assertTrue(server.migrate_summary_lengths())
-            self.assertFalse(server.migrate_summary_lengths())
+            run_startup()
+            with mock.patch.object(server, "save_json", wraps=server.save_json) as save:
+                run_startup()
+            self.assertFalse(any(call.args[0] == server.FEED_CACHE_FILE for call in save.call_args_list))
         self.assertEqual([p.get("estimated_minutes") for p in posts], [None, 7, 1, 1])
         self.assertEqual(subs["https://site.example/"]["items"][0]["estimated_minutes"], 1)

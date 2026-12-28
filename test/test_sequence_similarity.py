@@ -5,6 +5,7 @@ import random
 import unittest
 
 import ranking
+from .support import match_percent, compare_match
 import sequences
 from .test_above_similarity import reference_similarity, greedy_reference
 from .test_ranking import item, brute_force, NOW
@@ -26,17 +27,17 @@ class SequenceSimilarityTests(unittest.TestCase):
         second = post('b', sequence_ids=['playlist:y', 'playlist:x'], date=NOW - 30 * 86400)
         other = post('c', sequence_ids=['playlist:y'], date=NOW - 30 * 86400)
         # 15 and 30 days old: 50% age similarity fills the remainder
-        self.assertEqual(ranking.similarity(first, second, self.terms(), NOW)[0], 88)
-        self.assertEqual(ranking.similarity(first, other, self.terms(), NOW)[0], 75)
-        self.assertIn('same sequence', ranking.similarity(first, second, self.terms(), NOW)[1])
-        self.assertIn('same subscription', ranking.similarity(first, other, self.terms(), NOW)[1])
+        self.assertEqual(match_percent(first, second, self.terms(), NOW), 88)
+        self.assertEqual(match_percent(first, other, self.terms(), NOW), 75)
+        self.assertIn('same sequence', compare_match(first, second, self.terms(), NOW)[1])
+        self.assertIn('same subscription', compare_match(first, other, self.terms(), NOW)[1])
 
     def test_sequence_base_never_lowers_the_subscription_base(self):
         first = post('a', sequence_ids=['s'], date=NOW - 15 * 86400)
         second = post('b', sequence_ids=['s'], date=NOW - 30 * 86400)
         terms = self.terms(base=50, sequence_base=20)
-        self.assertEqual(ranking.similarity(first, second, terms, NOW)[0], 75)
-        self.assertIn('same subscription', ranking.similarity(first, second, terms, NOW)[1])
+        self.assertEqual(match_percent(first, second, terms, NOW), 75)
+        self.assertIn('same subscription', compare_match(first, second, terms, NOW)[1])
         match = ranking.similarity_breakdown(first, second, terms, NOW)
         self.assertEqual((match['base_percent'], match['same_sequence']), (50, False))
 
@@ -46,7 +47,7 @@ class SequenceSimilarityTests(unittest.TestCase):
 
     def test_other_subscriptions_still_do_not_match(self):
         first, second = post('a', 'one', ['s']), post('b', 'two', ['s'])
-        self.assertEqual(ranking.similarity(first, second, self.terms(), NOW), (0, 'different subscriptions'))
+        self.assertEqual(compare_match(first, second, self.terms(), NOW), (0, None))
 
     def test_sequence_base_alone_enables_similarity(self):
         terms = self.terms(base=0, sequence_base=100, similar_age_weight=0, above_similarity_penalty=-10)
@@ -70,7 +71,7 @@ class SequenceSimilarityTests(unittest.TestCase):
             with self.subTest(seed=seed):
                 for first in posts:
                     for second in posts:
-                        self.assertEqual(ranking.similarity(first, second, terms, NOW)[0],
+                        self.assertEqual(match_percent(first, second, terms, NOW),
                                          reference_similarity(first, second, terms))
                 self.assertEqual(ranking.rank('score', posts, NOW, terms), greedy_reference(posts, terms))
                 expected, actual = copy.deepcopy(posts), copy.deepcopy(posts)
