@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import urljoin, urlparse
 import outbound
 
 from content_length import duration_minutes, reading_minutes
@@ -46,20 +46,6 @@ def open_url(url: str, accept: str, headers: dict[str, str] | None = None) -> ou
     if urlparse(url).netloc.lower().endswith("youtube.com"):
         h["Cookie"] = "SOCS=CAI"
     return outbound.urlopen(urllib.request.Request(url, headers=h), timeout=FETCH_TIMEOUT)
-
-
-def youtube_id(url: str) -> str | None:
-    p = urlparse(url)
-    host = p.netloc.lower().removeprefix("www.").removeprefix("m.")
-    if host == "youtu.be":
-        return p.path.lstrip("/").split("/")[0] or None
-    if host == "youtube.com":
-        if p.path == "/watch":
-            return parse_qs(p.query).get("v", [None])[0]
-        m = re.match(r"^/(shorts|embed|live)/([\w-]+)", p.path)
-        if m:
-            return m.group(2)
-    return None
 
 
 def known_feed_url(url: str) -> str | None:
@@ -265,6 +251,8 @@ def is_audio_url(url: str) -> bool:
 
 def parse(body: bytes, base_url: str, limit: int | None = MAX_ITEMS_PER_FEED) -> dict[str, Any]:
     """Parse RSS 2.0, RSS 1.0 (RDF) or Atom into {title, site, items}, with the newest limit items (None: all)."""
+    from .youtube import youtube_id
+
     try:
         root = ET.fromstring(body)
     except ET.ParseError as e:

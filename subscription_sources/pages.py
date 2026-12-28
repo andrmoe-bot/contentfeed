@@ -52,7 +52,7 @@ GONE_STATUSES = (404, 410)
 
 def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
     # The video ID and thumbnail are available even if the watch page fails to load.
-    video_id = feeds.youtube_id(url)
+    video_id = youtube.youtube_id(url)
     if video_id:
         item.update(youtube=video_id, image=youtube.video_thumbnail(video_id))
     try:
