@@ -6,7 +6,7 @@ import unittest
 from contextlib import ExitStack
 from io import BytesIO
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import server
 from .support import temporary_data_dir
@@ -42,6 +42,29 @@ class SourceTableTests(unittest.TestCase):
         params = parse_qs(urlparse(opened.call_args.args[0]).query)
         self.assertEqual(params["filter"], ["mediatype:aviser", 'series:"Salten"'])
         self.assertEqual(params["sort"], ["date,desc"])
+
+    def test_nb_catalogue_media_types_and_search_filters(self):
+        for media_type, key, term, media in (
+            ("bøker", "series.exact", "Norges offentlige utredninger", "article"),
+            ("tidsskrift", "title.exact", "Samtiden", "article"),
+            ("film", "q", "Norge", "video"),
+            ("radio", "q", "Dagsnytt", "audio"),
+        ):
+            with self.subTest(media_type=media_type):
+                url = "https://www.nb.no/search?" + urlencode({"mediatype": media_type, key: term})
+                issue = {"id": "item", "metadata": {"title": "Catalogue title",
+                         "titleInfos": [{"title": term, "type": "alternative"}], "series": [term]}}
+                body = json.dumps({"_embedded": {"items": [issue]}}).encode()
+                with patch.object(server.nb, "open_url", return_value=BytesIO(body)) as opened:
+                    source, result = server.detect_source(url)
+                params = parse_qs(urlparse(opened.call_args.args[0]).query)
+                self.assertEqual(source, "nb")
+                self.assertEqual(result["items"][0]["media"], media)
+                self.assertIn(f"mediatype:{media_type}", params["filter"])
+                if key == "q":
+                    self.assertEqual(params["q"], [term])
+                else:
+                    self.assertIn(f'{key.split(".")[0]}:"{term}"', params["filter"])
 
     def test_a_feed_with_a_prior_is_asked_whether_it_changed(self):
         with patch.object(server.feeds, "fetch", return_value=None) as fetch:

@@ -1,4 +1,4 @@
-"""National Library of Norway (Nasjonalbiblioteket) newspaper searches and item metadata.
+"""National Library of Norway (Nasjonalbiblioteket) catalogue searches and item metadata.
 
 An item is at https://www.nb.no/items/<id>,
 or its lasting address https://urn.nb.no/URN:NBN:…
@@ -29,6 +29,8 @@ SITE_NAME = "Nasjonalbiblioteket"
 ITEM = re.compile(r"^/items/([^/?#]+)")
 URN = re.compile(r"^/(URN:NBN:[^/?#]+)", re.I)
 CONTENT_TYPES = {"Sound": "audio", "Video": "video"}  # an annotation body's IIIF type, as media types
+CATALOG_MEDIA = {"aviser": "article", "bøker": "article", "tidsskrift": "article", "film": "video", "radio": "audio"}
+SEARCH_FILTERS = {"series.exact": "series", "title.exact": "title"}
 DATE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})$")  # as the manifest writes it, 21.04.1947
 
 
@@ -89,7 +91,7 @@ def details(url: str) -> dict[str, str | float | None]:
 
 
 class NBSource(Source):
-    """Subscribe to a newspaper series through its NB search URL."""
+    """Subscribe to the newest results from an NB catalogue search URL."""
 
     name = "nb"
 
@@ -99,27 +101,38 @@ class NBSource(Source):
 
     def read(self, url: str, prior: dict[str, Any] | None, force: bool) -> dict[str, Any]:
         query = parse_qs(urlparse(url).query, keep_blank_values=True)
-        series_values = query.get("series.exact", [])
-        if (query.keys() != {"mediatype", "series.exact"} or query["mediatype"] != ["aviser"]
-                or len(series_values) != 1 or not series_values[0].strip()):
-            raise FeedError("NB subscriptions require a newspaper search with one exact series")
-        series = series_values[0].strip()
-        quoted_series = series.replace("\\", "\\\\").replace('"', '\\"')
-        params = urlencode([
-            ("filter", "mediatype:aviser"),
-            ("filter", f'series:"{quoted_series}"'),
+        if query.keys() - {"mediatype", "q", *SEARCH_FILTERS}:
+            raise FeedError("NB subscriptions support mediatype, q, series.exact and title.exact")
+        if any(len(values) != 1 or not values[0].strip() for values in query.values()):
+            raise FeedError("NB subscription search parameters must each have one non-empty value")
+        media_type = query.get("mediatype", [""])[0]
+        if media_type not in CATALOG_MEDIA:
+            raise FeedError("NB subscriptions support newspapers, books, magazines, films and radio")
+        search = query.get("q", [""])[0].strip()
+        exact = {field: query[key][0].strip() for key, field in SEARCH_FILTERS.items() if key in query}
+        title = " / ".join([*exact.values(), *([search] if search else [])]) or f"{SITE_NAME} ({media_type})"
+        params = [
+            ("filter", f"mediatype:{media_type}"),
             ("sort", "date,desc"),
             ("size", str(MAX_ITEMS_PER_FEED)),
-        ])
-        with open_url(f"{CATALOG}?{params}", "application/json") as response:
+        ]
+        if search:
+            params.append(("q", search))
+        for field, value in exact.items():
+            quoted = value.replace("\\", "\\\\").replace('"', '\\"')
+            params.append(("filter", f'{field}:"{quoted}"'))
+        with open_url(f"{CATALOG}?{urlencode(params)}", "application/json") as response:
             result = json.loads(response.read(MAX_FEED_BYTES))
 
         items = []
         for hit in result.get("_embedded", {}).get("items", []):
             metadata = hit.get("metadata") or {}
-            if not hit.get("id") or not any(
-                name.strip().casefold() == series.casefold() for name in metadata.get("series", [])
-            ):
+            if not hit.get("id"):
+                continue
+            titles = [metadata.get("title") or "", *(entry.get("title") or "" for entry in metadata.get("titleInfos", []))]
+            values = {"title": titles, "series": metadata.get("series", [])}
+            if any(not any(name.strip().casefold() == term.casefold() for name in values[field])
+                   for field, term in exact.items()):
                 continue
             issued = (metadata.get("originInfo") or {}).get("issued", "")
             published = None
@@ -130,8 +143,8 @@ class NBSource(Source):
                     pass
             items.append({
                 "url": f"{SITE}/items/{quote(hit['id'], safe='')}",
-                "title": (metadata.get("title") or "").strip() or series,
+                "title": titles[0].strip() or title,
                 "published": published,
-                "media": "article",
+                "media": CATALOG_MEDIA[media_type],
             })
-        return {"title": series, "site": SITE, "icon": ICON, "items": items, "fetched": time.time()}
+        return {"title": title, "site": SITE, "icon": ICON, "items": items, "fetched": time.time()}
