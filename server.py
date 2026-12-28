@@ -405,6 +405,8 @@ def run_now(work: Job[_Result], arg: str, *args: object) -> _Result:
 @job("")
 def refresh(url: str) -> None:
     item: dict[str, Any] = {"url": url, "domain": urlparse(url).netloc.removeprefix("www."), "fetched": time.time(), "length_version": 1}
+    if hbomax.is_episode_page(url):
+        item["length_version"] = 2
     pages.fetch_post_metadata(url, item)
     item["title"] = (item.get("title") or url)[:300]
     item["description"] = (item.get("description") or "")[:500]
@@ -1573,7 +1575,7 @@ def enrich_posts(ranked: list[dict[str, Any]]) -> None:
         # Retry missing details at most every six hours. Video checks have their own timestamp.
         metadata = cached.get(post["url"], {})
         checked = post.get("video_metadata_checked", 0) if key.startswith("video:") else (
-            metadata.get("fetched", 0) if metadata.get("length_version") == 1 else 0)
+            metadata.get("fetched", 0) if metadata.get("length_version") in (1, 2) else 0)
         if checked and now - checked < 6 * 3600:
             continue
         seen.add(key)
@@ -2582,6 +2584,10 @@ def main() -> None:
     feed_interval = max(args.feed_interval, 1) * 60
     set_data_dir(args.data_dir.resolve())
     cache.update(load_json(CACHE_FILE))
+    # HBO Max episode pages previously supplied reading-time estimates.
+    for url in list(cache):
+        if hbomax.is_episode_page(url) and cache[url].get("length_version") in (None, 1):
+            del cache[url]
     daily_limit.update(load_json(LIMIT_FILE))
     subscriptions.update(load_json(FEED_CACHE_FILE))
     migrated_credentials = migrate_caldav_url_credentials()
