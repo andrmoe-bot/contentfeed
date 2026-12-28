@@ -85,8 +85,12 @@ class ContentLengthTests(unittest.TestCase):
         from subscription_sources import feeds
         body = b'<meta itemprop="datePublished" content="2020-01-01">'
         body += b' ' * 256000 + b'{"lengthSeconds":"120"}'
-        with patch.object(feeds, 'open_url', return_value=io.BytesIO(body)):
-            result = feeds.video_metadata('abc')
+        subs = {"feed": {"items": [{"url": "https://www.youtube.com/watch?v=abc", "youtube": "abc"}]}}
+        with patch.object(feeds, 'open_url', return_value=io.BytesIO(body)), \
+                patch.object(server, "subscriptions", subs), patch.object(server, "pending", set()), \
+                patch.object(server, "batches", []), patch.object(server, "save_json"):
+            server.update_video_metadata("abc")
+        result = subs["feed"]["items"][0]
         self.assertEqual(result['estimated_minutes'], 2)
         self.assertEqual(result['published'], feeds.parse_date('2020-01-01'))
 

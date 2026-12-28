@@ -46,7 +46,7 @@ class SimilaritySettingsTests(unittest.TestCase):
         server.load_settings()
         self.assertEqual(normal()['similar_base_percent'], 50)
         for base in [0, 12.5, 50, 100]:
-            self.assertIsNone(server.save_settings(dict(normal(), similar_base_percent=base)))
+            self.assertIsNone(server.settings_api({'terms': dict(normal(), similar_base_percent=base)})[0]['error'])
             server.load_settings()
             self.assertEqual(normal()['similar_base_percent'], base)
 
@@ -55,7 +55,7 @@ class SimilaritySettingsTests(unittest.TestCase):
             with self.subTest(publish=publish, length=length):
                 terms = dict(ranking.DEFAULT_TERMS, similar_age_weight=publish,
                                similar_length_weight=length)
-                self.assertIsNone(server.save_settings(terms))
+                self.assertIsNone(server.settings_api({'terms': terms})[0]['error'])
                 self.assertEqual(normal(json.loads(self.path.read_text())), terms)
                 server.load_settings()
                 self.assertEqual(normal(server.settings()), terms)
@@ -83,7 +83,7 @@ class SimilaritySettingsTests(unittest.TestCase):
         server.load_settings()
         terms = normal()
         self.assertEqual((terms["sequence_penalty"], terms["similar_sequence_percent"]), (-12, 84))
-        self.assertIsNone(server.save_settings(terms, "Normal"))
+        self.assertIsNone(server.settings_api({'terms': terms, 'mode': 'Normal'})[0]['error'])
         self.assertEqual(normal(json.loads(self.path.read_text())), terms)
         self.assertNotIn("series_penalty", terms)
         self.assertNotIn("similar_series_percent", terms)
@@ -92,16 +92,16 @@ class SimilaritySettingsTests(unittest.TestCase):
         terms = dict(ranking.DEFAULT_TERMS)
         del terms["sequence_penalty"]
         del terms["similar_sequence_percent"]
-        self.assertIsNone(server.save_settings(dict(terms, series_penalty=-8, similar_series_percent=60), "Normal"))
+        self.assertIsNone(server.settings_api({'terms': dict(terms, series_penalty=-8, similar_series_percent=60), 'mode': 'Normal'})[0]['error'])
         self.assertEqual((normal()["sequence_penalty"], normal()["similar_sequence_percent"]), (-8, 60))
 
     def test_invalid_weights_leave_saved_and_active_settings_unchanged(self):
         original = dict(ranking.DEFAULT_TERMS)
-        self.assertIsNone(server.save_settings(original))
+        self.assertIsNone(server.settings_api({'terms': original})[0]['error'])
         saved = self.path.read_text()
         version = server.state_version
         for key in ['similar_age_weight', 'similar_length_weight']:
-            self.assertIsNotNone(server.save_settings(dict(original, **{key: -1})))
+            self.assertIsNotNone(server.settings_api({'terms': dict(original, **{key: -1})})[0]['error'])
             self.assertEqual(normal(), original)
             self.assertEqual(self.path.read_text(), saved)
             self.assertEqual(server.state_version, version)

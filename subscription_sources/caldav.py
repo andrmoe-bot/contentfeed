@@ -97,25 +97,6 @@ def _normalized_path(path: str) -> str | None:
     return posixpath.normpath("/" + path.lstrip("/"))
 
 
-def extract_url_login(url: str) -> tuple[str, dict[str, str] | None]:
-    """For migration only: separate credentials from a legacy credential-bearing subscription URL."""
-    parsed = urllib.parse.urlsplit(url)
-    if parsed.username is None and parsed.password is None:
-        return url, None
-    try:
-        port = parsed.port
-    except ValueError as e:
-        raise CalDAVError("A saved CalDAV address has an invalid port.") from e
-    host = parsed.hostname or ""
-    if ":" in host:
-        host = f"[{host}]"
-    netloc = host + (f":{port}" if port else "")
-    clean = urllib.parse.urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
-    login = {"username": urllib.parse.unquote(parsed.username or ""),
-             "password": urllib.parse.unquote(parsed.password or "")}
-    return clean, login
-
-
 def login_for(url: str, logins: dict[str, Any]) -> dict[str, Any] | None:
     target = _credential_key(url)
     if target is None or not isinstance(logins, dict):

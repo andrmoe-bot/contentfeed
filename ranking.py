@@ -57,7 +57,7 @@ import heapq
 import math
 import re
 import threading
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from typing import Any, Literal, Protocol, TypeGuard, TypedDict, cast, overload
 from urllib.parse import urlparse
 
@@ -444,24 +444,6 @@ def recent_folder_index(recent_by_sub: RecentIndex) -> RecentIndex:
     return by_folder
 
 
-def folder_matches_for(entries: Iterable[RecentView], sub: str | None, alike: int) -> FolderMatch:
-    """A subscription's matches to recently opened posts of the other subscriptions in its folder:
-    (summed strength, count, the strongest as a match for similar_to_recent, or None)."""
-    total = 0.0
-    matches = 0
-    best = None
-    for other, hours, remaining, second, _ in entries:
-        if other.get("sub") == sub:
-            continue
-        strength = alike * remaining
-        total += strength
-        matches += 1
-        if not best or strength > best["strength"]:
-            best = {"title": other["title"], "hours": hours, "percent": alike, "strength": strength,
-                    "other": other, "minutes": second}
-    return total, matches, best
-
-
 def similar_to_recent(items: list[dict[str, Any]], now: float, terms: dict[str, Any]) -> None:
     """Set each item's "similar" to the strongest match after linear recency decay, as
     {title, hours (since opened), percent, strength, why, total, matches}, or None if all
@@ -493,7 +475,19 @@ def similar_to_recent(items: list[dict[str, Any]], now: float, terms: dict[str, 
             # Folder matches depend only on the subscription, so they're summed once for each.
             key = (folder, it.get("sub"))
             if key not in by_subscription:
-                by_subscription[key] = folder_matches_for(recent_by_folder.get(folder, ()), it.get("sub"), folder_alike)
+                folder_total = 0.0
+                folder_count = 0
+                folder_best = None
+                for other, hours, remaining, second, _ in recent_by_folder.get(folder, ()):
+                    if other.get("sub") == key[1]:
+                        continue
+                    strength = folder_alike * remaining
+                    folder_total += strength
+                    folder_count += 1
+                    if not folder_best or strength > folder_best["strength"]:
+                        folder_best = {"title": other["title"], "hours": hours, "percent": folder_alike,
+                                       "strength": strength, "other": other, "minutes": second}
+                by_subscription[key] = folder_total, folder_count, folder_best
             total, matches, strongest = by_subscription[key]
             if strongest:
                 best = dict(strongest)
@@ -530,24 +524,6 @@ SEQUENCE_NEAR = 10
 
 def title_numbers(title: str) -> tuple[int, ...]:
     return tuple(n for n in map(int, re.findall(r"\d+", title)) if n < 1000)
-
-
-def title_sequence(posts: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """For a subscription's posts, in feed order: {a post's url: the post it follows}, the nearest one if several."""
-    numbers = [title_numbers(p.get("title") or "") for p in posts]
-    out = {}
-    for i, p in enumerate(posts):
-        if not numbers[i]:
-            continue
-        near = sorted(range(max(0, i - SEQUENCE_NEAR), min(len(posts), i + SEQUENCE_NEAR + 1)), key=lambda j: abs(j - i))
-        for j in near:
-            before, after = numbers[j], numbers[i]
-            # Whether numbers after come right after before: all the same but one, which is 1 higher.
-            if (len(before) == len(after) and sum(a != b for a, b in zip(before, after)) == 1
-                    and sum(after) == sum(before) + 1):
-                out[p["url"]] = posts[j]
-                break
-    return out
 
 
 def media_type(item: dict[str, Any]) -> str | None:

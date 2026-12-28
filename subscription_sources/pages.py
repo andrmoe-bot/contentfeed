@@ -206,52 +206,6 @@ def file_size(resp: Response) -> int:
     return int(total) if total.isdigit() else int(resp.headers.get("Content-Length") or 0)
 
 
-def json_ld_audio(blocks: list[str]) -> str | None:
-    """The audio file in a page's JSON-LD: an AudioObject's contentUrl, or that of a PodcastEpisode's or
-    RadioEpisode's associatedMedia."""
-    def find(obj: object, of_episode: bool = False) -> str | None:
-        if isinstance(obj, list):
-            return next(filter(None, (find(value, of_episode) for value in obj)), None)
-        if not isinstance(obj, dict):
-            return None
-        kinds = obj.get("@type")
-        kinds = set(kinds) if isinstance(kinds, list) else {kinds}
-        if ("AudioObject" in kinds or of_episode) and isinstance(content_url := obj.get("contentUrl"), str):
-            return content_url
-        episode = bool(kinds & {"PodcastEpisode", "RadioEpisode"})
-        return next(filter(None, (find(value, episode and key == "associatedMedia") for key, value in obj.items())),
-                    None)
-    for block in blocks:
-        try:
-            if url := find(json.loads(block)):
-                return url
-        except (ValueError, TypeError):
-            pass
-    return None
-
-
-def audio_file_minutes(url: str) -> float | None:
-    """An audio file's length from its header, read in a few small ranges rather than downloaded: an MP3's
-    (see mp3_minutes) or an M4A's (see mp4_minutes). None if it's neither, or can't be read."""
-    size = 0
-
-    def read(start: int, length: int) -> bytes:
-        nonlocal size
-        with feeds.open_url(url, "audio/*", {"Range": f"bytes={start}-{start + length - 1}"}) as resp:
-            ctype = resp.headers.get_content_type()
-            if not (ctype.startswith("audio/") or ctype in VIDEO_FILE_TYPES) or (start and resp.status != 206):
-                return b""
-            size = size or file_size(resp)
-            return resp.read(length)
-    try:
-        head = read(0, AUDIO_HEAD_BYTES)
-        if head[4:8] == b"ftyp":
-            return mp4_minutes(read)
-        return mp3_minutes(head, size) or None
-    except (OSError, ValueError):
-        return None
-
-
 def meta_date(parser: MetaParser) -> float | None:
     """The date a page states it was published, in its metadata (see DATE_META), its JSON-LD's
     datePublished or its first <time datetime>; None if it states none. Never a date found in its text."""
@@ -362,23 +316,6 @@ def audio_card(url: str, links: list[dict[str, Any]], page_url: str) -> dict[str
     }
 
 
-def card(url: str, links: list[dict[str, Any]], page_url: str) -> dict[str, Any]:
-    """What the list says about a post, from its links: their title, picture and date."""
-    if is_audio_url(url):
-        return audio_card(url, links, page_url)
-    texts = [" ".join("".join(l["text"]).split()) for l in links]
-    headings = [" ".join(h.split()) for l in links for h in l["headings"]]
-    headings = [h for h in headings if h.lower().strip(" .…→›»") not in GENERIC]
-    image = next((l["image"] for l in links if l["image"]), None)
-    when = next((l["time"] for l in links if l["time"]), None)
-    return {
-        "url": url,
-        "title": next((h for h in headings if h), None) or max(texts, key=len, default="") or url,
-        "image": urljoin(page_url, image) if image else None,
-        "published": page_date(when) or next((d for d in map(text_date, texts) if d), None),
-    }
-
-
 def read_post(post: dict[str, Any]) -> dict[str, Any]:
     """The post with its own page's title, description, picture and date, where it has them. An audio
     file has no page, so it keeps what the list said."""
@@ -430,7 +367,23 @@ def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:
     links.feed(text)
     found = post_links(links.links, final_url)
     if found:
-        cards = [card(u, ls, final_url) for u, ls in found.items()]
+        # Build each card from the title, date and picture in the links on the listing page.
+        cards = []
+        for address, matches in found.items():
+            if is_audio_url(address):
+                cards.append(audio_card(address, matches, final_url))
+                continue
+            texts = [" ".join("".join(link["text"]).split()) for link in matches]
+            headings = [" ".join(h.split()) for link in matches for h in link["headings"]]
+            headings = [h for h in headings if h.lower().strip(" .…→›»") not in GENERIC]
+            image = next((link["image"] for link in matches if link["image"]), None)
+            when = next((link["time"] for link in matches if link["time"]), None)
+            cards.append({
+                "url": address,
+                "title": next((h for h in headings if h), None) or max(texts, key=len, default="") or address,
+                "image": urljoin(final_url, image) if image else None,
+                "published": page_date(when) or next((d for d in map(text_date, texts) if d), None),
+            })
     else:
         cards = [{"url": u, "title": u, "image": None, "published": page_date(s["lastmod"])}
                  for u, s in sitemap_posts(final_url).items()]

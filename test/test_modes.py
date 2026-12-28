@@ -185,7 +185,7 @@ class ModeTests(ServerTestCase):
         self.assertIsNone(server.modes_api({'add': 'Work'})[0]['error'])
         self.assertIsNone(server.modes_api({'add': 'Play'})[0]['error'])
         work = dict(ranking.DEFAULT_TERMS, post_limit=0)
-        self.assertIsNone(server.save_settings(work, "Work"))
+        self.assertIsNone(server.settings_api({'terms': work, 'mode': 'Work'})[0]['error'])
         self.assertEqual(server.mode_terms("Play"), OWN)  # Play's settings are untouched
         now = time.time()
         result = server.feed("score", choice=("Work", now))
@@ -193,13 +193,13 @@ class ModeTests(ServerTestCase):
         self.assertEqual(len(server.feed("score", choice=("play", now))["items"]), 1)
         # Without a mode named, settings are saved for the mode the calendar has on.
         self.assertIsNone(server.modes_api({'mode': 'Play', 'when': {'free_time': True}})[0]['error'])
-        self.assertIsNone(server.save_settings(dict(ranking.DEFAULT_TERMS, video_bonus=3)))
+        self.assertIsNone(server.settings_api({'terms': dict(ranking.DEFAULT_TERMS, video_bonus=3)})[0]['error'])
         self.assertEqual(server.mode_terms("Play")["video_bonus"], 3)
-        self.assertEqual(server.save_settings(work, "Gone"), "there's no mode called Gone")
+        self.assertEqual(server.settings_api({'terms': work, 'mode': 'Gone'})[0]['error'], "there's no mode called Gone")
 
     def test_a_new_mode_copies_settings(self):
         self.assertIsNone(server.modes_api({'add': 'Base'})[0]['error'])
-        self.assertIsNone(server.save_settings(dict(ranking.DEFAULT_TERMS, video_bonus=5), "Base"))
+        self.assertIsNone(server.settings_api({'terms': dict(ranking.DEFAULT_TERMS, video_bonus=5), 'mode': 'Base'})[0]['error'])
         self.assertIsNone(server.modes_api({'add': ' Work ', 'copy_from': 'Base'})[0]['error'])
         self.assertIsNone(server.modes_api({'add': 'Fresh', 'copy_from': 'Missing'})[0]['error'])  # a mode that doesn't exist: the defaults
         self.assertEqual(server.settings()["modes"][1], {"name": "Work", "when": dict.fromkeys(server.SITUATIONS, False),
@@ -256,7 +256,7 @@ class ModeTests(ServerTestCase):
 
     def test_modes_are_saved_and_loaded_but_not_a_choice(self):
         self.assertIsNone(server.modes_api({'add': 'Work'})[0]['error'])
-        self.assertIsNone(server.save_settings(dict(ranking.DEFAULT_TERMS, task_bonus=100), "Work"))
+        self.assertIsNone(server.settings_api({'terms': dict(ranking.DEFAULT_TERMS, task_bonus=100), 'mode': 'Work'})[0]['error'])
         saved = json.loads(server.SETTINGS_FILE.read_text())
         self.assertNotIn("mode_choice", saved)
         self.assertEqual(saved["modes"][0]["terms"]["task_bonus"], 100)
@@ -340,7 +340,7 @@ class ModeSettingsTests(ServerTestCase):
             self.assertIsNone(server.modes_api({'add': name})[0]['error'])
 
     def save(self, mode=None, **changes):
-        return server.save_settings(dict(ranking.DEFAULT_TERMS, **changes), mode)
+        return server.settings_api({'terms': dict(ranking.DEFAULT_TERMS, **changes), 'mode': mode})[0]['error']
 
     def test_every_setting_belongs_to_a_mode(self):
         data = server.settings()
@@ -361,9 +361,9 @@ class ModeSettingsTests(ServerTestCase):
         for bad in ({"video_bonus": "x"}, {"event_lead_minutes": -1}, {"post_limit": 1.5}):
             self.assertIsNotNone(self.save("Work", **bad), bad)
             self.assertEqual(server.mode_terms("Work"), OWN)
-        self.assertIsNotNone(server.save_settings(dict(OWN, enrich_count=5), "Work"))  # no longer a setting
+        self.assertIsNotNone(server.settings_api({'terms': dict(OWN, enrich_count=5), 'mode': 'Work'})[0]['error'])  # no longer a setting
         missing = {k: v for k, v in OWN.items() if k != "video_bonus"}
-        self.assertIsNotNone(server.save_settings(missing, "Work"))
+        self.assertIsNotNone(server.settings_api({'terms': missing, 'mode': 'Work'})[0]['error'])
         self.assertEqual(self.save("Gone", video_bonus=9), "there's no mode called Gone")
 
     def test_the_old_global_fetch_details_is_ignored(self):
@@ -423,7 +423,7 @@ class LeadTimeTests(ServerTestCase):
         self.assertIsNone(server.modes_api({'add': name})[0]['error'])
         if situations:
             self.assertIsNone(server.modes_api({'mode': name, 'when': dict.fromkeys(situations, True)})[0]['error'])
-        self.assertIsNone(server.save_settings(dict(ranking.DEFAULT_TERMS, event_lead_minutes=lead), name))
+        self.assertIsNone(server.settings_api({'terms': dict(ranking.DEFAULT_TERMS, event_lead_minutes=lead), 'mode': name})[0]['error'])
 
     def at(self, minutes):
         return self.now + minutes * 60
@@ -437,7 +437,7 @@ class LeadTimeTests(ServerTestCase):
         self.mode("Meeting", {"busy"}, 30)
         self.mode("Focus", {"not_busy"}, 5)
         self.assertEqual((server.mode_terms("Meeting")["event_lead_minutes"], server.mode_terms("Focus")["event_lead_minutes"]), (30, 5))
-        self.assertIsNone(server.save_settings(dict(ranking.DEFAULT_TERMS, event_lead_minutes=45), "Focus"))
+        self.assertIsNone(server.settings_api({'terms': dict(ranking.DEFAULT_TERMS, event_lead_minutes=45), 'mode': 'Focus'})[0]['error'])
         self.assertEqual(server.mode_terms("Meeting")["event_lead_minutes"], 30)
 
     def test_a_meeting_mode_turns_on_its_lead_time_before_the_meeting(self):
@@ -456,9 +456,9 @@ class LeadTimeTests(ServerTestCase):
         self.set_events(event("standup", self.at(60), self.at(90)))
         result = server.feed("score")
         self.assertEqual((result["mode"]["name"], result["mode"]["until"]), ("Normal", self.at(30)))
-        self.assertIsNone(server.save_settings(dict(ranking.DEFAULT_TERMS, event_lead_minutes=10), "Meeting"))
+        self.assertIsNone(server.settings_api({'terms': dict(ranking.DEFAULT_TERMS, event_lead_minutes=10), 'mode': 'Meeting'})[0]['error'])
         self.assertEqual(self.follow(), ("Normal", self.at(50), "Meeting"))
-        self.assertIsNone(server.save_settings(dict(ranking.DEFAULT_TERMS, event_lead_minutes=120), "Normal"))
+        self.assertIsNone(server.settings_api({'terms': dict(ranking.DEFAULT_TERMS, event_lead_minutes=120), 'mode': 'Normal'})[0]['error'])
         self.assertEqual(self.follow(), ("Normal", self.at(50), "Meeting"))  # Normal isn't on during busy events
 
     def test_an_event_with_no_mode_for_it_ends_free_time_at_its_start(self):

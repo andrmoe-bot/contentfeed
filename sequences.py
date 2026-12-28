@@ -73,8 +73,21 @@ def groups(subscription: dict[str, Any]) -> list[SequenceGroup]:
         title = posts[0].get("sequence_title") or subscription.get("title") or "Sequence"
         out.append(_chained("sequence", str(ident), title, posts[0].get("sequence_url"), posts))
     if titled:
-        out.append({"kind": "titles", "id": None, "title": None, "url": None, "posts": titled,
-                    "prev": ranking.title_sequence(titled)})
+        # Map each title-numbered post to the nearest predecessor in feed order.
+        numbers = [ranking.title_numbers(p.get("title") or "") for p in titled]
+        previous = {}
+        for i, p in enumerate(titled):
+            if not numbers[i]:
+                continue
+            near = sorted(range(max(0, i - ranking.SEQUENCE_NEAR), min(len(titled), i + ranking.SEQUENCE_NEAR + 1)), key=lambda j: abs(j - i))
+            for j in near:
+                before, after = numbers[j], numbers[i]
+                # Whether numbers after come right after before: all the same but one, which is 1 higher.
+                if (len(before) == len(after) and sum(a != b for a, b in zip(before, after)) == 1
+                        and sum(after) == sum(before) + 1):
+                    previous[p["url"]] = titled[j]
+                    break
+        out.append({"kind": "titles", "id": None, "title": None, "url": None, "posts": titled, "prev": previous})
     for posts in (loose_videos, unnumbered):
         if posts:
             out.append({"kind": "loose", "id": None, "title": None, "url": None, "posts": posts, "prev": {}})

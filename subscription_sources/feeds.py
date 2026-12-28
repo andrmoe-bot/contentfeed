@@ -20,14 +20,14 @@ from html.parser import HTMLParser
 from urllib.parse import parse_qs, urljoin, urlparse
 import outbound
 
-from content_length import duration_minutes, reading_minutes, youtube_minutes
+from content_length import duration_minutes, reading_minutes
 from .source import Source
 
 USER_AGENT = outbound.USER_AGENT
 FETCH_TIMEOUT = 10
 MAX_FEED_BYTES = 20_000_000  # some blogs put every whole post in their feed
 MAX_ITEMS_PER_FEED = 50
-MAX_WATCH_PAGE_BYTES = 4_000_000  # see video_metadata()
+MAX_WATCH_PAGE_BYTES = 4_000_000  # see server.update_video_metadata
 FEED_TYPES = ("application/rss+xml", "application/atom+xml", "application/feed+xml", "application/rdf+xml")
 # Where feeds usually are when a page doesn't link to one, tried under the page and then the site
 USUAL_FEEDS = ("feed", "rss.xml", "feed.xml", "index.xml", "atom.xml", "rss")
@@ -542,30 +542,6 @@ YT_DATE = re.compile(rb'itemprop="datePublished" content="([^"]+)"')
 
 def video_thumbnail(video_id: str) -> str:
     return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
-
-
-def video_metadata(video_id: str) -> dict[str, Any]:
-    """Read exact publication time and runtime together from one watch-page request."""
-    result = {}
-    try:
-        with open_url(f"https://www.youtube.com/watch?v={video_id}&hl=en", "text/html") as r:
-            page = b""
-            while len(page) < MAX_WATCH_PAGE_BYTES:
-                chunk = r.read(min(256_000, MAX_WATCH_PAGE_BYTES - len(page)))
-                if not chunk:
-                    break
-                page += chunk
-                if match := YT_DATE.search(page):
-                    if date := parse_date(match.group(1).decode()):
-                        result["published"] = date
-                if minutes := youtube_minutes(page.decode("utf-8", errors="replace")):
-                    result["estimated_minutes"] = minutes
-                # Don't stop at the date: runtime may be in a later chunk.
-                if len(result) == 2:
-                    break
-    except OSError:
-        pass
-    return result
 
 
 def discover(url: str) -> str:

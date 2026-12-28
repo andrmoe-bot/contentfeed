@@ -107,29 +107,26 @@ def request(server: str, path: str, token: str | None = None,
         return data
 
 
-def log_in(server: str, login: dict[str, Any]) -> str:
-    if login.get("token"):
-        tokens[server] = login["token"]
-        return tokens[server]
-    try:
-        user = request(server, "/login", body={"username": login.get("username", ""),
-                                               "password": login.get("password", "")})["user"]
-    except urllib.error.HTTPError as e:
-        if e.code == 401:
-            raise FeedError(f"Audiobookshelf at {server} didn't accept the password for user "
-                            f"\"{login.get('username', '')}\" in audiobookshelf.json") from e
-        raise
-    tokens[server] = user.get("accessToken") or user["token"]
-    return tokens[server]
-
-
 _Result = TypeVar("_Result")
 
 
 def as_user(server: str, login: dict[str, Any], call: Callable[[str], _Result]) -> _Result:
     """call(token), logging in first, and again if the token has expired."""
     for attempt in range(2):
-        token = tokens.get(server) or log_in(server, login)
+        token = tokens.get(server)
+        if not token:
+            token = login.get("token")
+            if not token:
+                try:
+                    user = request(server, "/login", body={"username": login.get("username", ""),
+                                                           "password": login.get("password", "")})["user"]
+                except urllib.error.HTTPError as e:
+                    if e.code == 401:
+                        raise FeedError(f"Audiobookshelf at {server} didn't accept the password for user "
+                                        f"\"{login.get('username', '')}\" in audiobookshelf.json") from e
+                    raise
+                token = user.get("accessToken") or user["token"]
+            tokens[server] = token
         try:
             return call(token)
         except urllib.error.HTTPError as e:
@@ -149,50 +146,6 @@ ERA = r"(?:\s*(?P<{0}>BCE?|AD|CE)\b\.?)?"
 YEAR = re.compile(r"(?P<circa>(?:c|ca|circa)\.?\s*)?(?P<first>-?\d{1,4})" + ERA.format("era1")
                   + r"(?:\s*[-–—]\s*(?P<last>\d{1,4})" + ERA.format("era2") + ")?", re.IGNORECASE)
 GREGORIAN_CYCLE = 146097 * 86400  # seconds in 400 years of the Gregorian calendar, which then repeats
-
-
-def year_of(text: str) -> tuple[int, bool] | None:
-    """The year text gives, counted astronomically (year 0 is 1 BC), and whether it's approximate:
-    marked "c.", or a range, which counts as its last year, when the book was finished. A year
-    followed by something else, such as "1999 (reprint)", is that year. None for no year."""
-    m = YEAR.fullmatch(text.strip())
-    if not m:
-        m = re.match(r"\s*(\d{4})\b", text)
-        return (int(m.group(1)), False) if m else None
-
-    def bc(number: str, era: str | None) -> int | None:
-        n = int(number)
-        if number.startswith("-"):
-            return None if era or n == 0 else 1 + n  # -375 is 375 BC, as historians write it
-        if era and era.upper().startswith("BC"):
-            return None if n == 0 else 1 - n
-        return None if n == 0 else n
-
-    era2 = m["era2"]
-    last = bc(m["last"], era2) if m["last"] else None
-    first = bc(m["first"], m["era1"] or (era2 if m["last"] and not m["first"].startswith("-") else None))
-    if first is None or (m["last"] and (last is None or first > last)):
-        return None
-    return (last if last is not None else first), bool(m["circa"] or m["last"])
-
-
-def published(book: dict[str, Any]) -> tuple[float | None, bool]:
-    """When the book came out: its date, or its year, or only if neither is known, when it was added; and
-    whether that is approximate, as a year such as "c. 375 BC" or "475–221 BC" is (see year_of)."""
-    meta = book.get("media", {}).get("metadata", {})
-    m = re.match(r"(\d{4})-(\d\d)(?:-(\d\d))?", str(meta.get("publishedDate") or ""))
-    if m:
-        return calendar.timegm((int(m.group(1)), int(m.group(2)), int(m.group(3) or 1), 0, 0, 0)), False
-    for value in (meta.get("publishedDate"), meta.get("publishedYear")):
-        found = year_of(str(value or ""))
-        if found:
-            # Unix time of 1 January in the proleptic Gregorian calendar, counted astronomically.
-            # Year 0 is 1 BC and -398 is 399 BC.
-            year, approximate = found
-            cycles = 0 if year >= 1 else (1 - year) // 400 + 1
-            start = calendar.timegm((year + 400 * cycles, 1, 1, 0, 0, 0)) - cycles * GREGORIAN_CYCLE
-            return start, approximate
-    return (book["addedAt"] / 1000 if book.get("addedAt") else None), False
 
 
 def posts(server: str, book: dict[str, Any], series_id: str | None = None) -> list[dict[str, Any]]:
@@ -218,7 +171,44 @@ def posts(server: str, book: dict[str, Any], series_id: str | None = None) -> li
         files.append({"ino": str(f["ino"]), "start": start, "end": end,
                       "title": re.sub(r"\.\w+$", "", (f.get("metadata") or {}).get("filename") or "")})
         start = end
-    date, approximate = published(book)
+    # Prefer the publication date, then the year, then the date the book was added.
+    date = None
+    approximate = False
+    exact = re.match(r"(\d{4})-(\d\d)(?:-(\d\d))?", str(meta.get("publishedDate") or ""))
+    if exact:
+        date = calendar.timegm((int(exact[1]), int(exact[2]), int(exact[3] or 1), 0, 0, 0))
+    else:
+        def astronomical_year(number: str, era: str | None) -> int | None:
+            n = int(number)
+            if number.startswith("-"):
+                return None if era or n == 0 else 1 + n  # -375 means 375 BC
+            if era and era.upper().startswith("BC"):
+                return None if n == 0 else 1 - n
+            return None if n == 0 else n
+
+        for value in (meta.get("publishedDate"), meta.get("publishedYear")):
+            text = str(value or "")
+            match = YEAR.fullmatch(text.strip())
+            if match:
+                era2 = match["era2"]
+                last = astronomical_year(match["last"], era2) if match["last"] else None
+                first = astronomical_year(
+                    match["first"], match["era1"] or (era2 if match["last"] and not match["first"].startswith("-") else None))
+                if first is None or (match["last"] and (last is None or first > last)):
+                    continue
+                # A range ends when the book was finished, and both ranges and "c." dates are approximate.
+                year = last if last is not None else first
+                approximate = bool(match["circa"] or match["last"])
+            elif prefix := re.match(r"\s*(\d{4})\b", text):
+                year = int(prefix[1])  # a year followed by text such as "1999 (reprint)"
+            else:
+                continue
+            # Convert January 1 in the proleptic Gregorian calendar. Astronomical year 0 is 1 BC.
+            cycles = 0 if year >= 1 else (1 - year) // 400 + 1
+            date = calendar.timegm((year + 400 * cycles, 1, 1, 0, 0, 0)) - cycles * GREGORIAN_CYCLE
+            break
+    if date is None and book.get("addedAt"):
+        date = book["addedAt"] / 1000
     # A description without its HTML.
     description = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", meta.get("description") or ""))).strip()
     out = []
