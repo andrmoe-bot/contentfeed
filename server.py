@@ -35,7 +35,7 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse, urlsplit
 
 import icalendar_parser
 import outbound
-from subscription_sources import audiobookshelf, caldav, feeds, hbomax, jellyfin, linklists, nrk, pages
+from subscription_sources import audiobookshelf, caldav, feeds, hbomax, jellyfin, linklists, nb, nrk, pages
 from subscription_sources.source import Source
 
 import ranking
@@ -193,6 +193,7 @@ def set_data_dir(path: Path) -> None:
     SOURCE_TABLE = (
         linklists.LinkListSource(data_files),
         nrk.NRKSource(data_files),
+        nb.NBSource(data_files),
         hbomax.HBOMaxSource(data_files),
         jellyfin.JellyfinSource(data_files),
         audiobookshelf.AudiobookshelfSource(data_files),

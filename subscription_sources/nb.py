@@ -1,4 +1,6 @@
-"""Links to the National Library of Norway (Nasjonalbiblioteket): an item at https://www.nb.no/items/<id>,
+"""National Library of Norway (Nasjonalbiblioteket) newspaper searches and item metadata.
+
+An item is at https://www.nb.no/items/<id>,
 or its lasting address https://urn.nb.no/URN:NBN:…
 
 nb.no's item pages are built by JavaScript, so their HTML has no title or other details. Instead, these
@@ -10,14 +12,20 @@ NB streams them only to its own site.
 
 import json
 import re
+import time
 from datetime import datetime, timezone
 from html import unescape
 from typing import Any
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
-from .feeds import FeedError, open_url
+from .feeds import MAX_FEED_BYTES, MAX_ITEMS_PER_FEED, FeedError, open_url
+from .source import Source
 
 MANIFEST = "https://api.nb.no/catalog/v3/iiif/{}/manifest"
+CATALOG = "https://api.nb.no/catalog/v1/items"
+SITE = "https://www.nb.no"
+ICON = f"{SITE}/favicon.ico"
+SITE_NAME = "Nasjonalbiblioteket"
 ITEM = re.compile(r"^/items/([^/?#]+)")
 URN = re.compile(r"^/(URN:NBN:[^/?#]+)", re.I)
 CONTENT_TYPES = {"Sound": "audio", "Video": "video"}  # an annotation body's IIIF type, as media types
@@ -75,6 +83,55 @@ def details(url: str) -> dict[str, str | float | None]:
         "description": summary,
         "published": published,
         "estimated_minutes": seconds / 60 if seconds else None,
-        "site": "Nasjonalbiblioteket",
+        "site": SITE_NAME,
         "media": media,
     }
+
+
+class NBSource(Source):
+    """Subscribe to a newspaper series through its NB search URL."""
+
+    name = "nb"
+
+    def claims(self, url: str) -> bool:
+        parsed = urlparse(url)
+        return parsed.hostname in ("www.nb.no", "nb.no") and parsed.path.rstrip("/") == "/search"
+
+    def read(self, url: str, prior: dict[str, Any] | None, force: bool) -> dict[str, Any]:
+        query = parse_qs(urlparse(url).query, keep_blank_values=True)
+        series_values = query.get("series.exact", [])
+        if (query.keys() != {"mediatype", "series.exact"} or query["mediatype"] != ["aviser"]
+                or len(series_values) != 1 or not series_values[0].strip()):
+            raise FeedError("NB subscriptions require a newspaper search with one exact series")
+        series = series_values[0].strip()
+        quoted_series = series.replace("\\", "\\\\").replace('"', '\\"')
+        params = urlencode([
+            ("filter", "mediatype:aviser"),
+            ("filter", f'series:"{quoted_series}"'),
+            ("sort", "date,desc"),
+            ("size", str(MAX_ITEMS_PER_FEED)),
+        ])
+        with open_url(f"{CATALOG}?{params}", "application/json") as response:
+            result = json.loads(response.read(MAX_FEED_BYTES))
+
+        items = []
+        for hit in result.get("_embedded", {}).get("items", []):
+            metadata = hit.get("metadata") or {}
+            if not hit.get("id") or not any(
+                name.strip().casefold() == series.casefold() for name in metadata.get("series", [])
+            ):
+                continue
+            issued = (metadata.get("originInfo") or {}).get("issued", "")
+            published = None
+            if re.fullmatch(r"[0-9]{8}", issued):
+                try:
+                    published = datetime.strptime(issued, "%Y%m%d").replace(hour=12, tzinfo=timezone.utc).timestamp()
+                except ValueError:
+                    pass
+            items.append({
+                "url": f"{SITE}/items/{quote(hit['id'], safe='')}",
+                "title": (metadata.get("title") or "").strip() or series,
+                "published": published,
+                "media": "article",
+            })
+        return {"title": series, "site": SITE, "icon": ICON, "items": items, "fetched": time.time()}

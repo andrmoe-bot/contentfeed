@@ -1,9 +1,12 @@
 """The kinds of subscription as a table (see server.Source): read with what was saved about them, or
 from scratch with nothing."""
 
+import json
 import unittest
 from contextlib import ExitStack
+from io import BytesIO
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
 import server
 from .support import temporary_data_dir
@@ -19,8 +22,26 @@ class SourceTableTests(unittest.TestCase):
         stack.enter_context(temporary_data_dir())
 
     def test_every_saved_kind_has_an_entry(self):
-        self.assertEqual(set(server.SOURCE_BY_NAME), {"list", "nrk", "hbomax", "jellyfin",
+        self.assertEqual(set(server.SOURCE_BY_NAME), {"list", "nrk", "nb", "hbomax", "jellyfin",
                                                "audiobookshelf", "caldav", "feed", "page"})
+
+    def test_nb_newspaper_search_reads_only_matching_series(self):
+        url = "https://www.nb.no/search?mediatype=aviser&series.exact=Salten"
+        hits = [
+            {"id": "issue", "metadata": {"title": "Salten ", "series": ["Salten"],
+                                         "originInfo": {"issued": "19600621"}}},
+            {"id": "other", "metadata": {"title": "Saltenposten", "series": ["Saltenposten"]}},
+        ]
+        body = json.dumps({"_embedded": {"items": hits}}).encode()
+        with patch.object(server.nb, "open_url", return_value=BytesIO(body)) as opened:
+            source, result = server.detect_source(url)
+        self.assertEqual(source, "nb")
+        self.assertEqual(result["title"], "Salten")
+        self.assertEqual([item["url"] for item in result["items"]], ["https://www.nb.no/items/issue"])
+        self.assertIsNotNone(result["items"][0]["published"])
+        params = parse_qs(urlparse(opened.call_args.args[0]).query)
+        self.assertEqual(params["filter"], ["mediatype:aviser", 'series:"Salten"'])
+        self.assertEqual(params["sort"], ["date,desc"])
 
     def test_a_feed_with_a_prior_is_asked_whether_it_changed(self):
         with patch.object(server.feeds, "fetch", return_value=None) as fetch:

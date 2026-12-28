@@ -190,7 +190,7 @@ def fetch_post_metadata(url: str, item: dict[str, Any]) -> None:
     # NB item URLs get their details through the National Library API.
     if nb.item_id(url):
         try:
-            item.update(nb.details(url), icon="https://www.nb.no/favicon.ico")
+            item.update(nb.details(url), icon=nb.ICON)
         except Exception as e:
             item["error"] = str(e)[:200]
     else:
