@@ -36,7 +36,7 @@ from urllib.parse import urljoin, urlparse
 
 from content_length import mp3_minutes, mp4_minutes, page_minutes
 
-from . import feeds, nb, youtube
+from . import feeds, hbomax, nb, youtube
 from .feeds import MAX_FEED_BYTES, FeedError, MetaParser, html_to_text, is_audio_url, local, open_url, parse_date
 from .source import Source, saved_urls
 
@@ -69,10 +69,14 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
             elif "html" in ctype:
                 charset = resp.headers.get_content_charset() or "utf-8"
                 parser = feeds.MetaParser()
+                episode_page = hbomax.is_episode_page(url) or hbomax.is_episode_page(final_url)
                 if video_id:
                     # Read a YouTube watch page and extract its runtime from the player data.
                     html = resp.read(feeds.MAX_WATCH_PAGE_BYTES).decode(charset, errors="replace")
                     minutes = youtube.youtube_minutes(html)
+                elif episode_page:
+                    html = resp.read(feeds.MAX_WATCH_PAGE_BYTES).decode(charset, errors="replace")
+                    minutes = hbomax.episode_minutes(html)
                 else:
                     html, minutes = resp.read(MAX_POST_PAGE_BYTES).decode(charset, errors="replace"), None
                 parser.feed(html)
@@ -123,8 +127,10 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
                         if urlparse(candidate).scheme in ("http", "https"):
                             audio_file = candidate
                             break
-                item["estimated_minutes"] = minutes or page_minutes(
-                    parser, video=video or bool(video_file) or bool(audio_file))
+                item["estimated_minutes"] = minutes
+                if not episode_page and minutes is None:
+                    item["estimated_minutes"] = page_minutes(
+                        parser, video=video or bool(video_file) or bool(audio_file))
                 # If the file's length can't be read either, the length stays empty rather than the time to
                 # read the page's text, which for a page that is mostly a player would rank it first.
                 if video_file and not item["estimated_minutes"]:
@@ -173,7 +179,7 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
                 img = m.get("og:image") or m.get("og:image:url") or m.get("twitter:image")
                 if img and "image" not in item:
                     item["image"] = urljoin(final_url, img)
-                if parser.video and not parser.video.startswith("blob:"):
+                if episode_page or (parser.video and not parser.video.startswith("blob:")):
                     item["media"] = "video"
                 item["site"] = m.get("og:site_name") or ""
                 if published := meta_date(parser):  # for a subscription's post whose source has none
