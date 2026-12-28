@@ -101,10 +101,18 @@ TEMPLATES = {
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
                  ".js": "text/javascript; charset=utf-8"}
 PAGES = {  # request path -> file
-    "/": "index.html", "/subscription": "index.html", "/subscription/next-up": "index.html", "/post": "index.html",
-    "/subscriptions": "subscriptions.html",
-    **{"/" + name: name for name in ("style.css", "common.js", "feed.css", "feed.js", "settings.js",
-                                     "subscriptions.css", "subscriptions.js")},
+    "/": "html/index.html",
+    "/subscription": "html/index.html",
+    "/subscription/next-up": "html/index.html",
+    "/post": "html/index.html",
+    "/subscriptions": "html/subscriptions.html",
+    "/style.css": "css/style.css",
+    "/feed.css": "css/feed.css",
+    "/subscriptions.css": "css/subscriptions.css",
+    "/common.js": "js/common.js",
+    "/feed.js": "js/feed.js",
+    "/settings.js": "js/settings.js",
+    "/subscriptions.js": "js/subscriptions.js",
 }
 MAX_BYTES = 1_000_000
 MAX_ITEMS_SHOWN = 300  # per page of the feed; "Show more" asks for the next page
