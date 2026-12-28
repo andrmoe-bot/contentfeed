@@ -30,3 +30,10 @@ andrmoe-bot/feat/…" in the history.
 
 Never push to `origin` directly and never force-push; the bot account cannot write to
 upstream, and PRs are reviewed there.
+
+## Outbound HTTP
+
+Route every outbound HTTP request made by the app through its shared rate limiter. Use
+`outbound.urlopen()` with pacing enabled, or `subscription_sources.feeds.open_url()`
+for subscription sources. This applies to pagination, retries, and metadata requests
+so they all share the same per-host pacing and backoff.

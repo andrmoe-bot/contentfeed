@@ -32,8 +32,9 @@ class SourceTableTests(unittest.TestCase):
                                          "originInfo": {"issued": "19600621"}}},
             {"id": "other", "metadata": {"title": "Saltenposten", "series": ["Saltenposten"]}},
         ]
-        body = json.dumps({"_embedded": {"items": hits}}).encode()
-        with patch.object(server.nb, "open_url", return_value=BytesIO(body)) as opened:
+        pages = [BytesIO(json.dumps({"page": {"totalPages": 2, "totalElements": 2},
+                                    "_embedded": {"items": [hit]}}).encode()) for hit in reversed(hits)]
+        with patch.object(server.nb, "open_url", side_effect=pages) as opened:
             source, result = server.detect_source(url)
         self.assertEqual(source, "nb")
         self.assertEqual(result["title"], "Salten")
@@ -41,7 +42,26 @@ class SourceTableTests(unittest.TestCase):
         self.assertIsNotNone(result["items"][0]["published"])
         params = parse_qs(urlparse(opened.call_args.args[0]).query)
         self.assertEqual(params["filter"], ["mediatype:aviser", 'series:"Salten"'])
-        self.assertEqual(params["sort"], ["date,desc"])
+        self.assertEqual(params["sort"], ["date,desc", "otherid,asc"])
+        self.assertEqual([parse_qs(urlparse(call.args[0]).query)["page"]
+                          for call in opened.call_args_list], [["0"], ["1"]])
+
+    def test_nb_splits_searches_beyond_catalogue_paging_limit(self):
+        def open_page(url, accept):
+            filters = parse_qs(urlparse(url).query)["filter"]
+            partition = next((value for value in filters if value.startswith("sesamid:")), "")
+            if not partition:
+                result = {"page": {"totalPages": 52, "totalElements": 2}}
+            else:
+                items = [{"id": "a1"}, {"id": "a2"}] if partition == "sesamid:a*" else []
+                result = {"page": {"totalPages": int(bool(items)), "totalElements": len(items)},
+                          "_embedded": {"items": items}}
+            return BytesIO(json.dumps(result).encode())
+
+        with patch.object(server.nb, "open_url", side_effect=open_page) as opened:
+            hits = server.nb.catalog_hits([("filter", "mediatype:aviser")])
+        self.assertEqual(set(hits), {"a1", "a2"})
+        self.assertEqual(opened.call_count, 17)
 
     def test_nb_catalogue_media_types_and_search_filters(self):
         for media_type, key, term, media in (
@@ -54,7 +74,8 @@ class SourceTableTests(unittest.TestCase):
                 url = "https://www.nb.no/search?" + urlencode({"mediatype": media_type, key: term})
                 issue = {"id": "item", "metadata": {"title": "Catalogue title",
                          "titleInfos": [{"title": term, "type": "alternative"}], "series": [term]}}
-                body = json.dumps({"_embedded": {"items": [issue]}}).encode()
+                body = json.dumps({"page": {"totalPages": 1, "totalElements": 1},
+                                   "_embedded": {"items": [issue]}}).encode()
                 with patch.object(server.nb, "open_url", return_value=BytesIO(body)) as opened:
                     source, result = server.detect_source(url)
                 params = parse_qs(urlparse(opened.call_args.args[0]).query)

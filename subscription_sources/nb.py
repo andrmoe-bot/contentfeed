@@ -18,11 +18,14 @@ from html import unescape
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
-from .feeds import MAX_FEED_BYTES, MAX_ITEMS_PER_FEED, FeedError, open_url
+from .feeds import MAX_FEED_BYTES, FeedError, open_url
 from .source import Source
 
 MANIFEST = "https://api.nb.no/catalog/v3/iiif/{}/manifest"
 CATALOG = "https://api.nb.no/catalog/v1/items"
+CATALOG_PAGE_SIZE = 100
+CATALOG_PAGE_LIMIT = 51  # NB accepts zero-based page indexes through 50.
+CATALOG_ID_DIGITS = "0123456789abcdef"
 SITE = "https://www.nb.no"
 ICON = f"{SITE}/favicon.ico"
 SITE_NAME = "Nasjonalbiblioteket"
@@ -90,8 +93,38 @@ def details(url: str) -> dict[str, str | float | None]:
     }
 
 
+def catalog_page(params: list[tuple[str, str]], page: int) -> dict[str, Any]:
+    query = urlencode([*params, ("page", str(page))])
+    with open_url(f"{CATALOG}?{query}", "application/json") as response:
+        result: dict[str, Any] = json.loads(response.read(MAX_FEED_BYTES))
+    return result
+
+
+def catalog_hits(params: list[tuple[str, str]], prefix: str = "") -> dict[str, dict[str, Any]]:
+    filters = [*params, ("filter", f"sesamid:{prefix}*")] if prefix else params
+    result = catalog_page(filters, 0)
+    pages = result["page"]["totalPages"]
+    total = result["page"]["totalElements"]
+    hits: dict[str, dict[str, Any]] = {}
+    if pages > CATALOG_PAGE_LIMIT:
+        # Split the search into disjoint catalogue ID prefixes to stay inside NB's paging window.
+        if len(prefix) == 32:
+            raise FeedError("NB catalogue search exceeds the paging limit for a single item ID")
+        for digit in CATALOG_ID_DIGITS:
+            hits.update(catalog_hits(params, prefix + digit))
+    else:
+        for page in range(max(1, pages)):
+            if page:
+                result = catalog_page(filters, page)
+            for hit in result.get("_embedded", {}).get("items", []):
+                hits[hit["id"]] = hit
+    if len(hits) != total:
+        raise FeedError(f"NB catalogue search returned {len(hits)} of {total} items")
+    return hits
+
+
 class NBSource(Source):
-    """Subscribe to the newest results from an NB catalogue search URL."""
+    """Subscribe to all results from an NB catalogue search URL."""
 
     name = "nb"
 
@@ -114,21 +147,17 @@ class NBSource(Source):
         params = [
             ("filter", f"mediatype:{media_type}"),
             ("sort", "date,desc"),
-            ("size", str(MAX_ITEMS_PER_FEED)),
+            ("sort", "otherid,asc"),
+            ("size", str(CATALOG_PAGE_SIZE)),
         ]
         if search:
             params.append(("q", search))
         for field, value in exact.items():
             quoted = value.replace("\\", "\\\\").replace('"', '\\"')
             params.append(("filter", f'{field}:"{quoted}"'))
-        with open_url(f"{CATALOG}?{urlencode(params)}", "application/json") as response:
-            result = json.loads(response.read(MAX_FEED_BYTES))
-
         items = []
-        for hit in result.get("_embedded", {}).get("items", []):
+        for item_id, hit in catalog_hits(params).items():
             metadata = hit.get("metadata") or {}
-            if not hit.get("id"):
-                continue
             titles = [metadata.get("title") or "", *(entry.get("title") or "" for entry in metadata.get("titleInfos", []))]
             values = {"title": titles, "series": metadata.get("series", [])}
             if any(not any(name.strip().casefold() == term.casefold() for name in values[field])
@@ -142,9 +171,10 @@ class NBSource(Source):
                 except ValueError:
                     pass
             items.append({
-                "url": f"{SITE}/items/{quote(hit['id'], safe='')}",
+                "url": f"{SITE}/items/{quote(item_id, safe='')}",
                 "title": titles[0].strip() or title,
                 "published": published,
                 "media": CATALOG_MEDIA[media_type],
             })
+        items.sort(key=lambda item: item["published"] or 0, reverse=True)
         return {"title": title, "site": SITE, "icon": ICON, "items": items, "fetched": time.time()}
