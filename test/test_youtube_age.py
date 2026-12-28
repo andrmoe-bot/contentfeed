@@ -1,6 +1,6 @@
 import unittest
 
-from subscription_sources import feeds
+from subscription_sources import feeds, youtube
 import ranking
 from .test_ranking import item
 
@@ -17,8 +17,8 @@ class YoutubeAgeTests(unittest.TestCase):
                         {'text': {'content': text}},
                     ]},
                 }}
-                videos, _ = feeds.videos_on_page(data)
-                published = feeds.parse_ago(videos[0]['ago'], now)
+                videos, _ = youtube.videos_on_page(data)
+                published = youtube.parse_ago(videos[0]['ago'], now)
                 self.assertEqual(published, now - days * 86400)
                 post = dict(item('video', 'feed', date=published), date_approx=True)
                 terms = dict(ranking.DEFAULT_TERMS, age_per_year=-1, new_sub_bonus=0)
@@ -31,10 +31,10 @@ class YoutubeAgeTests(unittest.TestCase):
             'metadata': {'metadataParts': [{'text': {'content': '3y ago'},
                                            'accessibilityLabel': '3 years ago'}]},
         }}
-        self.assertEqual(feeds.videos_on_page(data)[0][0]['ago'], '3 years ago')
+        self.assertEqual(youtube.videos_on_page(data)[0][0]['ago'], '3 years ago')
 
     def test_missing_age_stays_unknown(self):
-        self.assertIsNone(feeds.parse_ago('100 views', 2_000_000_000))
+        self.assertIsNone(youtube.parse_ago('100 views', 2_000_000_000))
 
 
 class OlderVideosTests(unittest.TestCase):
@@ -52,7 +52,7 @@ class OlderVideosTests(unittest.TestCase):
         data = {'contents': [lockup('video', '12:00'), lockup('stream', None)]}
         page = f'"INNERTUBE_CLIENT_VERSION":"2.0"var ytInitialData = {json.dumps(data)};</script>'
         with patch.object(feeds, 'open_url', return_value=io.BytesIO(page.encode())):
-            items = feeds.older_videos('https://www.youtube.com/feeds/videos.xml?channel_id=UCabc')
+            items = youtube.older_videos('https://www.youtube.com/feeds/videos.xml?channel_id=UCabc')
         self.assertEqual([it['youtube'] for it in items], ['video'])
 
     def test_all_pages_are_read_until_one_leads_back(self):
@@ -73,6 +73,6 @@ class OlderVideosTests(unittest.TestCase):
             return io.BytesIO(json.dumps(more[json.loads(req.data)['continuation']]).encode())
         with patch.object(feeds, 'open_url', return_value=io.BytesIO(first.encode())), \
              patch.object(feeds.outbound, 'urlopen', side_effect=browse) as opened:
-            items = feeds.older_videos('https://www.youtube.com/feeds/videos.xml?channel_id=UCabc')
+            items = youtube.older_videos('https://www.youtube.com/feeds/videos.xml?channel_id=UCabc')
         self.assertEqual([it['youtube'] for it in items], ['v0', 'v1', 'v2'])
         self.assertEqual(opened.call_count, 2)

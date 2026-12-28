@@ -70,15 +70,6 @@ def page_minutes(parser: "MetaParser", video: bool = False) -> float | None:
     return None
 
 
-def youtube_minutes(html: str) -> float | None:
-    """YouTube exposes runtime in player data even without duration meta tags."""
-    match = re.search(r'"lengthSeconds"\s*:\s*"?(\d+)', html)
-    if not match:
-        match = re.search(r'"approxDurationMs"\s*:\s*"?(\d+)', html)
-        return duration_minutes(float(match[1]) / 1000) if match else None
-    return duration_minutes(match[1])
-
-
 # MPEG audio bitrates in kbit/s by (MPEG-1?, layer), and sample rates by version
 _BITRATES = {
     (True, 1): (32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448),

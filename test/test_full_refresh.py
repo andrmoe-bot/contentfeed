@@ -28,7 +28,7 @@ class RefreshCase(ServerCase):
         answer = self.pages.get(url, {"title": "Some page", "published": DAY, "estimated_minutes": 4})
         if isinstance(answer, int):
             return {"url": url, "title": url, "description": "", "fetched": server.time.time(),
-                    "error": f"HTTP Error {answer}", **({"gone": True} if answer in server.GONE_STATUSES else {})}
+                    "error": f"HTTP Error {answer}", **({"gone": True} if answer in server.pages.GONE_STATUSES else {})}
         return {"url": url, "fetched": server.time.time(), "length_version": 1, "media": None, **answer}
 
     def run_refresh(self, fresh, source="feed"):
@@ -144,7 +144,7 @@ class CancelTests(RefreshCase):
             server.cancel_full_refresh_api({"url": self.url})
             return "feed", {"title": "Example", "items": []}
         with patch.object(server, "read_source", side_effect=read), \
-                patch.object(server, "fetch_page_metadata", side_effect=AssertionError("nothing is fetched")):
+                patch.object(server.pages, "fetch_page_metadata", side_effect=AssertionError("nothing is fetched")):
             server.full_refresh_subscription(self.url)
         self.assertEqual(self.saved(), before)
         status = refresh_status(self.url)

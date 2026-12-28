@@ -8,7 +8,7 @@ The file is created with instructions on first run.
 For posts that need details, the server fetches the page and extracts title, description, image and site
 name from OpenGraph / HTML metadata (cached in cache.json). Subscriptions are re-checked on a timer
 and their posts are kept in feeds.json, including posts that have since left the feed. For YouTube
-channels and playlists, older videos than the feed lists are loaded once (see feeds.older_videos).
+channels and playlists, older videos than the feed lists are loaded once (see youtube.older_videos).
 """
 
 import argparse
@@ -31,13 +31,11 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Protocol, TypeVar, cast, overload
-from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlparse, urlsplit, urlunsplit
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse, urlsplit, urlunsplit
 
 import icalendar_parser
-import nb
 import outbound
-from content_length import mp3_minutes, mp4_minutes, page_minutes, youtube_minutes
-from subscription_sources import audiobookshelf, caldav, feeds, hbomax, jellyfin, linklists, nrk, pages
+from subscription_sources import audiobookshelf, caldav, feeds, hbomax, jellyfin, linklists, nb, nrk, pages, youtube
 from subscription_sources.source import Source
 
 import ranking
@@ -114,7 +112,6 @@ PAGES = {  # request path -> file
     "/settings.js": "js/settings.js",
     "/subscriptions.js": "js/subscriptions.js",
 }
-MAX_BYTES = 1_000_000
 MAX_ITEMS_SHOWN = 300  # per page of the feed; "Show more" asks for the next page
 # A guard against a source, or a bug, that adds or removes posts by the thousand: in a day, the
 # subscriptions may gain this many posts and lose this many, all together. A change past it isn't
@@ -179,7 +176,6 @@ def line_url(line: str) -> str | None:
 
 
 # Answers that say a page is no longer there, rather than that fetching it failed (see refresh)
-GONE_STATUSES = (404, 410)
 
 
 def set_data_dir(path: Path) -> None:
@@ -197,150 +193,16 @@ def set_data_dir(path: Path) -> None:
     SOURCE_TABLE = (
         linklists.LinkListSource(data_files),
         nrk.NRKSource(data_files),
+        nb.NBSource(data_files),
         hbomax.HBOMaxSource(data_files),
         jellyfin.JellyfinSource(data_files),
         audiobookshelf.AudiobookshelfSource(data_files),
         pages.PageSource(data_files),
+        youtube.YouTubeSource(data_files),
         feeds.FeedSource(data_files),
         caldav.CalDAVSource(data_files),
     )
     SOURCE_BY_NAME = {source.name: source for source in SOURCE_TABLE}
-
-
-def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
-    # The video ID and thumbnail are available even if the watch page fails to load.
-    video_id = feeds.youtube_id(url)
-    if video_id:
-        item.update(youtube=video_id, image=feeds.video_thumbnail(video_id))
-    try:
-        # Request just the header of a URL that points to an audio file.
-        headers = {"Range": f"bytes=0-{pages.AUDIO_HEAD_BYTES - 1}"} if feeds.is_audio_url(url) else None
-        with feeds.open_url(url, "text/html,*/*", headers) as resp:
-            ctype = resp.headers.get_content_type()
-            final_url = resp.geturl()
-            if ctype.startswith("audio/"):
-                # Record a direct audio URL and read the duration when it serves an MP3.
-                item["audio"] = final_url
-                if ctype in ("audio/mpeg", "audio/mp3") or pages.MP3_FILE.search(urlparse(final_url).path):
-                    item["estimated_minutes"] = mp3_minutes(resp.read(pages.AUDIO_HEAD_BYTES), pages.file_size(resp))
-            elif "html" in ctype:
-                charset = resp.headers.get_content_charset() or "utf-8"
-                parser = feeds.MetaParser()
-                if video_id:
-                    # Read a YouTube watch page and extract its runtime from the player data.
-                    html = resp.read(feeds.MAX_WATCH_PAGE_BYTES).decode(charset, errors="replace")
-                    minutes = youtube_minutes(html)
-                else:
-                    html, minutes = resp.read(MAX_BYTES).decode(charset, errors="replace"), None
-                parser.feed(html)
-                m = parser.meta
-                # A page with a video file but no length for it, such as stortinget.no's archive, gives
-                # the file's own length, not the time to read the page's text.
-                video_file = None
-                if not video_id:
-                    # Open Graph video metadata can point to an embedded player. Only accept an MP4 file there.
-                    if parser.video and not parser.video.startswith("blob:"):
-                        candidate = urljoin(final_url, parser.video)
-                    else:
-                        candidate = urljoin(final_url, m.get("og:video:secure_url") or m.get("og:video:url") or m.get("og:video") or "")
-                        if not pages.MP4_FILE.search(urlparse(candidate).path):
-                            candidate = ""
-                    if urlparse(candidate).scheme in ("http", "https"):
-                        video_file = candidate
-                # On NRK TV, the player determines the runtime.
-                video = bool(video_id) or urlparse(url).netloc.removeprefix("www.") == "tv.nrk.no"
-                # A podcast episode's page, the only place left to find its audio once it has dropped off
-                # its feed, gives the audio's length too, never the time to read its show notes.
-                audio_file = None
-                if not (video or video_file):
-                    # Look for a playable URL in Open Graph metadata, an audio tag or JSON-LD.
-                    # JSON-LD can describe a recording directly or as an episode's associated media.
-                    def find_audio(obj: object, of_episode: bool = False) -> str | None:
-                        if isinstance(obj, list):
-                            return next(filter(None, (find_audio(value, of_episode) for value in obj)), None)
-                        if not isinstance(obj, dict):
-                            return None
-                        kinds = obj.get("@type")
-                        kinds = set(kinds) if isinstance(kinds, list) else {kinds}
-                        if ("AudioObject" in kinds or of_episode) and isinstance(content_url := obj.get("contentUrl"), str):
-                            return content_url
-                        episode = bool(kinds & {"PodcastEpisode", "RadioEpisode"})
-                        return next(filter(None, (find_audio(value, episode and key == "associatedMedia") for key, value in obj.items())),
-                                    None)
-                    structured_audio = None
-                    for block in parser.json_ld:
-                        try:
-                            if structured_audio := find_audio(json.loads(block)):
-                                break
-                        except (ValueError, TypeError):
-                            pass
-                    for found in (m.get("og:audio:secure_url") or m.get("og:audio:url") or m.get("og:audio"),
-                                  parser.audio, structured_audio):
-                        candidate = urljoin(final_url, found) if found and not found.startswith("blob:") else ""
-                        if urlparse(candidate).scheme in ("http", "https"):
-                            audio_file = candidate
-                            break
-                item["estimated_minutes"] = minutes or page_minutes(
-                    parser, video=video or bool(video_file) or bool(audio_file))
-                # If the file's length can't be read either, the length stays empty rather than the time to
-                # read the page's text, which for a page that is mostly a player would rank it first.
-                if video_file and not item["estimated_minutes"]:
-                    # Read the MP4 header in small byte ranges instead of downloading the video.
-                    def read_video(start: int, length: int, url: str = video_file) -> bytes:
-                        with feeds.open_url(url, "video/*", {"Range": f"bytes={start}-{start + length - 1}"}) as video_response:
-                            if (video_response.headers.get_content_type() not in pages.VIDEO_FILE_TYPES
-                                    or (start and video_response.status != 206)):
-                                return b""
-                            return video_response.read(length)
-
-                    try:
-                        minutes = mp4_minutes(read_video)
-                    except (OSError, ValueError):
-                        minutes = None
-                    if minutes:
-                        item["estimated_minutes"], item["media"] = minutes, "video"
-                if audio_file:
-                    item["audio"] = audio_file
-                    if not item["estimated_minutes"]:
-                        # Read the MP3 or M4A headers in small ranges to find the recording's duration.
-                        size = 0
-
-                        def read_audio(start: int, length: int, url: str = audio_file) -> bytes:
-                            nonlocal size
-                            with feeds.open_url(url, "audio/*", {"Range": f"bytes={start}-{start + length - 1}"}) as resp:
-                                ctype = resp.headers.get_content_type()
-                                if not (ctype.startswith("audio/") or ctype in pages.VIDEO_FILE_TYPES) or (start and resp.status != 206):
-                                    return b""
-                                size = size or pages.file_size(resp)
-                                return resp.read(length)
-
-                        try:
-                            head = read_audio(0, pages.AUDIO_HEAD_BYTES)
-                            if head[4:8] == b"ftyp":
-                                minutes = mp4_minutes(read_audio)
-                            else:
-                                minutes = mp3_minutes(head, size) or None
-                        except (OSError, ValueError):
-                            minutes = None
-                        item["estimated_minutes"] = minutes
-                item["title"] = m.get("og:title") or m.get("twitter:title") or parser.title.strip()
-                item["description"] = (
-                    m.get("og:description") or m.get("twitter:description") or m.get("description") or ""
-                )
-                img = m.get("og:image") or m.get("og:image:url") or m.get("twitter:image")
-                if img and "image" not in item:
-                    item["image"] = urljoin(final_url, img)
-                if parser.video and not parser.video.startswith("blob:"):
-                    item["media"] = "video"
-                item["site"] = m.get("og:site_name") or ""
-                if published := pages.meta_date(parser):  # for a subscription's post whose source has none
-                    item["published"] = published
-                item["icon"] = urljoin(final_url, parser.icon or "/favicon.ico")
-        item.setdefault("media", "audio" if item.get("audio") else None)  # checked (see ranking.media_type)
-    except Exception as e:  # network errors, bad encodings, etc. — still show the link
-        item["error"] = str(e)[:200]
-        if isinstance(e, urllib.error.HTTPError) and e.code in GONE_STATUSES:
-            item["gone"] = True  # the page says it's no longer there, not merely that it failed
 
 
 # Bumped when saved data changes the ranked feed. Fetch status alone doesn't affect ranking.
@@ -543,14 +405,7 @@ def run_now(work: Job[_Result], arg: str, *args: object) -> _Result:
 @job("")
 def refresh(url: str) -> None:
     item: dict[str, Any] = {"url": url, "domain": urlparse(url).netloc.removeprefix("www."), "fetched": time.time(), "length_version": 1}
-    # NB item URLs get their details through the National Library API.
-    if nb.item_id(url):
-        try:
-            item.update(nb.details(url), icon="https://www.nb.no/favicon.ico")
-        except Exception as e:
-            item["error"] = str(e)[:200]
-    else:
-        fetch_page_metadata(url, item)
+    pages.fetch_post_metadata(url, item)
     item["title"] = (item.get("title") or url)[:300]
     item["description"] = (item.get("description") or "")[:500]
     with lock:
@@ -662,6 +517,8 @@ def merge_posts(old: list[dict[str, Any]], new: list[dict[str, Any]], now: float
 def known_source(url: str, old: dict[str, Any]) -> str | None:
     """The subscription's kind, if it has been found before or its address says."""
     name: str | None = old.get("source")
+    if name == "feed" and SOURCE_BY_NAME["youtube"].saved_as(old):
+        return "youtube"
     if name is not None and name in SOURCE_BY_NAME:
         return name
     for source in SOURCE_TABLE:
@@ -689,7 +546,8 @@ def detect_source(url: str) -> tuple[str, dict[str, Any]]:
             return "caldav", read_initial(SOURCE_BY_NAME["caldav"], url)
         except caldav.CalDAVError:
             pass  # not a calendar
-        return "feed", read_initial(SOURCE_BY_NAME["feed"], url)
+        initial = read_initial(SOURCE_BY_NAME["feed"], url)
+        return ("youtube" if SOURCE_BY_NAME["youtube"].saved_as(initial) else "feed"), initial
     except feeds.FeedError as e:
         # Probe for Jellyfin or Audiobookshelf so a missing login gets a helpful error.
         try:
@@ -730,7 +588,7 @@ def read_source(url: str, prior: dict[str, Any] | None, force: bool) -> tuple[st
     try:
         return source, SOURCE_BY_NAME[source].read(url, prior, force)
     except feeds.NoFeed:
-        if source != "feed":
+        if source not in ("feed", "youtube"):
             raise
         # The feed is gone, so read the page itself.
         return "page", SOURCE_BY_NAME["page"].read(url, None, force)
@@ -831,8 +689,8 @@ def load_older(url: str) -> None:
         playlists_loaded = original.get("playlists_loaded")
     if not feed_url:
         return
-    for kind, loaded, fetch in (("older", older_loaded, feeds.older_videos),
-                                ("playlists", playlists_loaded, feeds.channel_playlists)):
+    for kind, loaded, fetch in (("older", older_loaded, youtube.older_videos),
+                                ("playlists", playlists_loaded, youtube.channel_playlists)):
         if loaded:
             continue
         with lock:
@@ -870,7 +728,7 @@ def schedule_older(url: str, batch: Batch | None = None) -> None:
     one of its jobs (see Batch)."""
     def done_or_failed_lately() -> bool:
         s = subscriptions.get(url, {})
-        return ((s.get("older_loaded") and s.get("playlists_loaded")) or not feeds.youtube_playlist_id(s.get("feed_url") or "")
+        return ((s.get("older_loaded") and s.get("playlists_loaded")) or not youtube.youtube_playlist_id(s.get("feed_url") or "")
                 or time.time() - s.get("older_error", {}).get("time", 0) < OLDER_RETRY or bool(daily_limit.get("paused")))
     submit_once(load_older, url, unless=done_or_failed_lately, batch=batch)
 
@@ -1277,25 +1135,7 @@ def upload_list(name: str, data: bytes) -> tuple[str | None, str | None]:
 @job("video:")
 def update_video_metadata(video: str) -> None:
     """Enrich every copy of a video with its exact date and runtime in one fetch."""
-    metadata = {}
-    try:
-        with feeds.open_url(f"https://www.youtube.com/watch?v={video}&hl=en", "text/html") as r:
-            page = b""
-            while len(page) < feeds.MAX_WATCH_PAGE_BYTES:
-                chunk = r.read(min(256_000, feeds.MAX_WATCH_PAGE_BYTES - len(page)))
-                if not chunk:
-                    break
-                page += chunk
-                if match := feeds.YT_DATE.search(page):
-                    if date := feeds.parse_date(match.group(1).decode()):
-                        metadata["published"] = date
-                if minutes := youtube_minutes(page.decode("utf-8", errors="replace")):
-                    metadata["estimated_minutes"] = minutes
-                # Don't stop at the date: runtime may be in a later chunk.
-                if len(metadata) == 2:
-                    break
-    except OSError:
-        pass
+    metadata = youtube.youtube_metadata(video)
     now = time.time()
 
     def change(s: dict[str, Any]) -> dict[str, Any] | None:
@@ -1318,7 +1158,7 @@ def update_video_metadata(video: str) -> None:
 
 
 def schedule_video_metadata(video: str, batch: Batch | None = None) -> None:
-    submit_once(update_video_metadata, video, site="www.youtube.com", batch=batch)
+    submit_once(update_video_metadata, video, site=youtube.YOUTUBE_HOST, batch=batch)
 
 
 # Rules for tagging a subscription's posts at once, by their details: a field, a comparison and a value.
@@ -2790,7 +2630,7 @@ def main() -> None:
     # Older feeds guessed a minute from a summary. Drop that guess so the post's page can supply its length.
     with lock:
         for url, s in subscriptions.items():
-            if known_source(url, s) != "feed":
+            if known_source(url, s) not in ("feed", "youtube"):
                 continue
             for post in s.get("items", []):
                 if (post.get("estimated_minutes") == 1 and not post.get("youtube") and not post.get("audio")

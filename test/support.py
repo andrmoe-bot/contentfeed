@@ -40,7 +40,7 @@ def mock_post_metadata(fetch):
     def fill(url, item):
         item.update(fetch(url))
 
-    return patch.object(server, "fetch_page_metadata", side_effect=fill)
+    return patch.object(server.pages, "fetch_page_metadata", side_effect=fill)
 
 
 def refresh_status(url):
