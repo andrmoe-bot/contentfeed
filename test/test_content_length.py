@@ -7,7 +7,8 @@ import content_length
 import server
 
 from content_length import duration_minutes, page_minutes
-from subscription_sources.feeds import MetaParser, parse, youtube_minutes
+from subscription_sources.feeds import MetaParser, parse
+from subscription_sources.youtube import youtube_minutes
 import ranking
 from .support import run_startup, fetch_post_metadata, temporary_data_dir
 from .test_ranking import item, NOW

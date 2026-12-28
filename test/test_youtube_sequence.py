@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from subscription_sources import feeds
+from subscription_sources import feeds, youtube
 import outbound
 import server
 
@@ -23,7 +23,7 @@ class PlaylistTests(unittest.TestCase):
                   "contents": [{"playlistVideoRenderer": {"videoId": v, "title": {"simpleText": v}}}
                                for v in ("b", "a")]}
         with patch.object(feeds, "open_url", side_effect=[page(listing), page(videos)]):
-            result = feeds.channel_playlists('https://www.youtube.com/feeds/videos.xml?channel_id=UCabc')
+            result = youtube.channel_playlists('https://www.youtube.com/feeds/videos.xml?channel_id=UCabc')
         self.assertEqual(result, [{"id": "PLseries", "title": "The Series", "videos": ["b", "a"]}])
 
     def test_playlist_continuations_are_imported(self):
@@ -34,7 +34,7 @@ class PlaylistTests(unittest.TestCase):
                            '"INNERTUBE_CLIENT_VERSION":"1"').encode())
         with patch.object(feeds, "open_url", return_value=page), \
              patch.object(feeds.urllib.request, "urlopen", return_value=io.BytesIO(json.dumps(more).encode())):
-            result = feeds.channel_playlists('https://www.youtube.com/feeds/videos.xml?playlist_id=PL')
+            result = youtube.channel_playlists('https://www.youtube.com/feeds/videos.xml?playlist_id=PL')
         self.assertEqual(result, [{"id": "PL", "title": None, "videos": ["a", "b"]}])
 
     def test_playlist_order_replaces_title_detection(self):
@@ -109,8 +109,8 @@ class ImportLifecycleTests(unittest.TestCase):
         self.patches = [patch.object(server, 'subscriptions', self.subs),
                         patch.object(server, 'pending', {'older:channel'}),
                         patch.object(server, 'save_json'),
-                        patch.object(feeds, 'older_videos', return_value=[]),
-                        patch.object(feeds, 'channel_playlists', return_value=[{'id': 'PL', 'videos': ['a']}])]
+                        patch.object(youtube, 'older_videos', return_value=[]),
+                        patch.object(youtube, 'channel_playlists', return_value=[{'id': 'PL', 'videos': ['a']}])]
         self.mocks = [p.start() for p in self.patches]
         for p in self.patches:
             self.addCleanup(p.stop)
@@ -178,7 +178,7 @@ class ParserEdgeTests(unittest.TestCase):
             return self.page(listing if '/channel/' in url else {})
         with patch.object(feeds, 'open_url', side_effect=open_page), \
              patch.object(feeds.urllib.request, 'urlopen', return_value=io.BytesIO(json.dumps(more).encode())):
-            result = feeds.channel_playlists('https://www.youtube.com/feeds/videos.xml?channel_id=UCabc')
+            result = youtube.channel_playlists('https://www.youtube.com/feeds/videos.xml?channel_id=UCabc')
         self.assertEqual([p['id'] for p in result], ['PL1', 'PL2'])
         self.assertEqual(len(calls), 3)
 
@@ -186,29 +186,29 @@ class ParserEdgeTests(unittest.TestCase):
         url = 'https://www.youtube.com/feeds/videos.xml?playlist_id=PL'
         with patch.object(feeds, 'open_url', return_value=io.BytesIO(b'consent page')):
             with self.assertRaises(feeds.FeedError):
-                feeds.channel_playlists(url)
+                youtube.channel_playlists(url)
         with patch.object(feeds, 'open_url', side_effect=OSError('offline')):
             with self.assertRaises(feeds.FeedError):
-                feeds.channel_playlists(url)
+                youtube.channel_playlists(url)
 
     def test_duplicate_and_unavailable_videos(self):
         data = {'contents': [{'playlistVideoRenderer': {'videoId': v}} for v in ('a', 'a', 'b')]
                 + [{'playlistVideoRenderer': {'title': {'simpleText': 'Deleted video'}}}]}
         with patch.object(feeds, 'open_url', return_value=self.page(data)):
-            result = feeds.channel_playlists('https://www.youtube.com/feeds/videos.xml?playlist_id=PL')
+            result = youtube.channel_playlists('https://www.youtube.com/feeds/videos.xml?playlist_id=PL')
         self.assertEqual(result[0]['videos'], ['a', 'b'])
 
     def test_repeated_continuation_token_terminates(self):
         data = {'continuationCommand': {'token': 'loop'}}
         with patch.object(feeds, 'open_url', return_value=self.page(data)), \
              patch.object(feeds.urllib.request, 'urlopen', return_value=io.BytesIO(json.dumps(data).encode())) as fetch:
-            self.assertEqual(feeds.channel_playlists('https://www.youtube.com/feeds/videos.xml?playlist_id=PL'),
+            self.assertEqual(youtube.channel_playlists('https://www.youtube.com/feeds/videos.xml?playlist_id=PL'),
                              [{'id': 'PL', 'title': None, 'videos': []}])
         self.assertEqual(fetch.call_count, 1)
 
     def test_non_youtube_subscription_does_not_make_requests(self):
         with patch.object(feeds, 'open_url') as fetch:
-            self.assertEqual(feeds.channel_playlists('https://example.com/feed'), [])
+            self.assertEqual(youtube.channel_playlists('https://example.com/feed'), [])
         fetch.assert_not_called()
 
 
@@ -231,8 +231,8 @@ class PlaylistIntegrationTests(server_tests.FeedCacheTests):
         # Populate the ranking cache before import; importing must invalidate it.
         before = server.feed('score')
         self.assertFalse(any(p.get('sequence_first') for p in before['items']))
-        with patch.object(feeds, 'older_videos', return_value=[]), \
-             patch.object(feeds, 'channel_playlists', return_value=[{'id': 'PL', 'videos': ['a', 'b']}]):
+        with patch.object(youtube, 'older_videos', return_value=[]), \
+             patch.object(youtube, 'channel_playlists', return_value=[{'id': 'PL', 'videos': ['a', 'b']}]):
             server.load_older(self.url)
         saved = json.loads(server.FEED_CACHE_FILE.read_text())
         self.assertEqual(saved[self.url]['youtube_playlists'], [{'id': 'PL', 'videos': ['a', 'b']}])

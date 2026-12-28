@@ -8,7 +8,7 @@ The file is created with instructions on first run.
 For posts that need details, the server fetches the page and extracts title, description, image and site
 name from OpenGraph / HTML metadata (cached in cache.json). Subscriptions are re-checked on a timer
 and their posts are kept in feeds.json, including posts that have since left the feed. For YouTube
-channels and playlists, older videos than the feed lists are loaded once (see feeds.older_videos).
+channels and playlists, older videos than the feed lists are loaded once (see youtube.older_videos).
 """
 
 import argparse
@@ -35,7 +35,7 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse, urlsplit
 
 import icalendar_parser
 import outbound
-from subscription_sources import audiobookshelf, caldav, feeds, hbomax, jellyfin, linklists, nb, nrk, pages
+from subscription_sources import audiobookshelf, caldav, feeds, hbomax, jellyfin, linklists, nb, nrk, pages, youtube
 from subscription_sources.source import Source
 
 import ranking
@@ -198,6 +198,7 @@ def set_data_dir(path: Path) -> None:
         jellyfin.JellyfinSource(data_files),
         audiobookshelf.AudiobookshelfSource(data_files),
         pages.PageSource(data_files),
+        youtube.YouTubeSource(data_files),
         feeds.FeedSource(data_files),
         caldav.CalDAVSource(data_files),
     )
@@ -516,6 +517,8 @@ def merge_posts(old: list[dict[str, Any]], new: list[dict[str, Any]], now: float
 def known_source(url: str, old: dict[str, Any]) -> str | None:
     """The subscription's kind, if it has been found before or its address says."""
     name: str | None = old.get("source")
+    if name == "feed" and SOURCE_BY_NAME["youtube"].saved_as(old):
+        return "youtube"
     if name is not None and name in SOURCE_BY_NAME:
         return name
     for source in SOURCE_TABLE:
@@ -543,7 +546,8 @@ def detect_source(url: str) -> tuple[str, dict[str, Any]]:
             return "caldav", read_initial(SOURCE_BY_NAME["caldav"], url)
         except caldav.CalDAVError:
             pass  # not a calendar
-        return "feed", read_initial(SOURCE_BY_NAME["feed"], url)
+        initial = read_initial(SOURCE_BY_NAME["feed"], url)
+        return ("youtube" if SOURCE_BY_NAME["youtube"].saved_as(initial) else "feed"), initial
     except feeds.FeedError as e:
         # Probe for Jellyfin or Audiobookshelf so a missing login gets a helpful error.
         try:
@@ -584,7 +588,7 @@ def read_source(url: str, prior: dict[str, Any] | None, force: bool) -> tuple[st
     try:
         return source, SOURCE_BY_NAME[source].read(url, prior, force)
     except feeds.NoFeed:
-        if source != "feed":
+        if source not in ("feed", "youtube"):
             raise
         # The feed is gone, so read the page itself.
         return "page", SOURCE_BY_NAME["page"].read(url, None, force)
@@ -685,8 +689,8 @@ def load_older(url: str) -> None:
         playlists_loaded = original.get("playlists_loaded")
     if not feed_url:
         return
-    for kind, loaded, fetch in (("older", older_loaded, feeds.older_videos),
-                                ("playlists", playlists_loaded, feeds.channel_playlists)):
+    for kind, loaded, fetch in (("older", older_loaded, youtube.older_videos),
+                                ("playlists", playlists_loaded, youtube.channel_playlists)):
         if loaded:
             continue
         with lock:
@@ -724,7 +728,7 @@ def schedule_older(url: str, batch: Batch | None = None) -> None:
     one of its jobs (see Batch)."""
     def done_or_failed_lately() -> bool:
         s = subscriptions.get(url, {})
-        return ((s.get("older_loaded") and s.get("playlists_loaded")) or not feeds.youtube_playlist_id(s.get("feed_url") or "")
+        return ((s.get("older_loaded") and s.get("playlists_loaded")) or not youtube.youtube_playlist_id(s.get("feed_url") or "")
                 or time.time() - s.get("older_error", {}).get("time", 0) < OLDER_RETRY or bool(daily_limit.get("paused")))
     submit_once(load_older, url, unless=done_or_failed_lately, batch=batch)
 
@@ -1131,7 +1135,7 @@ def upload_list(name: str, data: bytes) -> tuple[str | None, str | None]:
 @job("video:")
 def update_video_metadata(video: str) -> None:
     """Enrich every copy of a video with its exact date and runtime in one fetch."""
-    metadata = feeds.youtube_metadata(video)
+    metadata = youtube.youtube_metadata(video)
     now = time.time()
 
     def change(s: dict[str, Any]) -> dict[str, Any] | None:
@@ -1154,7 +1158,7 @@ def update_video_metadata(video: str) -> None:
 
 
 def schedule_video_metadata(video: str, batch: Batch | None = None) -> None:
-    submit_once(update_video_metadata, video, site=feeds.YOUTUBE_HOST, batch=batch)
+    submit_once(update_video_metadata, video, site=youtube.YOUTUBE_HOST, batch=batch)
 
 
 # Rules for tagging a subscription's posts at once, by their details: a field, a comparison and a value.
@@ -2626,7 +2630,7 @@ def main() -> None:
     # Older feeds guessed a minute from a summary. Drop that guess so the post's page can supply its length.
     with lock:
         for url, s in subscriptions.items():
-            if known_source(url, s) != "feed":
+            if known_source(url, s) not in ("feed", "youtube"):
                 continue
             for post in s.get("items", []):
                 if (post.get("estimated_minutes") == 1 and not post.get("youtube") and not post.get("audio")

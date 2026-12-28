@@ -36,7 +36,7 @@ from urllib.parse import urljoin, urlparse
 
 from content_length import mp3_minutes, mp4_minutes, page_minutes
 
-from . import feeds, nb
+from . import feeds, nb, youtube
 from .feeds import MAX_FEED_BYTES, FeedError, MetaParser, html_to_text, is_audio_url, local, open_url, parse_date
 from .source import Source, saved_urls
 
@@ -54,7 +54,7 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
     # The video ID and thumbnail are available even if the watch page fails to load.
     video_id = feeds.youtube_id(url)
     if video_id:
-        item.update(youtube=video_id, image=feeds.video_thumbnail(video_id))
+        item.update(youtube=video_id, image=youtube.video_thumbnail(video_id))
     try:
         # Request just the header of a URL that points to an audio file.
         headers = {"Range": f"bytes=0-{AUDIO_HEAD_BYTES - 1}"} if feeds.is_audio_url(url) else None
@@ -72,7 +72,7 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
                 if video_id:
                     # Read a YouTube watch page and extract its runtime from the player data.
                     html = resp.read(feeds.MAX_WATCH_PAGE_BYTES).decode(charset, errors="replace")
-                    minutes = feeds.youtube_minutes(html)
+                    minutes = youtube.youtube_minutes(html)
                 else:
                     html, minutes = resp.read(MAX_POST_PAGE_BYTES).decode(charset, errors="replace"), None
                 parser.feed(html)

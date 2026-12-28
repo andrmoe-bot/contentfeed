@@ -376,7 +376,7 @@ class LengthEnrichmentTests(ServerCase):
 
     def test_playlist_enriches_existing_video_without_replacing_date(self):
         self.post["youtube"] = "abc"
-        with patch.object(server.feeds, "older_videos", return_value=[
+        with patch.object(server.youtube, "older_videos", return_value=[
                 dict(self.post, published=1, date_approx=True, estimated_minutes=15)]):
             server.load_older(self.url)
         post = server.subscriptions[self.url]["items"][0]
@@ -705,8 +705,8 @@ class DailyLimitTests(ServerCase):
     def test_older_videos_past_the_limit_load_again_once_allowed(self):
         server.subscriptions[self.url]["feed_url"] = "https://www.youtube.com/feeds/videos.xml?channel_id=UCabc"
         older = [{**p, "youtube": f"v{i}"} for i, p in enumerate(self.posts(1, 2, 3, 4))]
-        with patch.object(server.feeds, "older_videos", return_value=older), \
-             patch.object(server.feeds, "channel_playlists", return_value=[]):
+        with patch.object(server.youtube, "older_videos", return_value=older), \
+             patch.object(server.youtube, "channel_playlists", return_value=[]):
             server.load_older(self.url)
             self.assertNotIn("older_loaded", server.subscriptions[self.url])
             self.assertTrue(server.paused_now())
