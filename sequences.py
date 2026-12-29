@@ -46,9 +46,10 @@ def _chained(kind: str, ident: str, title: str, url: str | None, posts: list[dic
             "prev": {p["url"]: posts[i + 1] for i, p in enumerate(posts[:-1])}}
 
 
-def groups(subscription: dict[str, Any], *, excluded: bool = False) -> list[SequenceGroup]:
+def groups(subscription: dict[str, Any], *, excluded: bool = False,
+           include_full: bool = False) -> list[SequenceGroup]:
     """Return sequences in reverse part order. The active view also has posts in feed order
-    when they belong to no active sequence."""
+    when they belong to no active sequence. Include full sequences for episode-based progression."""
     items: list[dict[str, Any]] = subscription.get("items", [])
     by_video = {p["youtube"]: p for p in items if p.get("youtube")}
     playlists = subscription.get("youtube_playlists", [])
@@ -91,7 +92,7 @@ def groups(subscription: dict[str, Any], *, excluded: bool = False) -> list[Sequ
                 for other in contained
             ]
             out.append(group)
-        elif not excluded and not (coverage or contained):
+        elif not excluded and not contained and (coverage is None or (include_full and coverage == "all")):
             out.append(group)
     if not excluded:
         assigned = {p["url"] for group in out for p in group["posts"]}

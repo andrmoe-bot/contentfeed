@@ -1485,7 +1485,7 @@ def sequence_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
     unstarted: dict[str, str] = {}
     started = set()
     for sub_url in subs:
-        for group in sequences.groups(subscriptions.get(sub_url, {})):
+        for group in sequences.groups(subscriptions.get(sub_url, {}), include_full=True):
             posts, prev = group["posts"], group["prev"]
             opened = [(t, i) for i, p in enumerate(posts) if (t := viewed.get(p["url"]))]
             if opened:
