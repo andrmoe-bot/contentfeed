@@ -65,7 +65,7 @@ class ServerCase(unittest.TestCase):
 
 class FeedCacheTests(ServerCase):
     def test_pending_count_does_not_rerank(self):
-        with patch.object(ranking, "rank", wraps=ranking.rank) as rank:
+        with patch.object(ranking, "score_items", wraps=ranking.score_items) as rank:
             server.feed("score")
             server.pending.add("fetch")
             self.assertEqual(server.feed("score")["pending"], 1)
@@ -74,7 +74,7 @@ class FeedCacheTests(ServerCase):
         self.assertEqual(rank.call_count, 1)
 
     def test_unchanged_refresh_preserves_cache(self):
-        with patch.object(ranking, "rank", wraps=ranking.rank) as rank:
+        with patch.object(ranking, "score_items", wraps=ranking.score_items) as rank:
             server.feed("score")
             self.refresh(None)  # HTTP 304
             server.feed("score")
@@ -185,7 +185,7 @@ class FeedCacheTests(ServerCase):
         self.assertEqual(server.subscriptions[url]["title"], "Articles")
 
     def test_failed_refresh_preserves_cache(self):
-        with patch.object(ranking, "rank", wraps=ranking.rank) as rank:
+        with patch.object(ranking, "score_items", wraps=ranking.score_items) as rank:
             server.feed("score")
             with patch.object(server.feeds, "fetch", side_effect=server.feeds.FeedError("offline")):
                 server.refresh_subscription(self.url)
@@ -194,7 +194,7 @@ class FeedCacheTests(ServerCase):
         self.assertEqual(server.subscriptions[self.url]["error"], "offline")
 
     def test_changed_posts_or_title_invalidate_cache(self):
-        with patch.object(ranking, "rank", wraps=ranking.rank) as rank:
+        with patch.object(ranking, "score_items", wraps=ranking.score_items) as rank:
             server.feed("score")
             self.refresh({"title": "Renamed", "items": [copy.deepcopy(self.post)]})
             self.assertEqual(server.feed("score")["items"][0]["feed"], "Renamed")
@@ -204,7 +204,7 @@ class FeedCacheTests(ServerCase):
         self.assertEqual(rank.call_count, 3)
 
     def test_view_and_settings_changes_invalidate_cache(self):
-        with patch.object(ranking, "rank", wraps=ranking.rank) as rank:
+        with patch.object(ranking, "score_items", wraps=ranking.score_items) as rank:
             server.feed("score")
             self.assertTrue(server.viewed_api({'url': self.post['url']})[0]['ok'])
             self.assertIsNotNone(server.feed("score")["items"][0]["last_viewed"])
@@ -213,7 +213,7 @@ class FeedCacheTests(ServerCase):
         self.assertEqual(rank.call_count, 3)
 
     def test_expired_cache_reranks(self):
-        with patch.object(ranking, "rank", wraps=ranking.rank) as rank:
+        with patch.object(ranking, "score_items", wraps=ranking.score_items) as rank:
             server.feed("score")
             for cached in server.ranked_cache.values():
                 cached.built = 0  # age the entry, keep the rest
@@ -300,20 +300,20 @@ class FeedCacheTests(ServerCase):
         self.assertEqual(server.mode_terms("Normal")["event_lead_minutes"], 0)
 
     def test_state_changed_during_ranking_is_not_cached(self):
-        original_rank = ranking.rank
+        original_rank = ranking.score_items
 
         def rank_and_change(*args, **kwargs):
             result = original_rank(*args, **kwargs)
             server.save_state()
             return result
 
-        with patch.object(ranking, "rank", side_effect=rank_and_change):
+        with patch.object(ranking, "score_items", side_effect=rank_and_change):
             server.feed("score")
         self.assertFalse(server.ranked_cache)
 
     def test_pagination_resumes_cached_ranking_and_preserves_total(self):
         server.subscriptions[self.url]['items'] = self.fetched_long_ago(*(dict(self.post, url=f'https://example.com/{i}') for i in range(20)))
-        with patch.object(ranking, 'rank', wraps=ranking.rank) as rank:
+        with patch.object(ranking, 'score_items', wraps=ranking.score_items) as rank:
             first = server.feed('score', limit=2)
             cached = next(iter(server.ranked_cache.values())).ranked
             self.assertEqual(len(cached.items), 2)
@@ -332,7 +332,7 @@ class FeedCacheTests(ServerCase):
         result = server.feed('score', limit=10, enrich=True, subscription_url=self.url)
         self.assertEqual(result['total'], 40)
         cached = next(iter(server.ranked_cache.values())).ranked
-        self.assertEqual(len(cached.items), 10)  # nothing past the page is ranked to find more
+        self.assertEqual(cached.items, [])  # browsing a subscription never advances the main feed
         shown = [it['url'] for it in result['items'] if not it.get('estimated_minutes')]
         self.assertEqual(len(shown), 5)
         self.assertEqual([call.args[0] for call in self.page_jobs.call_args_list], shown)

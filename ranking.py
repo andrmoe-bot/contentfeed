@@ -344,6 +344,8 @@ def similarity_group(item: dict[str, Any]) -> tuple[str, str]:
 
 def explain_similarities(visible: list[dict[str, Any]], source: list[dict[str, Any]], terms: dict[str, Any], now: float) -> list[dict[str, Any]]:
     """Enrich only displayed cards, keeping pair details out of the ranking cache."""
+    if not visible:
+        return []
     by_url = {item["url"]: item for item in source}
     window = terms["similar_hours"]
     recent_by_sub = recent_view_index(source, now, window) if window else {}
@@ -711,22 +713,33 @@ def rank(name: str, items: list[dict[str, Any]], now: float, terms: dict[str, An
     viewing-time decay. Penalties are cumulative; different subscriptions match only through a
     folder, as a separate reason.
     """
-    fn = RANKERS[name]
     terms = terms or TERMS
-    items = [dict(it) for it in items]
-    similar_to_recent(items, now, terms)
-    scored: list[dict[str, Any]] = []
-    for item in items:
-        reasons: list[Reason] = [{"label": label, "points": points} for label, points in fn(item, now, terms)]
-        scored.append({**item, "score": points(sum(r["points"] for r in reasons)), "reasons": reasons})
-    penalty = terms.get("above_similarity_penalty", 0) if fn.spread else 0
+    scored = score_items(name, items, now, terms)
+    ranked = order_scored(name, scored, now, terms)
+    return ranked if lazy else ranked.read(ranked.total)
+
+
+def score_items(name: str, items: list[dict[str, Any]], now: float,
+                terms: dict[str, Any]) -> list[dict[str, Any]]:
+    fn = RANKERS[name]
+    scored = [dict(it) for it in items]
+    similar_to_recent(scored, now, terms)
+    for item in scored:
+        reasons: list[Reason] = [{"label": label, "points": value} for label, value in fn(item, now, terms)]
+        item.update(reasons=reasons, score=points(sum(r["points"] for r in reasons)))
+    return scored
+
+
+def order_scored(name: str, scored: list[dict[str, Any]], now: float,
+                 terms: dict[str, Any]) -> RankedItems:
+    penalty = terms.get("above_similarity_penalty", 0) if RANKERS[name].spread else 0
     metric = metric_for(terms)
     folder_alike = folder_percent(terms) if penalty else 0
     if folder_alike and not metric.enabled and not any(bool(it.get("folder")) for it in scored):
         folder_alike = 0
     iterator = (iter(sorted(scored, key=order, reverse=True)) if not penalty or not (metric.enabled or folder_alike)
                 else spread_by_similarity(scored, penalty, metric, now, folder_alike))
-    return RankedItems(scored, iterator) if lazy else list(iterator)
+    return RankedItems(scored, iterator)
 
 
 def spread_by_similarity(scored: list[dict[str, Any]], penalty: float, metric: SimilarityMetric, now: float,
@@ -785,6 +798,8 @@ def spread_by_similarity(scored: list[dict[str, Any]], penalty: float, metric: S
         queue = queues[group]
         heapq.heappop(queue)
         it = scored[i]
+        if totals[i] or (members and folder_matches[group]):
+            it = {**it, "reasons": list(it["reasons"])}
         cents = round(penalty * totals[i])  # only the cumulative adjustment is rounded, never each pair
         if totals[i]:
             label = f"similarity to {matches[i]} post{'s' if matches[i] != 1 else ''} above, {totals[i]}% total"
