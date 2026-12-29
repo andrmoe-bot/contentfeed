@@ -1,7 +1,7 @@
 """Sequences within a subscription: which posts are parts of the same sequence, and in what order.
 
 Sequences come from imported playlists or explicit sequence and episode metadata.
-Sequences with no subscription posts, every subscription post, or all parts of a smaller sequence are excluded.
+Sequences with no subscription posts or all parts of a smaller sequence are excluded.
 """
 
 from typing import Any, TypedDict
@@ -46,10 +46,9 @@ def _chained(kind: str, ident: str, title: str, url: str | None, posts: list[dic
             "prev": {p["url"]: posts[i + 1] for i, p in enumerate(posts[:-1])}}
 
 
-def groups(subscription: dict[str, Any], *, excluded: bool = False,
-           include_full: bool = False) -> list[SequenceGroup]:
+def groups(subscription: dict[str, Any], *, excluded: bool = False) -> list[SequenceGroup]:
     """Return sequences in reverse part order. The active view also has posts in feed order
-    when they belong to no active sequence. Include full sequences for episode-based progression."""
+    when they belong to no active sequence."""
     items: list[dict[str, Any]] = subscription.get("items", [])
     by_video = {p["youtube"]: p for p in items if p.get("youtube")}
     playlists = subscription.get("youtube_playlists", [])
@@ -76,14 +75,9 @@ def groups(subscription: dict[str, Any], *, excluded: bool = False,
         candidates.append((group, members))
 
     out = []
-    post_urls = {p["url"] for p in items}
     for group, members in candidates:
         contained = [other for other, other_members in candidates if other_members and other_members < members]
-        coverage = None
-        if not group["posts"]:
-            coverage = "empty"
-        elif post_urls <= members:
-            coverage = "all"
+        coverage = "empty" if not group["posts"] else None
         if excluded and (coverage or contained):
             group["coverage"] = coverage
             group["contained"] = [
@@ -92,7 +86,7 @@ def groups(subscription: dict[str, Any], *, excluded: bool = False,
                 for other in contained
             ]
             out.append(group)
-        elif not excluded and not contained and (coverage is None or (include_full and coverage == "all")):
+        elif not excluded and not (coverage or contained):
             out.append(group)
     if not excluded:
         assigned = {p["url"] for group in out for p in group["posts"]}
