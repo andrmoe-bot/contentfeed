@@ -20,8 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urljoin, urlparse
 import outbound
 
-from feeds import FETCH_TIMEOUT, FeedError
-from .source import Source
+from source_utils import FETCH_TIMEOUT, FeedError, Source
 
 MAX_ITEMS = 5000  # most recently added first
 MAX_BYTES = 50_000_000
@@ -223,7 +222,7 @@ def parse_date(value: str | None) -> float | None:
 
 
 def fetch(url: str, login: dict[str, Any]) -> dict[str, Any]:
-    """The movies and episodes on the server, or in the page url points at, newest added first, like feeds.fetch()."""
+    """The movies and episodes on the server, or in the page url points at, newest added first, like source_utils.fetch()."""
     server = server_of(url)
     parent = item_id(url)
     try:

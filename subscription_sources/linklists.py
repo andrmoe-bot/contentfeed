@@ -19,8 +19,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from feeds import FeedError, parse, youtube_id
-from .source import Source
+from source_utils import FeedError, parse, youtube_id, Source
 
 PREFIX = "list:"
 MAX_BYTES = 16_000_000
@@ -41,7 +40,7 @@ def is_feed(text: str) -> bool:
 
 
 def read(text: str, name: str) -> dict[str, Any]:
-    """The subscription a list file makes, like feeds.fetch(): all its links, as the whole list ("complete"),
+    """The subscription a list file makes, like source_utils.fetch(): all its links, as the whole list ("complete"),
     so links taken out of the file leave the feed."""
     if is_feed(text):
         feed = parse(text.encode("utf-8"), f"/lists/{name}", limit=None)

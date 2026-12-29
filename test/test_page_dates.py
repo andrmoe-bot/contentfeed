@@ -14,7 +14,7 @@ DAY = 1_772_712_000  # 2026-03-05T12:00:00Z
 def fetch(html: str) -> dict:
     """Run the metadata job for PAGE, served as html."""
     page = test_content_length.Response(html.encode(), "text/html; charset=utf-8", PAGE)
-    with mock.patch.object(server.feeds, "open_url", return_value=page):
+    with mock.patch.object(server.source_utils, "open_url", return_value=page):
         return fetch_post_metadata(PAGE)
 
 

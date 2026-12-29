@@ -32,15 +32,14 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin, urlparse
 
-import feeds
-from content_length import mp3_minutes, mp4_minutes, page_minutes
-from feeds import MAX_FEED_BYTES, FeedError, MetaParser, html_to_text, is_audio_url, local, open_url, parse_date
-
-from .page_listings import GENERIC, Links, audio_card, text_date
-from .source import Source, saved_urls
+import source_utils
+from source_utils import (
+    GENERIC, MAX_FEED_BYTES, FeedError, Links, MetaParser, Source, audio_card, html_to_text, is_audio_url,
+    local, mp3_minutes, mp4_minutes, open_url, page_minutes, parse_date, saved_urls, text_date,
+)
 
 MP4_FILE = re.compile(r"\.(mp4|m4v|mov)$", re.I)
-MP3_FILE = re.compile(r"\.mp3(/[^/]*)?$", re.I)  # as feeds.AUDIO_FILE, for files served with another type
+MP3_FILE = re.compile(r"\.mp3(/[^/]*)?$", re.I)  # as source_utils.AUDIO_FILE, for files served with another type
 AUDIO_HEAD_BYTES = 65536  # enough for an MP3's tags, unless they hold a large picture, and its first frame
 VIDEO_FILE_TYPES = ("video/mp4", "video/quicktime", "video/x-m4v", "application/octet-stream")
 
@@ -58,8 +57,8 @@ def fetch_page_metadata(
 ) -> None:
     try:
         # Request just the header of a URL that points to an audio file.
-        headers = {"Range": f"bytes=0-{AUDIO_HEAD_BYTES - 1}"} if feeds.is_audio_url(url) else None
-        with feeds.open_url(url, "text/html,*/*", headers) as resp:
+        headers = {"Range": f"bytes=0-{AUDIO_HEAD_BYTES - 1}"} if source_utils.is_audio_url(url) else None
+        with source_utils.open_url(url, "text/html,*/*", headers) as resp:
             ctype = resp.headers.get_content_type()
             final_url = resp.geturl()
             if ctype.startswith("audio/"):
@@ -69,7 +68,7 @@ def fetch_page_metadata(
                     item["estimated_minutes"] = mp3_minutes(resp.read(AUDIO_HEAD_BYTES), file_size(resp))
             elif "html" in ctype:
                 charset = resp.headers.get_content_charset() or "utf-8"
-                parser = feeds.MetaParser()
+                parser = source_utils.MetaParser()
                 video_page = read_video_page(url, resp, charset) if read_video_page is not None else None
                 if video_page is None:
                     html, runtime = resp.read(MAX_POST_PAGE_BYTES).decode(charset, errors="replace"), None
@@ -131,7 +130,7 @@ def fetch_page_metadata(
                 if video_file and not item["estimated_minutes"]:
                     # Read the MP4 header in small byte ranges instead of downloading the video.
                     def read_video(start: int, length: int, url: str = video_file) -> bytes:
-                        with feeds.open_url(url, "video/*", {"Range": f"bytes={start}-{start + length - 1}"}) as video_response:
+                        with source_utils.open_url(url, "video/*", {"Range": f"bytes={start}-{start + length - 1}"}) as video_response:
                             if (video_response.headers.get_content_type() not in VIDEO_FILE_TYPES
                                     or (start and video_response.status != 206)):
                                 return b""
@@ -151,7 +150,7 @@ def fetch_page_metadata(
 
                         def read_audio(start: int, length: int, url: str = audio_file) -> bytes:
                             nonlocal size
-                            with feeds.open_url(url, "audio/*", {"Range": f"bytes={start}-{start + length - 1}"}) as resp:
+                            with source_utils.open_url(url, "audio/*", {"Range": f"bytes={start}-{start + length - 1}"}) as resp:
                                 ctype = resp.headers.get_content_type()
                                 if not (ctype.startswith("audio/") or ctype in VIDEO_FILE_TYPES) or (start and resp.status != 206):
                                     return b""
@@ -355,7 +354,7 @@ def read_post(post: dict[str, Any]) -> dict[str, Any]:
 
 
 def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:
-    """The posts on a page without a feed, like feeds.fetch(). Only posts not in known (urls the feed
+    """The posts on a page without a feed, like source_utils.fetch(). Only posts not in known (urls the feed
     already has) are read from their own pages; the others are left out, and the feed keeps them."""
     try:
         with open_url(url, "text/html") as r:

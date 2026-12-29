@@ -18,8 +18,7 @@ from html import unescape
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
-from feeds import MAX_FEED_BYTES, FeedError, open_url
-from .source import Source
+from source_utils import MAX_FEED_BYTES, FeedError, open_url, Source
 
 MANIFEST = "https://api.nb.no/catalog/v3/iiif/{}/manifest"
 CATALOG = "https://api.nb.no/catalog/v1/items"

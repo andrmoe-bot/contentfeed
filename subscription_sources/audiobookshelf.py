@@ -26,8 +26,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode, urlparse
 
 import outbound
-from feeds import FETCH_TIMEOUT, FeedError
-from .source import Source
+from source_utils import FETCH_TIMEOUT, FeedError, Source
 
 MAX_BYTES = 50_000_000
 MAX_BOOKS = 500  # in a series
@@ -251,7 +250,7 @@ def posts(server: str, book: dict[str, Any], series_id: str | None = None) -> li
 
 
 def fetch(url: str, login: dict[str, Any]) -> dict[str, Any]:
-    """The chapters of the book, or of every book in the series, url is the page of, like feeds.fetch()."""
+    """The chapters of the book, or of every book in the series, url is the page of, like source_utils.fetch()."""
     target = parse(url)
     if target is None:
         raise FeedError(f"invalid Audiobookshelf URL: {url}")

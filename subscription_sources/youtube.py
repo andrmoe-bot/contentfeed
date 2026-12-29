@@ -8,11 +8,10 @@ from collections.abc import Callable, Iterator
 from typing import Any, TypeVar
 from urllib.parse import parse_qs, urlencode, urlparse
 
-import feeds
+import source_utils
 import outbound
-from content_length import duration_minutes
+from source_utils import Source, duration_minutes
 
-from .source import Source
 
 YOUTUBE_HOST = "www.youtube.com"
 FEED_URL = f"https://{YOUTUBE_HOST}/feeds/videos.xml"
@@ -37,7 +36,7 @@ def discover(url: str) -> str:
     query = parse_qs(parsed.query)
     if parsed.path == "/playlist" and "list" in query:
         return f"{FEED_URL}?" + urlencode({"playlist_id": query["list"][0]})
-    return feeds.discover(url, page_feed=channel_feed_on_page)
+    return source_utils.discover(url, page_feed=channel_feed_on_page)
 
 
 class YouTubeSource(Source):
@@ -48,8 +47,8 @@ class YouTubeSource(Source):
 
     def read(self, url: str, prior: dict[str, Any] | None, force: bool) -> dict[str, Any] | None:
         if prior and prior.get("feed_url"):
-            return feeds.refresh(prior, force)
-        return feeds.fetch(discover(url))
+            return source_utils.refresh(prior, force)
+        return source_utils.fetch(discover(url))
 
     def saved_as(self, old: dict[str, Any]) -> bool:
         return bool(youtube_playlist_id(old.get("feed_url") or ""))
@@ -138,11 +137,11 @@ def channel_playlists(feed_url: str) -> list[dict[str, Any]]:
 
     def browse(url: str, parse: Callable[[Any], tuple[list[_Entry], str | None]]) -> list[_Entry]:
         try:
-            with feeds.open_url(url, "text/html") as r:
-                page = r.read(feeds.MAX_FEED_BYTES * 2).decode("utf-8", errors="replace")
+            with source_utils.open_url(url, "text/html") as r:
+                page = r.read(source_utils.MAX_FEED_BYTES * 2).decode("utf-8", errors="replace")
             data, version = YT_DATA.search(page), YT_VERSION.search(page)
             if not data or not version:
-                raise feeds.FeedError("couldn't import playlists: YouTube's page has changed")
+                raise source_utils.FeedError("couldn't import playlists: YouTube's page has changed")
             entries, token = parse(json.loads(data.group(1)))
             seen = set()
             while token and token not in seen:
@@ -151,13 +150,13 @@ def channel_playlists(feed_url: str) -> list[dict[str, Any]]:
                         "continuation": token}
                 req = urllib.request.Request(
                     "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false", data=json.dumps(body).encode(),
-                    headers={"User-Agent": feeds.USER_AGENT, "Content-Type": "application/json", "Cookie": "SOCS=CAI"})
-                with outbound.urlopen(req, timeout=feeds.FETCH_TIMEOUT) as r:
-                    more, token = parse(json.loads(r.read(feeds.MAX_FEED_BYTES)))
+                    headers={"User-Agent": source_utils.USER_AGENT, "Content-Type": "application/json", "Cookie": "SOCS=CAI"})
+                with outbound.urlopen(req, timeout=source_utils.FETCH_TIMEOUT) as r:
+                    more, token = parse(json.loads(r.read(source_utils.MAX_FEED_BYTES)))
                 entries.extend(more)
             return entries
         except (OSError, ValueError) as e:
-            raise feeds.FeedError(f"couldn't import playlists: {e}") from e
+            raise source_utils.FeedError(f"couldn't import playlists: {e}") from e
 
     def playlist_ids(data: object) -> tuple[list[str], str | None]:
         ids = [v["contentId"] for v in find_all(data, "lockupViewModel")
@@ -191,11 +190,11 @@ def older_videos(feed_url: str) -> list[dict[str, Any]]:
     if not playlist:
         return []
     try:
-        with feeds.open_url(f"https://www.youtube.com/playlist?list={playlist}&hl=en", "text/html") as r:
-            page = r.read(feeds.MAX_FEED_BYTES * 2).decode("utf-8", errors="replace")
+        with source_utils.open_url(f"https://www.youtube.com/playlist?list={playlist}&hl=en", "text/html") as r:
+            page = r.read(source_utils.MAX_FEED_BYTES * 2).decode("utf-8", errors="replace")
         data, version = YT_DATA.search(page), YT_VERSION.search(page)
         if not data or not version:
-            raise feeds.FeedError("couldn't load older videos: YouTube's playlist page has changed")
+            raise source_utils.FeedError("couldn't load older videos: YouTube's playlist page has changed")
         videos, token = videos_on_page(json.loads(data.group(1)))
         seen_tokens = set()
         while token and token not in seen_tokens:  # a page that leads back to one before would never end
@@ -203,14 +202,14 @@ def older_videos(feed_url: str) -> list[dict[str, Any]]:
             body = {"context": {"client": {"clientName": "WEB", "clientVersion": version.group(1), "hl": "en"}}, "continuation": token}
             req = urllib.request.Request(
                 "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false", data=json.dumps(body).encode(),
-                headers={"User-Agent": feeds.USER_AGENT, "Content-Type": "application/json", "Cookie": "SOCS=CAI"})
-            with outbound.urlopen(req, timeout=feeds.FETCH_TIMEOUT) as r:
-                more, token = videos_on_page(json.loads(r.read(feeds.MAX_FEED_BYTES)))
+                headers={"User-Agent": source_utils.USER_AGENT, "Content-Type": "application/json", "Cookie": "SOCS=CAI"})
+            with outbound.urlopen(req, timeout=source_utils.FETCH_TIMEOUT) as r:
+                more, token = videos_on_page(json.loads(r.read(source_utils.MAX_FEED_BYTES)))
             if not more:
                 break
             videos += more
     except (OSError, ValueError) as e:  # network errors, HTTP errors, bad JSON
-        raise feeds.FeedError(f"couldn't load older videos: {e}") from e
+        raise source_utils.FeedError(f"couldn't load older videos: {e}") from e
     now = time.time()
     items, date = [], now
     for v in videos:
@@ -247,15 +246,15 @@ def youtube_metadata(video: str) -> dict[str, float]:
     """Read the exact publication date and runtime from a YouTube watch page."""
     metadata: dict[str, float] = {}
     try:
-        with feeds.open_url(f"https://{YOUTUBE_HOST}/watch?v={video}&hl=en", "text/html") as r:
+        with source_utils.open_url(f"https://{YOUTUBE_HOST}/watch?v={video}&hl=en", "text/html") as r:
             page = b""
-            while len(page) < feeds.MAX_WATCH_PAGE_BYTES:
-                chunk = r.read(min(256_000, feeds.MAX_WATCH_PAGE_BYTES - len(page)))
+            while len(page) < source_utils.MAX_WATCH_PAGE_BYTES:
+                chunk = r.read(min(256_000, source_utils.MAX_WATCH_PAGE_BYTES - len(page)))
                 if not chunk:
                     break
                 page += chunk
                 if match := YT_DATE.search(page):
-                    if date := feeds.parse_date(match.group(1).decode()):
+                    if date := source_utils.parse_date(match.group(1).decode()):
                         metadata["published"] = date
                 if minutes := youtube_minutes(page.decode("utf-8", errors="replace")):
                     metadata["estimated_minutes"] = minutes

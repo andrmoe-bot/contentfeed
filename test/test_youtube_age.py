@@ -1,6 +1,6 @@
 import unittest
 
-import feeds
+import source_utils
 from subscription_sources import youtube
 import ranking
 from .test_ranking import item
@@ -52,7 +52,7 @@ class OlderVideosTests(unittest.TestCase):
             }}
         data = {'contents': [lockup('video', '12:00'), lockup('stream', None)]}
         page = f'"INNERTUBE_CLIENT_VERSION":"2.0"var ytInitialData = {json.dumps(data)};</script>'
-        with patch.object(feeds, 'open_url', return_value=io.BytesIO(page.encode())):
+        with patch.object(source_utils, 'open_url', return_value=io.BytesIO(page.encode())):
             items = youtube.older_videos('https://www.youtube.com/feeds/videos.xml?channel_id=UCabc')
         self.assertEqual([it['youtube'] for it in items], ['video'])
 
@@ -72,8 +72,8 @@ class OlderVideosTests(unittest.TestCase):
         more = {'t1': page('v1', 't2'), 't2': page('v2', 't1')}
         def browse(req, timeout):
             return io.BytesIO(json.dumps(more[json.loads(req.data)['continuation']]).encode())
-        with patch.object(feeds, 'open_url', return_value=io.BytesIO(first.encode())), \
-             patch.object(feeds.outbound, 'urlopen', side_effect=browse) as opened:
+        with patch.object(source_utils, 'open_url', return_value=io.BytesIO(first.encode())), \
+             patch.object(source_utils.outbound, 'urlopen', side_effect=browse) as opened:
             items = youtube.older_videos('https://www.youtube.com/feeds/videos.xml?channel_id=UCabc')
         self.assertEqual([it['youtube'] for it in items], ['v0', 'v1', 'v2'])
         self.assertEqual(opened.call_count, 2)

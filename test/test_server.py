@@ -59,7 +59,7 @@ class ServerCase(unittest.TestCase):
         return list(posts)
 
     def refresh(self, fresh):
-        with patch.object(server.feeds, "fetch", return_value=fresh):
+        with patch.object(server.source_utils, "fetch", return_value=fresh):
             server.refresh_subscription(self.url)
 
 
@@ -92,7 +92,7 @@ class FeedCacheTests(ServerCase):
                  "calendar_kind": "event", "calendar_start": 2_000_000, "deadline": None}
         fresh = {"title": "Work", "site": url, "items": [], "events": [event], "complete": True}
         with patch.object(server.caldav, "fetch", return_value=fresh), \
-                patch.object(server.feeds, "discover") as discover:
+                patch.object(server.source_utils, "discover") as discover:
             self.assertIsNone(server.subscribe(url))
         discover.assert_not_called()
         self.assertEqual(server.subscriptions[url]["events"], [event])
@@ -103,7 +103,7 @@ class FeedCacheTests(ServerCase):
         url = "https://calendar.example/work/"
         fresh = {"title": "Work", "site": url, "items": [], "events": [], "complete": True}
         with patch.object(server.caldav, "fetch", return_value=fresh) as fetch, \
-                patch.object(server.feeds, "discover") as discover:
+                patch.object(server.source_utils, "discover") as discover:
             self.assertIsNone(server.subscribe(url))
             server.refresh_subscription(url, force=True)
         self.assertEqual(server.subscriptions[url]["source"], "caldav")
@@ -121,7 +121,7 @@ class FeedCacheTests(ServerCase):
 
     def test_vanished_feed_falls_back_to_reading_the_page(self):
         page = {"title": "Example", "page": True, "items": [copy.deepcopy(self.post)]}
-        with patch.object(server.feeds, "fetch", side_effect=server.feeds.NoFeed("gone")), \
+        with patch.object(server.source_utils, "fetch", side_effect=server.source_utils.NoFeed("gone")), \
                 patch.object(server.pages, "fetch", return_value=page):
             server.refresh_subscription(self.url)
         self.assertEqual(server.subscriptions[self.url]["source"], "page")
@@ -177,8 +177,8 @@ class FeedCacheTests(ServerCase):
         fresh = {"title": "Articles", "feed_url": "https://example.test/articles.xml",
                  "items": [dict(self.post, url="https://example.test/post")]}
         with patch.object(server.caldav, "fetch", side_effect=server.caldav.CalDAVError("not CalDAV")), \
-                patch.object(server.feeds, "discover", return_value=fresh["feed_url"]) as discover, \
-                patch.object(server.feeds, "fetch", return_value=fresh) as fetch:
+                patch.object(server.source_utils, "discover", return_value=fresh["feed_url"]) as discover, \
+                patch.object(server.source_utils, "fetch", return_value=fresh) as fetch:
             self.assertIsNone(server.subscribe(url))
         discover.assert_called_once_with(url)
         fetch.assert_called_once_with(fresh["feed_url"])
@@ -187,7 +187,7 @@ class FeedCacheTests(ServerCase):
     def test_failed_refresh_preserves_cache(self):
         with patch.object(ranking, "rank", wraps=ranking.rank) as rank:
             server.feed("score")
-            with patch.object(server.feeds, "fetch", side_effect=server.feeds.FeedError("offline")):
+            with patch.object(server.source_utils, "fetch", side_effect=server.source_utils.FeedError("offline")):
                 server.refresh_subscription(self.url)
             server.feed("score")
         self.assertEqual(rank.call_count, 1)
@@ -390,7 +390,7 @@ class LengthEnrichmentTests(ServerCase):
         response.headers = Message()
         response.headers['Content-Type'] = 'text/html; charset=utf-8'
         response.geturl = lambda: 'https://www.youtube.com/watch?v=abcdefghijk'
-        with patch.object(server.feeds, "open_url", return_value=response):
+        with patch.object(server.source_utils, "open_url", return_value=response):
             result = fetch_post_metadata(response.geturl())
         self.assertIsNone(result['estimated_minutes'])
         self.assertNotIn('youtube', result)
@@ -401,7 +401,7 @@ class LengthEnrichmentTests(ServerCase):
         server.subscriptions['other'] = {'items': [duplicate]}
         server.pending.add('video:abc')
         page = b'<meta itemprop="datePublished" content="1970-01-11T10:00:00+00:00">{"lengthSeconds":"720"}'
-        with patch.object(server.feeds, 'open_url', return_value=BytesIO(page)) as fetch:
+        with patch.object(server.source_utils, 'open_url', return_value=BytesIO(page)) as fetch:
             server.update_video_metadata('abc')
         fetch.assert_called_once_with('https://www.youtube.com/watch?v=abc&hl=en', 'text/html')
         for post in [server.subscriptions[self.url]['items'][0], server.subscriptions['other']['items'][0]]:
@@ -426,7 +426,7 @@ class LengthEnrichmentTests(ServerCase):
 
     def test_failed_video_update_keeps_approximate_date_and_can_retry(self):
         self.post.update(youtube='abc', date_approx=True)
-        with patch.object(server.feeds, 'open_url', side_effect=OSError):
+        with patch.object(server.source_utils, 'open_url', side_effect=OSError):
             server.update_video_metadata('abc')
         self.assertTrue(self.post['date_approx'])
         self.assertNotIn('video:abc', server.pending)
@@ -533,11 +533,11 @@ class MissingDetailsTests(ServerCase):
             def __exit__(self, *a): return False
             def geturl(self): return "https://a.example/p"
             def read(self, n=-1): return self.html
-        with patch.object(server.feeds, "open_url", return_value=Page("<title>Text</title><p>words</p>")):
+        with patch.object(server.source_utils, "open_url", return_value=Page("<title>Text</title><p>words</p>")):
             self.assertIsNone(fetch_post_metadata("https://a.example/p")["media"])  # checked: not a recording
-        with patch.object(server.feeds, "open_url", return_value=Page('<title>Clip</title><video src="c.mp4"></video>')):
+        with patch.object(server.source_utils, "open_url", return_value=Page('<title>Clip</title><video src="c.mp4"></video>')):
             self.assertEqual(fetch_post_metadata("https://a.example/p")["media"], "video")
-        with patch.object(server.feeds, "open_url", side_effect=OSError("down")):
+        with patch.object(server.source_utils, "open_url", side_effect=OSError("down")):
             self.assertNotIn("media", fetch_post_metadata("https://a.example/p"))  # not checked: try again later
 
     def test_an_audio_file_without_a_length_waits_and_is_fetched(self):
@@ -673,7 +673,7 @@ class DailyLimitTests(ServerCase):
         paused = server.paused_now()
         self.assertEqual(paused["subscriptions"], [{"url": self.url, "title": "Example", "added": 4, "removed": 0}])
         self.assertTrue(json.loads(server.LIMIT_FILE.read_text())["paused"])  # until you allow it, after a restart too
-        with patch.object(server.feeds, "fetch") as fetch:  # no subscription is even checked meanwhile
+        with patch.object(server.source_utils, "fetch") as fetch:  # no subscription is even checked meanwhile
             server.refresh_subscription(self.url)
         fetch.assert_not_called()
         self.assertEqual(server.feed("score")["paused"]["limit"], 3)

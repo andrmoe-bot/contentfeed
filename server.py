@@ -33,12 +33,12 @@ from pathlib import Path
 from typing import Any, Protocol, TypeVar, cast, overload
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse, urlsplit, urlunsplit
 
-import feeds
 import icalendar_parser
 import outbound
+import source_utils
+from source_utils import Source
 from subscription_sources import audiobookshelf, caldav, fdr, hbomax, jellyfin, linklists, nb, nrk, pages, youtube
 from subscription_sources.feeds import FeedSource
-from subscription_sources.source import Source
 
 import ranking
 import sequences
@@ -541,7 +541,7 @@ def known_source(url: str, old: dict[str, Any]) -> str | None:
 def read_initial(source: Source, url: str) -> dict[str, Any]:
     initial = source.read(url, None, True)
     if initial is None:
-        raise feeds.FeedError(f"{source.name} returned no initial data for {url}")
+        raise source_utils.FeedError(f"{source.name} returned no initial data for {url}")
     return initial
 
 
@@ -558,7 +558,7 @@ def detect_source(url: str) -> tuple[str, dict[str, Any]]:
             pass  # not a calendar
         initial = read_initial(SOURCE_BY_NAME["feed"], url)
         return ("youtube" if SOURCE_BY_NAME["youtube"].saved_as(initial) else "feed"), initial
-    except feeds.FeedError as e:
+    except source_utils.FeedError as e:
         # Probe for Jellyfin or Audiobookshelf so a missing login gets a helpful error.
         try:
             info = jellyfin.request(jellyfin.server_of(url), "/System/Info/Public")
@@ -567,7 +567,7 @@ def detect_source(url: str) -> tuple[str, dict[str, Any]]:
             on_jellyfin = False
         if on_jellyfin:
             logins, problem = jellyfin.read_logins(JELLYFIN_FILE)
-            raise feeds.FeedError(jellyfin.missing_login(url, logins, problem, JELLYFIN_FILE)) from e
+            raise source_utils.FeedError(jellyfin.missing_login(url, logins, problem, JELLYFIN_FILE)) from e
         abs_server = audiobookshelf.server_of(url)
         try:
             on_audiobookshelf = bool(abs_server and audiobookshelf.request(abs_server, "/status").get("app") == "audiobookshelf")
@@ -575,8 +575,8 @@ def detect_source(url: str) -> tuple[str, dict[str, Any]]:
             on_audiobookshelf = False
         if on_audiobookshelf:
             abs_logins, abs_problem = audiobookshelf.read_logins(AUDIOBOOKSHELF_FILE)
-            raise feeds.FeedError(audiobookshelf.missing_login(url, abs_logins, abs_problem, AUDIOBOOKSHELF_FILE)) from e
-        if not isinstance(e, feeds.NoFeed):
+            raise source_utils.FeedError(audiobookshelf.missing_login(url, abs_logins, abs_problem, AUDIOBOOKSHELF_FILE)) from e
+        if not isinstance(e, source_utils.NoFeed):
             raise
         return "page", read_initial(SOURCE_BY_NAME["page"], url)  # no feed, so read the posts from the page
 
@@ -597,7 +597,7 @@ def read_source(url: str, prior: dict[str, Any] | None, force: bool) -> tuple[st
         return detect_source(url)
     try:
         return source, SOURCE_BY_NAME[source].read(url, prior, force)
-    except feeds.NoFeed:
+    except source_utils.NoFeed:
         if source not in ("feed", "youtube"):
             raise
         # The feed is gone, so read the page itself.
@@ -708,7 +708,7 @@ def load_older(url: str) -> None:
                 return
         try:
             result = fetch(feed_url)
-        except feeds.FeedError as e:
+        except source_utils.FeedError as e:
             failure = {"error": str(e)[:300], "time": time.time()}
             apply_change(url, lambda s: {**s, "older_error": failure} if s.get("feed_url") == feed_url else None)
             return
@@ -964,7 +964,7 @@ def full_refresh_subscription(url: str) -> None:
             return
         with lock:
             if daily_limit.get("paused"):
-                raise feeds.FeedError("subscriptions wait until you allow the change past the daily limit")
+                raise source_utils.FeedError("subscriptions wait until you allow the change past the daily limit")
         source, fresh = read_source(url, None, True)
         now = time.time()
         if run["batch"].cancelled:  # while it read the source: nothing has changed yet, so nothing does
@@ -982,7 +982,7 @@ def full_refresh_subscription(url: str) -> None:
             return {**fresh, "items": newest_first([*fresh["items"], *unlisted]), "fetched": now, "source": source}
 
         if not apply_change(url, rebuild):
-            raise feeds.FeedError("it would go past the daily limit on posts added or removed")
+            raise source_utils.FeedError("it would go past the daily limit on posts added or removed")
         with lock:
             s = subscriptions.get(url, {})
             keys = list(dict.fromkeys(
@@ -1126,7 +1126,7 @@ def upload_list(name: str, data: bytes) -> tuple[str | None, str | None]:
         return f"The file is too big: at most {linklists.MAX_BYTES // 1_000_000} MB.", None
     try:
         linklists.read(data.decode("utf-8-sig", errors="replace"), kept)  # check it before keeping it
-    except feeds.FeedError as e:
+    except source_utils.FeedError as e:
         return f"Couldn't read the file: {e}", None
     url = linklists.PREFIX + kept
     LISTS_DIR.mkdir(exist_ok=True)
@@ -2039,7 +2039,7 @@ class Handler(BaseHTTPRequestHandler):
                     audio_server, path, token, headers=headers, timeout=audiobookshelf.STREAM_TIMEOUT))
             except urllib.error.HTTPError as e:
                 return self._send(e.code, f"HTTP {e.code} from Audiobookshelf".encode(), "text/plain")
-            except (OSError, feeds.FeedError) as e:
+            except (OSError, source_utils.FeedError) as e:
                 return self._send(502, f"couldn't reach Audiobookshelf: {e}".encode(), "text/plain")
             with r:
                 self._stream(r, ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"))
@@ -2122,7 +2122,7 @@ class Handler(BaseHTTPRequestHandler):
                 server, path, token, headers=headers, timeout=jellyfin.STREAM_TIMEOUT))
         except urllib.error.HTTPError as e:
             self._send(e.code, f"HTTP {e.code} from Jellyfin".encode(), "text/plain")
-        except (OSError, feeds.FeedError) as e:
+        except (OSError, source_utils.FeedError) as e:
             self._send(502, f"couldn't reach Jellyfin: {e}".encode(), "text/plain")
         return None
 
@@ -2509,22 +2509,22 @@ def jellyfin_play_api(query: dict[str, Any]) -> tuple[dict[str, Any], int]:
     try:
         item = jellyfin.item_id(url)
         if item is None:
-            raise feeds.FeedError("Jellyfin URL has no item ID")
+            raise source_utils.FeedError("Jellyfin URL has no item ID")
         info = jellyfin.get(server, login, f"/Items/{quote(item)}/PlaybackInfo", {}, {"DeviceProfile": jellyfin.BROWSER})
         sources = info.get("MediaSources") or []
         if not sources:
-            raise feeds.FeedError("Jellyfin has nothing to play for this item")
+            raise source_utils.FeedError("Jellyfin has nothing to play for this item")
         source = sources[0]
         if source.get("SupportsDirectPlay"):
             stream_query = urlencode({"static": "true", "mediaSourceId": source["Id"], "playSessionId": info.get("PlaySessionId", "")})
             path, hls = f"/videos/{jellyfin.normal_id(item)}/stream?{stream_query}", False
         elif not source.get("TranscodingUrl"):
-            raise feeds.FeedError("Jellyfin can't convert this item for the browser")
+            raise source_utils.FeedError("Jellyfin can't convert this item for the browser")
         else:
             path, hls = jellyfin.without_token(source["TranscodingUrl"]), True
     except urllib.error.HTTPError as e:
         return {"error": f"HTTP {e.code} from Jellyfin"}, 400
-    except (OSError, ValueError, KeyError, feeds.FeedError) as e:
+    except (OSError, ValueError, KeyError, source_utils.FeedError) as e:
         return {"error": str(e)[:300]}, 400
     return {"src": f"/jellyfin/{relay_key(server)}{path}", "hls": hls}, 200
 
