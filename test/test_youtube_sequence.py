@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from subscription_sources import feeds, youtube
 import outbound
+import sequences
 import server
 
 
@@ -48,6 +49,21 @@ class PlaylistTests(unittest.TestCase):
             with patch.object(server, "viewed", {"b": 10}):
                 nxt, _ = server.sequence_state({"channel": []})
                 self.assertEqual(nxt, {"a": "Unrelated title"})
+
+    def test_channel_wide_playlist_is_excluded_from_sequences(self):
+        posts = [{"url": v, "youtube": v} for v in ("c", "b", "a")]
+        subscription = {
+            "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCabc",
+            "items": posts,
+            "youtube_playlists": [
+                {"id": "all", "videos": ["b", "a", "extra", "c"]},
+                {"id": "series", "videos": ["a", "b"]},
+            ],
+        }
+        self.assertEqual([g["id"] for g in sequences.groups(subscription)], ["series", None])
+        self.assertEqual(sequences.of_post(subscription, "c"), [])
+        subscription["feed_url"] = "https://www.youtube.com/feeds/videos.xml?playlist_id=all"
+        self.assertEqual([g["id"] for g in sequences.groups(subscription)], ["all", "series"])
 
     def test_existing_channels_are_backfilled(self):
         entry = {"older_loaded": 1, "feed_url": 'https://www.youtube.com/feeds/videos.xml?channel_id=UCabc'}
@@ -225,9 +241,10 @@ class PlaylistIntegrationTests(server_tests.FeedCacheTests):
         import ranking
         first = dict(self.post, youtube='a', title='First', url='https://www.youtube.com/watch?v=a', video_metadata_checked=1)
         second = dict(self.post, youtube='b', title='Second', url='https://www.youtube.com/watch?v=b', video_metadata_checked=1)
+        unrelated = dict(first, youtube='c', title='Unrelated', url='https://www.youtube.com/watch?v=c')
         self.post = first
         entry = server.subscriptions[self.url]
-        entry.update(feed_url='https://www.youtube.com/feeds/videos.xml?channel_id=UCabc', items=[second, first])
+        entry.update(feed_url='https://www.youtube.com/feeds/videos.xml?channel_id=UCabc', items=[second, first, unrelated])
         # Populate the ranking cache before import; importing must invalidate it.
         before = server.feed('score')
         self.assertFalse(any(p.get('sequence_first') for p in before['items']))

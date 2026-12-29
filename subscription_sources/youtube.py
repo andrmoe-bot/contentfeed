@@ -78,14 +78,24 @@ YT_DATA = re.compile(r"var ytInitialData = (\{.*?\});</script>", re.S)
 YT_VERSION = re.compile(r'"INNERTUBE_CLIENT_VERSION":"([^"]+)"')
 
 
-def youtube_playlist_id(feed_url: str) -> str | None:
-    """The playlist holding everything a YouTube feed covers: a channel's uploads ("UU..."), or the playlist."""
+def _feed_query(feed_url: str) -> dict[str, list[str]]:
     p = urlparse(feed_url)
     if p.netloc.lower().removeprefix("www.") != "youtube.com" or p.path != "/feeds/videos.xml":
-        return None
-    q = parse_qs(p.query)
-    if "channel_id" in q and q["channel_id"][0].startswith("UC"):
-        return "UU" + q["channel_id"][0][2:]
+        return {}
+    return parse_qs(p.query)
+
+
+def youtube_channel_id(feed_url: str) -> str | None:
+    channel = _feed_query(feed_url).get("channel_id", [""])[0]
+    return channel if channel.startswith("UC") else None
+
+
+def youtube_playlist_id(feed_url: str) -> str | None:
+    """The playlist holding everything a YouTube feed covers: a channel's uploads ("UU..."), or the playlist."""
+    channel = youtube_channel_id(feed_url)
+    if channel:
+        return "UU" + channel[2:]
+    q = _feed_query(feed_url)
     return q.get("playlist_id", [None])[0]
 
 
@@ -148,7 +158,7 @@ def channel_playlists(feed_url: str) -> list[dict[str, Any]]:
     playlist = youtube_playlist_id(feed_url)
     if not playlist:
         return []
-    channel = parse_qs(urlparse(feed_url).query).get("channel_id", [None])[0]
+    channel = youtube_channel_id(feed_url)
 
     def browse(url: str, parse: Callable[[Any], tuple[list[_Entry], str | None]]) -> list[_Entry]:
         try:

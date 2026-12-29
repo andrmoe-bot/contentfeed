@@ -8,6 +8,7 @@ YouTube videos in no playlist, and posts marked no_sequence such as NRK TV's new
 from typing import Any, TypedDict
 
 import ranking
+from subscription_sources.youtube import youtube_channel_id
 
 PLAYLIST_URL = "https://www.youtube.com/playlist?list="
 
@@ -49,9 +50,13 @@ def groups(subscription: dict[str, Any]) -> list[SequenceGroup]:
     items: list[dict[str, Any]] = subscription.get("items", [])
     out: list[SequenceGroup] = []
     by_video = {p["youtube"]: p for p in items if p.get("youtube")}
+    channel_videos = set(by_video) if youtube_channel_id(subscription.get("feed_url") or "") else set()
     assigned: set[str] = set()
     for playlist in subscription.get("youtube_playlists", []):
-        ordered = [by_video[v] for v in playlist["videos"] if v in by_video]
+        videos = playlist["videos"]
+        if channel_videos and channel_videos.issubset(videos):
+            continue
+        ordered = [by_video[v] for v in videos if v in by_video]
         if ordered:
             out.append(_chained("playlist", playlist["id"], playlist.get("title") or f"YouTube playlist · {playlist['id']}",
                                 PLAYLIST_URL + playlist["id"], list(reversed(ordered))))
