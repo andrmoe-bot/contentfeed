@@ -409,7 +409,14 @@ def refresh(url: str) -> None:
     item: dict[str, Any] = {"url": url, "domain": urlparse(url).netloc.removeprefix("www."), "fetched": time.time(), "length_version": 1}
     if hbomax.is_episode_page(url):
         item["length_version"] = 2
-    pages.fetch_post_metadata(url, item, hbomax.read_episode_runtime)
+    # NB item URLs get their details through the National Library API.
+    if nb.item_id(url):
+        try:
+            item.update(nb.details(url), icon=nb.ICON)
+        except Exception as e:
+            item["error"] = str(e)[:200]
+    else:
+        pages.fetch_page_metadata(url, item, hbomax.read_episode_runtime)
     item["title"] = (item.get("title") or url)[:300]
     item["description"] = (item.get("description") or "")[:500]
     with lock:

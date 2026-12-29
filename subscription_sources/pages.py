@@ -38,7 +38,6 @@ import feeds
 from content_length import mp3_minutes, mp4_minutes, page_minutes
 from feeds import MAX_FEED_BYTES, FeedError, MetaParser, html_to_text, is_audio_url, local, open_url, parse_date
 
-from . import nb
 from .source import Source, saved_urls
 
 MP4_FILE = re.compile(r"\.(mp4|m4v|mov)$", re.I)
@@ -187,20 +186,6 @@ def fetch_page_metadata(
         item["error"] = str(e)[:200]
         if isinstance(e, urllib.error.HTTPError) and e.code in GONE_STATUSES:
             item["gone"] = True  # the page says it's no longer there, not merely that it failed
-
-def fetch_post_metadata(
-    url: str, item: dict[str, Any], read_video_page: VideoPageReader | None = None,
-) -> None:
-    """Read metadata for a single post URL."""
-    # NB item URLs get their details through the National Library API.
-    if nb.item_id(url):
-        try:
-            item.update(nb.details(url), icon=nb.ICON)
-        except Exception as e:
-            item["error"] = str(e)[:200]
-    else:
-        fetch_page_metadata(url, item, read_video_page)
-
 
 MIN_POSTS = 2
 MAX_POSTS = 200  # read from the page; some list a whole series at once, oldest first
