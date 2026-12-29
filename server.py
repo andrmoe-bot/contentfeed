@@ -1526,6 +1526,7 @@ RANKED_KEPT = 20
 class CachedRanking:
     built: float  # unix time
     ranked: ranking.RankedItems
+    scored: list[dict[str, Any]]
     change: float | None  # the next mode change it was marked for; see ranking_for
     state_version: int
     waiting: list[dict[str, Any]]  # the posts left out until they have their details; see ranking_for
@@ -1660,46 +1661,40 @@ def build_items(subs: list[str]) -> list[dict[str, Any]]:
     return items
 
 
-def ranking_for(ranker: str, terms: dict[str, Any], subs: list[str], search: str, post_url: str | None,
-                change: float | None, now: float, complete_only: bool = False) -> tuple[ranking.RankedItems, list[dict[str, Any]]]:
-    """The ranked feed and the posts left out of it, from the cache when it's recent and was marked for
-    the same next mode change, which changes with time alone. With
-    complete_only, as for the main feed, posts missing their length, exact date or type are left out (see
-    missing_details); they enter once fetching them saves the details, which rebuilds the ranking."""
+def ranking_for(ranker: str, terms: dict[str, Any], subs: list[str],
+                change: float | None, now: float) -> CachedRanking:
+    """Score all posts together, then rank the complete posts for the main feed."""
     with lock:
-        # Folders are part of it: moving or renaming one can leave the subscriptions as they were.
-        key = (ranker, json.dumps(terms, sort_keys=True),
-               json.dumps([subs, read_folders()[1], search, post_url, complete_only]))
+        key = (ranker, json.dumps(terms, sort_keys=True), json.dumps([subs, read_folders()[1]]))
         hit = ranked_cache.get(key)
         if hit and now - hit.built < RANKED_TTL and hit.change == change and hit.state_version == state_version:
-            return hit.ranked, hit.waiting
+            return hit
         version = state_version
         items = build_items(subs)
-    waiting = [p for p in items if missing_details(p)] if complete_only else []
-    if waiting:
-        left_out = {id(p) for p in waiting}
-        items = [p for p in items if id(p) not in left_out]
-    if post_url is None and search.strip():
-        items = [p for p in items if matches_search(p, search)]
     if change is not None:
-        # Leave the open post page and the most recently viewed item unmarked, so reloading doesn't push them down.
-        watching = max((it for it in items if it.get("last_viewed")), key=lambda it: it["last_viewed"], default=None)
+        # Exempt the most recently opened post wherever it appears, so reloading it doesn't push it down.
+        watching = max((it for it in items if it["last_viewed"] is not None),
+                       key=lambda it: it["last_viewed"], default=None)
         for it in items:
-            if it is watching or it["url"] == post_url:
+            if it is watching:
                 continue
             minutes = it.get("estimated_minutes")
             # Tasks aren't watched. Unknown lengths are treated as fitting, and any overrun rounds up.
             over = math.ceil((now + minutes * 60 - change) / 60) if not it.get("calendar_kind") and ranking.valid_minutes(minutes) else 0
             it["past_mode_change"] = over if over > 0 else None
-    ranked = ranking.rank(ranker, items, now, terms, lazy=True)
+    scored = ranking.score_items(ranker, items, now, terms)
+    waiting = [p for p in scored if missing_details(p)]
+    waiting_urls = {p["url"] for p in waiting}
+    ranked = ranking.order_scored(ranker, [p for p in scored if p["url"] not in waiting_urls], now, terms)
+    result = CachedRanking(now, ranked, scored, change, version, waiting)
     with lock:
         for k in [k for k, c in ranked_cache.items() if now - c.built >= RANKED_TTL or c.state_version != state_version]:
             del ranked_cache[k]
         if len(ranked_cache) >= RANKED_KEPT:
             ranked_cache.pop(next(iter(ranked_cache)))
         if version == state_version:
-            ranked_cache[key] = CachedRanking(now, ranked, change, version, waiting)
-    return ranked, waiting
+            ranked_cache[key] = result
+    return result
 
 
 def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict[str, Any] | None = None, *, enrich: bool = False,
@@ -1746,31 +1741,43 @@ def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict[str, Any] | None
                 unreachable.append({"url": url, "title": s.get("title") or url, "fetched": s.get("fetched")})
     context = {"mode": mode, "calendars_unreachable": unreachable, "paused": paused}
     main = post_url is None and subscription_url is None
-    ranked, waiting = ranking_for(ranker, terms, subs, search, post_url, mode["until"], now, complete_only=main)
-    # Posts left out of the main feed are fetched on every request, not only on page load, so they
-    # enter it as soon as they can; enrich_posts skips those already queued.
+    scores = ranking_for(ranker, terms, all_subs, mode["until"], now)
+    if post_url is not None:
+        return {**post_details(scores.scored, post_url, limit, terms, scores.built, enrich=enrich, search=search),
+                "ranker": ranker, **context}
+    waiting = scores.waiting if main else []
+    # Posts left out of the main feed are fetched on every request, not only on page load.
     if waiting:
         enrich_posts(waiting)
-    if post_url is not None:
-        return {**post_details(ranked.source, post_url, ranker, limit, terms, now, enrich=enrich, search=search), **context}
-    # The post limit applies to the main feed, not to a subscription's page, where you browse its posts.
-    post_limit = terms["post_limit"] if subscription_url is None and terms["post_limit"] < ranking.LIMIT else None
-    if subscription_url is None and mode["name"] is None:
+    post_limit = terms["post_limit"] if main and terms["post_limit"] < ranking.LIMIT else None
+    if main and mode["name"] is None:
         post_limit = 0
     if post_limit is not None:
         limit = min(limit, post_limit)
-    visible = ranked.read(limit)
-    next_up = (sorted((p for p in ranked.source if p.get("next_after")), key=ranking.order, reverse=True)
-               if subscription_url is not None else [])
+    next_up = []
+    incomplete = []
+    if subscription_url is not None:
+        with lock:
+            urls = {p["url"] for p in subscriptions.get(subscription_url, {}).get("items", [])}
+        scoped = sorted((p for p in scores.scored if p["url"] in urls and matches_search(p, search)),
+                        key=ranking.order, reverse=True)
+        visible, total = scoped[:limit], len(scoped)
+        next_up = [p for p in scoped if p.get("next_after")]
+        incomplete = [p for p in scoped if missing_details(p)]
+    else:
+        ranked = scores.ranked
+        if search.strip():
+            ranked = ranking.order_scored(ranker, [p for p in ranked.source if matches_search(p, search)],
+                                          scores.built, terms)
+        visible, total = ranked.read(limit), ranked.total
     if enrich:
         enrich_posts([*next_up, *visible])
-    result = {"items": ranking.explain_similarities(visible, ranked.source, terms, now),
-              "total": ranked.total, "post_limit": post_limit, "pending": pending_count(), "ranker": ranker,
+    result = {"items": ranking.explain_similarities(visible, scores.scored, terms, scores.built),
+              "total": total, "post_limit": post_limit, "pending": pending_count(), "ranker": ranker,
               "waiting": len(waiting), **context}
     if subscription_url is not None:
-        result["next_up"] = ranking.explain_similarities(next_up, ranked.source, terms, now)
-        incomplete = sorted((p for p in ranked.source if missing_details(p)), key=ranking.order, reverse=True)
-        result["incomplete"] = ranking.explain_similarities(incomplete, ranked.source, terms, now)
+        result["next_up"] = ranking.explain_similarities(next_up, scores.scored, terms, scores.built)
+        result["incomplete"] = ranking.explain_similarities(incomplete, scores.scored, terms, scores.built)
     return result
 
 
@@ -1784,7 +1791,7 @@ def matches_search(post: dict[str, Any], search: str) -> bool:
     return all(word in text for word in search.casefold().split())
 
 
-def post_details(source: list[dict[str, Any]], url: str, ranker: str, limit: int, terms: dict[str, Any],
+def post_details(source: list[dict[str, Any]], url: str, limit: int, terms: dict[str, Any],
                  now: float, *, enrich: bool = False, search: str = "") -> dict[str, Any]:
     """Related feeds use base scores: their order is sequence order or similarity, not feed spreading."""
     by_url = {p["url"]: p for p in source}
@@ -1793,11 +1800,7 @@ def post_details(source: list[dict[str, Any]], url: str, ranker: str, limit: int
         return {"error": "Post not found"}
 
     def cards(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        scored = []
-        for p in posts:
-            reasons: list[ranking.Reason] = [{"label": label, "points": value} for label, value in ranking.RANKERS[ranker](p, now, terms)]
-            scored.append({**p, "reasons": reasons, "score": ranking.points(sum(r["points"] for r in reasons))})
-        return ranking.explain_similarities(scored, source, terms, now)
+        return ranking.explain_similarities(posts, source, terms, now)
 
     sequence_feeds: list[dict[str, Any]] = []
     with lock:
@@ -1823,7 +1826,7 @@ def post_details(source: list[dict[str, Any]], url: str, ranker: str, limit: int
     if enrich:
         enrich_posts([item, *(p for group in sequence_feeds for p in group["items"]), *similar])
     return {"item": item, "sequences": sequence_feeds, "similar": {"items": similar, "total": len(matches)},
-            "pending": pending_count(), "ranker": ranker}
+            "pending": pending_count()}
 
 
 # Playing Jellyfin videos in the feed: the browser asks the feed server, which relays from Jellyfin with its

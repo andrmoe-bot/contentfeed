@@ -2,6 +2,7 @@ import contextlib
 import copy
 import json
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.parse
@@ -47,7 +48,7 @@ class PostPageTests(unittest.TestCase):
     def urls(self, items):
         return [p['url'] for p in items]
 
-    def test_subscription_feed_is_scoped_before_ranking_and_limiting(self):
+    def test_subscription_feed_is_scoped_before_limiting(self):
         other = 'https://other.example/feed'
         server.FEEDS_FILE.write_text(self.sub + '\n' + other)
         server.subscriptions[other] = {'title': 'Other', 'items': [dict(self.posts[0], url='https://other.example/post')]}
@@ -58,6 +59,32 @@ class PostPageTests(unittest.TestCase):
         full = server.feed('score', 300, subscription_url=self.sub)
         self.assertEqual(set(self.urls(full['items'])), set(self.urls(self.posts)))
         self.assertEqual(server.viewed, {})
+
+    def test_scores_share_recent_history_across_pages_and_search(self):
+        self.add_unrelated_post()
+        other = 'https://other.example/feed'
+        opened = dict(self.posts[0], url='https://other.example/post', title='Recently opened')
+        server.FEEDS_FILE.write_text(f'[Science]\n{self.sub}\n{other}\n')
+        server.subscriptions[other] = {'title': 'Other', 'items': [opened]}
+        server.viewed[opened['url']] = time.time()
+        terms = dict(ranking.TERMS, sequence_penalty=0, similar_penalty=-40,
+                     similar_folder_percent=25, above_similarity_penalty=0)
+
+        main = next(p for p in server.feed('score', terms=terms)['items'] if p['url'] == self.url)
+        self.assertEqual(main['score'], -10)
+        self.assertEqual([m['url'] for m in main['recent_matches']], [opened['url']])
+        page = self.page(terms=terms)
+        subscription = server.feed('score', terms=terms, subscription_url=self.sub)
+        search = server.feed('score', terms=terms, search='Part 2')
+        for card in (page['item'], next(p for p in page['sequences'][0]['items'] if p['url'] == self.url),
+                     next(p for p in subscription['items'] if p['url'] == self.url), search['items'][0]):
+            self.assertEqual(card['score'], main['score'])
+            self.assertEqual(card['reasons'], main['reasons'])
+
+        terms['above_similarity_penalty'] = -10
+        main = next(p for p in server.feed('score', terms=terms)['items'] if p['url'] == self.url)
+        self.assertLess(main['score'], -10)
+        self.assertEqual(self.page(terms=terms)['item']['score'], -10)
 
     def test_subscription_feed_missing_and_empty(self):
         self.assertEqual(server.feed('score', 300, subscription_url='missing'),
