@@ -20,7 +20,7 @@ feed first saw it.
 """
 
 import json
-from collections.abc import Set
+from collections.abc import Callable, Set
 from typing import Any
 
 from outbound import Response
@@ -51,7 +51,13 @@ MAX_POST_PAGE_BYTES = 1_000_000
 GONE_STATUSES = (404, 410)
 
 
-def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
+# A provider can read the HTML and supply the runtime for a video page it recognizes.
+VideoPageReader = Callable[[str, Response, str], tuple[str, float | None] | None]
+
+
+def fetch_page_metadata(
+    url: str, item: dict[str, Any], read_video_page: VideoPageReader | None = None,
+) -> None:
     try:
         # Request just the header of a URL that points to an audio file.
         headers = {"Range": f"bytes=0-{AUDIO_HEAD_BYTES - 1}"} if feeds.is_audio_url(url) else None
@@ -66,7 +72,11 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
             elif "html" in ctype:
                 charset = resp.headers.get_content_charset() or "utf-8"
                 parser = feeds.MetaParser()
-                html = resp.read(MAX_POST_PAGE_BYTES).decode(charset, errors="replace")
+                video_page = read_video_page(url, resp, charset) if read_video_page is not None else None
+                if video_page is None:
+                    html, runtime = resp.read(MAX_POST_PAGE_BYTES).decode(charset, errors="replace"), None
+                else:
+                    html, runtime = video_page
                 parser.feed(html)
                 m = parser.meta
                 # A page with a video file but no length for it, such as stortinget.no's archive, gives
@@ -114,8 +124,10 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
                         if urlparse(candidate).scheme in ("http", "https"):
                             audio_file = candidate
                             break
-                item["estimated_minutes"] = page_minutes(
-                    parser, video=video or bool(video_file) or bool(audio_file))
+                item["estimated_minutes"] = runtime
+                if video_page is None:
+                    item["estimated_minutes"] = page_minutes(
+                        parser, video=video or bool(video_file) or bool(audio_file))
                 # If the file's length can't be read either, the length stays empty rather than the time to
                 # read the page's text, which for a page that is mostly a player would rank it first.
                 if video_file and not item["estimated_minutes"]:
@@ -164,7 +176,7 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
                 img = m.get("og:image") or m.get("og:image:url") or m.get("twitter:image")
                 if img and "image" not in item:
                     item["image"] = urljoin(final_url, img)
-                if parser.video and not parser.video.startswith("blob:"):
+                if video_page is not None or (parser.video and not parser.video.startswith("blob:")):
                     item["media"] = "video"
                 item["site"] = m.get("og:site_name") or ""
                 if published := meta_date(parser):  # for a subscription's post whose source has none
@@ -176,7 +188,9 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
         if isinstance(e, urllib.error.HTTPError) and e.code in GONE_STATUSES:
             item["gone"] = True  # the page says it's no longer there, not merely that it failed
 
-def fetch_post_metadata(url: str, item: dict[str, Any]) -> None:
+def fetch_post_metadata(
+    url: str, item: dict[str, Any], read_video_page: VideoPageReader | None = None,
+) -> None:
     """Read metadata for a single post URL."""
     # NB item URLs get their details through the National Library API.
     if nb.item_id(url):
@@ -185,7 +199,7 @@ def fetch_post_metadata(url: str, item: dict[str, Any]) -> None:
         except Exception as e:
             item["error"] = str(e)[:200]
     else:
-        fetch_page_metadata(url, item)
+        fetch_page_metadata(url, item, read_video_page)
 
 
 MIN_POSTS = 2

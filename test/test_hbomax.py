@@ -78,16 +78,22 @@ class HboMaxTests(unittest.TestCase):
         self.assertEqual(parsed["seasons"][0]["seasonNumber"], 1)
         self.assertEqual(posts[1]["sequence_url"], "https://www.hbomax.com/show/e6e7bad9-d48d-4434-b334-7c651ffc4bdf/s1")
 
-    def test_page_refresh_ignores_hbomax_episode_runtime(self):
+    def test_episode_page_supplies_runtime_to_subscription_post(self):
         _, posts = hbomax.catalog(page(), URL)
-        url = posts[0]["url"]
-        data = {"props": {"pageProps": {"contentDetails": {"runtime": "54m"}}}}
-        body = ('<script id="__NEXT_DATA__">' + json.dumps(data) + "</script>").encode()
-        response = Response(body, "text/html; charset=utf-8", url)
-        with patch.object(server.feeds, "open_url", return_value=response):
-            metadata = fetch_post_metadata(url)
-        self.assertIsNone(metadata["estimated_minutes"])
-        self.assertIsNone(metadata["media"])
+        post = posts[0]
+        url = post["url"]
+        for runtime, expected in (("54m", 54), ("1h 4m", 64), (None, None)):
+            with self.subTest(runtime=runtime):
+                data = {"props": {"pageProps": {"contentDetails": {"runtime": runtime}}}}
+                body = ("<p>Episode description</p>" + "<!--" + " " * 1_000_000 + "-->"
+                        + '<script id="__NEXT_DATA__">' + json.dumps(data) + "</script>").encode()
+                response = Response(body, "text/html; charset=utf-8", url)
+                with patch.object(server.feeds, "open_url", return_value=response):
+                    metadata = fetch_post_metadata(url)
+                with patch.dict(server.cache, {url: metadata}):
+                    result = server.sub_post({"source": "hbomax"}, post)
+                self.assertEqual(result["estimated_minutes"], expected)
+                self.assertEqual(result["media"], "video")
 
     def test_subscription_source_recognizes_hbomax(self):
         with patch.object(server.hbomax, "fetch", return_value={"items": []}) as fetch:

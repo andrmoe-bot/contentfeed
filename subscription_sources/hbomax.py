@@ -15,6 +15,7 @@ from urllib.parse import urljoin, urlparse
 
 from content_length import duration_minutes
 from feeds import MAX_WATCH_PAGE_BYTES, FeedError, open_url
+from outbound import Response
 from .source import Source
 
 SITE = "https://www.hbomax.com"
@@ -69,6 +70,35 @@ class PageData(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self.in_data:
             self.parts.append(data)
+
+
+def is_episode_page(url: str) -> bool:
+    if not show_id(url):
+        return False
+    match = PAGE_ID.match(urlparse(url).path)
+    return bool(match and re.match(r"s[0-9]+/e[0-9]+(?:[-/]|$)", match.string[match.end():], re.I))
+
+
+def episode_minutes(html: str) -> float | None:
+    parser = PageData()
+    parser.feed(html)
+    details = (parser.data or {}).get("props", {}).get("pageProps", {}).get("contentDetails") or {}
+    runtime = details.get("runtime")
+    if not isinstance(runtime, str):
+        return None
+    match = re.fullmatch(r"(?:(\d+)\s*h\s*)?(?:(\d+)\s*m(?:in)?)?", runtime.strip(), re.I)
+    if match and any(match.groups()):
+        hours, minutes = (int(part or 0) for part in match.groups())
+        return float(hours * 60 + minutes) or None
+    return duration_minutes(runtime) if runtime.startswith("PT") else None
+
+
+def read_episode_runtime(url: str, response: Response, charset: str) -> tuple[str, float | None] | None:
+    """Read runtime from episode HTML, including when the URL redirects to an episode."""
+    if not (is_episode_page(url) or is_episode_page(response.geturl())):
+        return None
+    html = response.read(MAX_WATCH_PAGE_BYTES).decode(charset, errors="replace")
+    return html, episode_minutes(html)
 
 
 def catalog(body: bytes, url: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
