@@ -38,7 +38,7 @@ import feeds
 from content_length import mp3_minutes, mp4_minutes, page_minutes
 from feeds import MAX_FEED_BYTES, FeedError, MetaParser, html_to_text, is_audio_url, local, open_url, parse_date
 
-from . import hbomax, nb, youtube
+from . import nb
 from .source import Source, saved_urls
 
 MP4_FILE = re.compile(r"\.(mp4|m4v|mov)$", re.I)
@@ -52,10 +52,6 @@ GONE_STATUSES = (404, 410)
 
 
 def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
-    # The video ID and thumbnail are available even if the watch page fails to load.
-    video_id = feeds.youtube_id(url)
-    if video_id:
-        item.update(youtube=video_id, image=youtube.video_thumbnail(video_id))
     try:
         # Request just the header of a URL that points to an audio file.
         headers = {"Range": f"bytes=0-{AUDIO_HEAD_BYTES - 1}"} if feeds.is_audio_url(url) else None
@@ -70,33 +66,23 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
             elif "html" in ctype:
                 charset = resp.headers.get_content_charset() or "utf-8"
                 parser = feeds.MetaParser()
-                episode_page = hbomax.is_episode_page(url) or hbomax.is_episode_page(final_url)
-                if video_id:
-                    # Read a YouTube watch page and extract its runtime from the player data.
-                    html = resp.read(feeds.MAX_WATCH_PAGE_BYTES).decode(charset, errors="replace")
-                    minutes = youtube.youtube_minutes(html)
-                elif episode_page:
-                    html = resp.read(feeds.MAX_WATCH_PAGE_BYTES).decode(charset, errors="replace")
-                    minutes = hbomax.episode_minutes(html)
-                else:
-                    html, minutes = resp.read(MAX_POST_PAGE_BYTES).decode(charset, errors="replace"), None
+                html = resp.read(MAX_POST_PAGE_BYTES).decode(charset, errors="replace")
                 parser.feed(html)
                 m = parser.meta
                 # A page with a video file but no length for it, such as stortinget.no's archive, gives
                 # the file's own length, not the time to read the page's text.
                 video_file = None
-                if not video_id:
-                    # Open Graph video metadata can point to an embedded player. Only accept an MP4 file there.
-                    if parser.video and not parser.video.startswith("blob:"):
-                        candidate = urljoin(final_url, parser.video)
-                    else:
-                        candidate = urljoin(final_url, m.get("og:video:secure_url") or m.get("og:video:url") or m.get("og:video") or "")
-                        if not MP4_FILE.search(urlparse(candidate).path):
-                            candidate = ""
-                    if urlparse(candidate).scheme in ("http", "https"):
-                        video_file = candidate
+                # Open Graph video metadata can point to an embedded player. Only accept an MP4 file there.
+                if parser.video and not parser.video.startswith("blob:"):
+                    candidate = urljoin(final_url, parser.video)
+                else:
+                    candidate = urljoin(final_url, m.get("og:video:secure_url") or m.get("og:video:url") or m.get("og:video") or "")
+                    if not MP4_FILE.search(urlparse(candidate).path):
+                        candidate = ""
+                if urlparse(candidate).scheme in ("http", "https"):
+                    video_file = candidate
                 # On NRK TV, the player determines the runtime.
-                video = bool(video_id) or urlparse(url).netloc.removeprefix("www.") == "tv.nrk.no"
+                video = urlparse(url).netloc.removeprefix("www.") == "tv.nrk.no"
                 # A podcast episode's page, the only place left to find its audio once it has dropped off
                 # its feed, gives the audio's length too, never the time to read its show notes.
                 audio_file = None
@@ -128,10 +114,8 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
                         if urlparse(candidate).scheme in ("http", "https"):
                             audio_file = candidate
                             break
-                item["estimated_minutes"] = minutes
-                if not episode_page and minutes is None:
-                    item["estimated_minutes"] = page_minutes(
-                        parser, video=video or bool(video_file) or bool(audio_file))
+                item["estimated_minutes"] = page_minutes(
+                    parser, video=video or bool(video_file) or bool(audio_file))
                 # If the file's length can't be read either, the length stays empty rather than the time to
                 # read the page's text, which for a page that is mostly a player would rank it first.
                 if video_file and not item["estimated_minutes"]:
@@ -180,7 +164,7 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
                 img = m.get("og:image") or m.get("og:image:url") or m.get("twitter:image")
                 if img and "image" not in item:
                     item["image"] = urljoin(final_url, img)
-                if episode_page or (parser.video and not parser.video.startswith("blob:")):
+                if parser.video and not parser.video.startswith("blob:"):
                     item["media"] = "video"
                 item["site"] = m.get("og:site_name") or ""
                 if published := meta_date(parser):  # for a subscription's post whose source has none

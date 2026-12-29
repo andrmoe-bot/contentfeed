@@ -383,7 +383,7 @@ class LengthEnrichmentTests(ServerCase):
         self.assertEqual(post["estimated_minutes"], 15)
         self.assertEqual(post["published"], self.post["published"])
 
-    def test_metadata_fetch_reads_youtube_player_runtime(self):
+    def test_page_refresh_ignores_youtube_player_runtime(self):
         import io
         from email.message import Message
         response = io.BytesIO(b'<html><script>{"lengthSeconds":"720"}</script></html>')
@@ -392,8 +392,8 @@ class LengthEnrichmentTests(ServerCase):
         response.geturl = lambda: 'https://www.youtube.com/watch?v=abcdefghijk'
         with patch.object(server.feeds, "open_url", return_value=response):
             result = fetch_post_metadata(response.geturl())
-        self.assertEqual(result['estimated_minutes'], 12)
-        self.assertEqual(result['length_version'], 1)
+        self.assertIsNone(result['estimated_minutes'])
+        self.assertNotIn('youtube', result)
 
     def test_video_update_gets_date_and_runtime_for_every_copy(self):
         self.post.update(youtube='abc', date_approx=True)
