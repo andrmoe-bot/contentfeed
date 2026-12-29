@@ -31,6 +31,12 @@ andrmoe-bot/feat/…" in the history.
 Never push to `origin` directly and never force-push; the bot account cannot write to
 upstream, and PRs are reviewed there.
 
+## Single-use functions
+
+Avoid extracting a function for a single production call site when additional call
+sites are unlikely. When inlining a helper, keep its explanatory comments
+with the code and add a comment if the helper's name was the only clue to its purpose.
+
 ## Outbound HTTP
 
 Route every outbound HTTP request made by the app through its shared rate limiter. Use
