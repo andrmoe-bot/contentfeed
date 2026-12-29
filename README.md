@@ -32,8 +32,9 @@ Each card's **Post & related** link opens `/post?url=…`, showing the same card
 a feed for every known sequence it belongs to, and a feed of similar posts. Opening this page
 does not mark the post viewed; opening its source or playing it does.
 
-Sequences use imported YouTube playlist order, Jellyfin/NRK episode order within each season, or the existing
-numbered-title detection. Overlapping playlists each get their own feed. Similar posts come
+Sequences use imported YouTube playlist order or explicit episode or chapter order from the source.
+Overlapping sequences each get their own feed unless one contains all the parts of a smaller one.
+Similar posts come
 from the same subscription and use your current similarity settings, with the strongest
 matches first and the selected post excluded. **Show more related posts** expands the feeds.
 Cards here show scores before the main feed's adjustments for similarity to posts above them.
@@ -187,9 +188,10 @@ with its post count, latest post, last check, how many of its posts are missing 
 of the main feed; see Ranking) and any errors. Clicking a subscription opens its page
 (`/subscription?url=...`), with its stats, a view of every "next up" post in it (or choose the Next up view),
 a "Missing details" section listing the posts without a length or exact date, and all its posts. Its Sequences view
-lists its sequences (its books, seasons, playlists, or posts with numbered titles; see Ranking) in order, each with
+lists its books, seasons and playlists in order, each with
 a picture (its first part's: a book's cover, an episode's or a video's thumbnail), how many parts it has, how many you've opened, its length and its next up part; a sequence's name opens it in order
-on its first part's page, and ↗ opens its own page at the source. From there you can subscribe, move a
+on its first part's page, and ↗ opens its own page at the source. The Excluded sequences view lists
+sequences that contain all the parts of a smaller sequence and shows which sequences each contains. From the subscription page you can move a
 subscription to another folder, check a feed now and unsubscribe. Every change is written straight to `feeds.txt`, keeping
 your comments in it. Unsubscribing also forgets which of its posts you opened or tagged (unless a post is
 also in another subscription), so subscribing again starts afresh. Removing a
@@ -537,21 +539,13 @@ and YouTube titles are never used to infer one. Playlist membership is saved wit
 and imported once, with its name; failures retry automatically. Playlists imported before their names were
 saved are imported again once.
 
-For other feeds, a post follows another from the same subscription when their titles have the same numbers, except
-one that's 1 higher: "Making a CPU, part 2: the ALU" follows "Making a CPU, part 1", and "S01E05"
-follows "S01E04". Only the numbers are compared, not the words, and only between posts at most 10
-apart in the subscription; numbers of 1000 or more, such as years, don't count. Posts that follow
-each other make a sequence, whose first part is the one that follows nothing. So "part 3" is held back
-until you've opened part 1 or 2, and after you open part 2, part 3 is next up. Jellyfin episodes
-and NRK TV episodes are in sequences by episode order instead, one sequence per season, and NRK TV's news and other dated programs have no sequences. Because words aren't compared, unrelated posts are
-sometimes taken for a sequence, such as "Q&A #2" after "Chapter 1"; the card says which post it
-thinks starts the sequence.
+Shows use episode order within each season, and books use chapter order. Post titles do not define
+sequences. A sequence that contains all the parts of a smaller sequence in the same subscription is
+listed under **Excluded sequences** and does not affect ranking or Next up. Sequences with identical
+membership remain eligible.
 
-A card names each sequence its post is in at the bottom, next to its subscription: a YouTube playlist by its
-name, a Jellyfin season such as "Show · Season 2", an NRK TV season such as "Sesong 2" (the show is the subscription), a book such as "#2 · Book", or posts with numbered titles
-by their first part. A sequence with a page of its own (the playlist on YouTube, the season in Jellyfin or on
-NRK TV, the book in Audiobookshelf) links there, marked ↗; one found from titles links to its first part's
-page here, which lists the sequence in order.
+A card names each sequence its post is in next to the subscription. The name links to the first part
+and ↗ opens the sequence at the source when a source page is available.
 
 How alike two items are, from 0 to 100%:
 

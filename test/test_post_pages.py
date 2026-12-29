@@ -32,7 +32,7 @@ class PostPageTests(unittest.TestCase):
         self.sub = 'https://example.com/feed'
         server.FEEDS_FILE.write_text(self.sub)
         self.posts = [dict(url=f'https://example.com/{i}', title=f'Part {i}',
-                           published=i * 86400, estimated_minutes=10, media=None) for i in (3, 2, 1)]
+                           published=i * 86400, estimated_minutes=10, media=None, sequence='example', episode=[i]) for i in (3, 2, 1)]
         server.subscriptions[self.sub] = {'title': 'Example', 'items': self.posts}
         self.url = self.posts[1]['url']
 
@@ -155,11 +155,11 @@ class PostPageTests(unittest.TestCase):
         server.ranked_cache.clear()
         self.assertEqual(next_up(), [s1[1]['url']])
 
-    def test_numbered_sequence_order_and_similarity(self):
+    def test_explicit_sequence_order_and_similarity(self):
         with patch.object(server.time, 'time', return_value=server.time.time()):
-            self.check_numbered_sequence_order_and_similarity()
+            self.check_explicit_sequence_order_and_similarity()
 
-    def check_numbered_sequence_order_and_similarity(self):
+    def check_explicit_sequence_order_and_similarity(self):
         page = self.page()
         self.assertEqual(page['item']['url'], self.url)
         self.assertEqual(self.urls(page['sequences'][0]['items']), self.urls(self.posts[::-1]))
@@ -172,10 +172,11 @@ class PostPageTests(unittest.TestCase):
 
     def test_overlapping_playlists_keep_imported_order(self):
         for p in self.posts:
+            p.pop("sequence")
             p['youtube'] = p['url'].rsplit('/', 1)[-1]
         server.subscriptions[self.sub]['youtube_playlists'] = [
             dict(id='PLone', videos=['2', '1', '3', 'missing']),
-            dict(id='PLtwo', videos=['3', '2']),
+            dict(id='PLtwo', videos=['3', '2', 'another-missing']),
         ]
         page = self.page()
         self.assertEqual(len(page['sequences']), 2)
@@ -194,6 +195,7 @@ class PostPageTests(unittest.TestCase):
 
     def test_nonsequence_youtube_posts_do_not_use_numbered_titles(self):
         for p in self.posts:
+            p.pop('sequence')
             p['youtube'] = p['url']
         self.assertEqual(self.page()['sequences'], [])
 

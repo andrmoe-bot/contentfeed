@@ -1896,40 +1896,36 @@ def check_calendar(url: str) -> None:
         state["checked"] = time.monotonic()
 
 
-def sequence_summary(sub_url: str) -> list[dict[str, Any]]:
-    """The subscription's sequences, for its Sequences view: each {"id", "title", "url", "first", "image", "posts",
-    "opened", "minutes", "next_up"}: its page, if it has one, its first part's url, a picture (its first part's,
-    or another part's if that has none), how many parts it has and
-    how many you've opened, their total length, and its next up part ({"url", "title"}) or None. Playlists
-    come first in YouTube's order, then seasons and books by their number, then sequences from titles, oldest first."""
+def sequence_summary(sub_url: str, *, excluded: bool = False) -> list[dict[str, Any]]:
+    """Summarize sequences for the subscription's Sequences and Excluded sequences views."""
     with lock:
         s = dict(subscriptions.get(sub_url, {}))
-        next_up, _ = sequence_state([sub_url])
+        next_up = {} if excluded else sequence_state([sub_url])[0]
         opened = {p["url"] for p in s.get("items", []) if p["url"] in viewed}
-    by_url = {p["url"]: p for p in s.get("items", [])}
-    playlist_order = {f"playlist:{pl['id']}": i for i, pl in enumerate(s.get("youtube_playlists", []))}
-    found: dict[str, dict[str, Any]] = {}
-    for url, entries in sequences.listing(s).items():
-        for entry in entries:
-            found.setdefault(entry["id"], {**entry, "parts": []})["parts"].append(by_url[url])
+    groups = [group for group in sequences.groups(s, excluded=excluded) if group["kind"] != "loose"]
 
-    def order(group: dict[str, Any]) -> tuple[int, list[float], float]:
-        first = by_url[group["first"]]
-        if group["id"] in playlist_order:
-            return 0, [playlist_order[group["id"]]], 0
-        if group["id"].startswith("sequence:"):
-            return 1, min(p.get("episode") or [0] for p in group["parts"]), first.get("published") or 0
-        return 2, [], first.get("published") or 0
+    def order(group: sequences.SequenceGroup) -> tuple[int, list[float], float]:
+        if group["kind"] == "playlist":
+            return 0, [], 0  # stable sort keeps YouTube's order
+        parts = group["posts"]
+        return 1, min(p.get("episode") or [0] for p in parts), parts[-1].get("published") or 0
 
+    feed_order = {p["url"]: i for i, p in enumerate(s.get("items", []))}
     out = []
-    for group in sorted(found.values(), key=order):
-        parts = group.pop("parts")
-        nxt = next((p for p in sorted(parts, key=lambda p: p.get("episode") or []) if p["url"] in next_up), None)
-        first = by_url[group["first"]]
+    for group in sorted(groups, key=order):
+        parts = group["posts"]
+        nxt = min((p for p in parts if p["url"] in next_up),
+                  key=lambda p: (p.get("episode") or [], feed_order[p["url"]]), default=None)
+        first = parts[-1] if parts else {}
         image = first.get("image") or next((p["image"] for p in parts if p.get("image")), None)
-        out.append({**group, "image": image, "posts": len(parts), "opened": sum(p["url"] in opened for p in parts),
-                    "minutes": sum(p.get("estimated_minutes") or 0 for p in parts),
-                    "next_up": {"url": nxt["url"], "title": nxt.get("title") or nxt["url"]} if nxt else None})
+        summary = {"id": f"{group['kind']}:{group['id']}", "title": group["title"], "url": group["url"],
+                   "first": first.get("url"), "image": image, "posts": len(parts),
+                   "opened": sum(p["url"] in opened for p in parts),
+                   "minutes": sum(p.get("estimated_minutes") or 0 for p in parts),
+                   "next_up": {"url": nxt["url"], "title": nxt.get("title") or nxt["url"]} if nxt else None}
+        if excluded:
+            summary["contained"] = group["contained"]
+        out.append(summary)
     return out
 
 
@@ -2069,6 +2065,7 @@ class Handler(BaseHTTPRequestHandler):
             result["subscription"] = next((s for s in subscription_status() if s["url"] == url), None)
             result["folders"] = read_folders()[0]
             result["sequences"] = sequence_summary(url)
+            result["excluded_sequences"] = sequence_summary(url, excluded=True)
             if query.get("view") == ["next-up"]:
                 result["items"] = result.get("next_up", [])
                 result["total"] = len(result["items"])

@@ -95,11 +95,11 @@ class SequenceStateTests(unittest.TestCase):
     def test_unassigned_videos_use_publication_order_for_next_up(self):
         self.assertEqual(self.state([], viewed={'c': 1})[0], {'b': 'c'})
 
-    def test_non_youtube_title_detection_still_works(self):
+    def test_numbered_titles_do_not_create_sequence_penalties(self):
         posts = [{'url': v, 'title': 'Part ' + str(i)} for i, v in enumerate(('a', 'b'), 1)]
         with patch.object(server, 'subscriptions', {'feed': {'items': posts}}), \
              patch.object(server, 'viewed', {}):
-            self.assertEqual(server.sequence_state({'feed': []})[1], {'b': 'Part 1'})
+            self.assertEqual(server.sequence_state({'feed': []})[1], {})
 
 
 class ImportLifecycleTests(unittest.TestCase):

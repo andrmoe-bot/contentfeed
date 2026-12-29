@@ -515,17 +515,6 @@ def similar_to_recent(items: list[dict[str, Any]], now: float, terms: dict[str, 
         it["similar"] = best
 
 
-# Sequence: a post follows another from the same subscription when their titles have the same numbers
-# except one, which is 1 higher, such as "Making a CPU, part 2" after "Making a CPU, part 1", or
-# "S01E05" after "S01E04". Only the numbers are compared, not the words around them, and only between
-# posts at most SEQUENCE_NEAR apart in the subscription. Numbers of 1000 or more, such as years, don't count.
-SEQUENCE_NEAR = 10
-
-
-def title_numbers(title: str) -> tuple[int, ...]:
-    return tuple(n for n in map(int, re.findall(r"\d+", title)) if n < 1000)
-
-
 def media_type(item: dict[str, Any]) -> str | None:
     """"video" for YouTube, Jellyfin, NRK TV and pages with a video file, "audio" for podcast episodes and
     other audio files, otherwise "article". A recording with no
