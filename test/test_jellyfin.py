@@ -7,9 +7,18 @@ import server
 from .support import run_startup, temporary_data_dir
 
 
+def jellyfin_post(address, item):
+    reader = jellyfin.JellyfinSource({"JELLYFIN_FILE": server.JELLYFIN_FILE})
+    with patch.object(jellyfin, "read_logins", return_value=({address: {"username": "reader"}}, None)), \
+            patch.object(jellyfin, "request", return_value={}), \
+            patch.object(jellyfin, "get", return_value={"Items": [item]}), \
+            patch.object(jellyfin.outbound, "urlopen", side_effect=OSError):
+        return reader.read(address, None, True)["items"][0]
+
+
 class JellyfinPublishedTests(unittest.TestCase):
     def published(self, **fields):
-        return jellyfin.post("http://jf.example", {"Id": "a" * 32, "Type": "Movie", "Name": "M", **fields})["published"]
+        return jellyfin_post("http://jf.example", {"Id": "a" * 32, "Type": "Movie", "Name": "M", **fields})["published"]
 
     def test_release_date_comes_before_date_added(self):
         self.assertEqual(self.published(PremiereDate="1999-03-31T00:00:00.0000000Z",
@@ -37,7 +46,7 @@ class JellyfinImageRelayTests(unittest.TestCase):
             "ImageTags": {"Primary": "image-tag"},
         }
 
-        post = jellyfin.post(server_url, item)
+        post = jellyfin_post(server_url, item)
 
         key = hashlib.sha256(server_url.encode()).hexdigest()[:12]
         self.assertEqual(post["image"], f"/jellyfin/{key}/images/{item_id}")
@@ -90,7 +99,7 @@ class JellyfinImageRelayTests(unittest.TestCase):
 
 class JellyfinSeasonTests(unittest.TestCase):
     def episode(self, season, number, **extra):
-        return jellyfin.post("http://jf.example", {
+        return jellyfin_post("http://jf.example", {
             "Id": f"{season}{number}".ljust(32, "0"), "Type": "Episode", "Name": f"E{number}", "SeriesId": "show",
             "SeriesName": "Show", "ParentIndexNumber": season, "IndexNumber": number, **extra})
 

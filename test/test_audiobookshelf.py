@@ -12,6 +12,22 @@ SERVER = "https://abs.example/audiobookshelf"
 KEY = abs_.relay_key(SERVER)
 
 
+def read_books(url):
+    reader = abs_.AudiobookshelfSource({"AUDIOBOOKSHELF_FILE": server.AUDIOBOOKSHELF_FILE})
+    with patch.object(abs_, "read_logins", return_value=({abs_.server_of(url): {"token": "t"}}, None)):
+        return reader.read(url, None, True)
+
+
+def book_posts(server_url, book, series_id=None):
+    if series_id is None:
+        url = f"{server_url}/item/{book['id']}"
+        with patch.object(abs_, "get", return_value=book):
+            return read_books(url)["items"]
+    url = f"{server_url}/library/test/series/{series_id}"
+    with patch.object(abs_, "get", side_effect=[{"results": [{"id": book["id"]}]}, {"libraryItems": [book]}]):
+        return read_books(url)["items"]
+
+
 def book(ident, title, chapters=(), files=((1, 60.0),), sequence="1", **meta):
     return {
         "id": ident, "mediaType": "book", "addedAt": 1_700_000_000_000,
@@ -43,7 +59,7 @@ class ChapterPostTests(unittest.TestCase):
     def test_each_chapter_of_one_file_is_a_post_playing_its_part(self):
         b = book("b1", "First", [(0, 20, "Opening"), (20, 45, "Middle"), (45, 60, "Ending")], files=((7, 60.0),),
                  publishedYear="2011")
-        posts = abs_.posts(SERVER, b, "saga")
+        posts = book_posts(SERVER, b, "saga")
         self.assertEqual([p["title"] for p in posts], ["First · Opening", "First · Middle", "First · Ending"])
         self.assertEqual(posts[1]["audio"], f"/audiobookshelf/{KEY}/b1/7#t=20.000,45.000")
         self.assertEqual(posts[1]["url"], SERVER + "/item/b1#chapter=2")
@@ -56,12 +72,12 @@ class ChapterPostTests(unittest.TestCase):
 
     def test_chapters_across_files_play_from_the_file_they_start_in(self):
         b = book("b2", "Second", [(0, 25, "One"), (25, 50, "Two")], files=((3, 30.0), (4, 30.0)))
-        one, two = abs_.posts(SERVER, b)
+        one, two = book_posts(SERVER, b)
         self.assertEqual(one["audio"], f"/audiobookshelf/{KEY}/b2/3#t=0.000,25.000")
         self.assertEqual(two["audio"], f"/audiobookshelf/{KEY}/b2/3#t=25.000,30.000")  # stops at the file's end
 
     def test_a_book_without_chapters_has_a_post_per_file(self):
-        posts = abs_.posts(SERVER, book("b3", "Third", files=((5, 30.0), (6, 40.0))))
+        posts = book_posts(SERVER, book("b3", "Third", files=((5, 30.0), (6, 40.0))))
         self.assertEqual([p["title"] for p in posts], ["Third · Part 1", "Third · Part 2"])
         self.assertEqual(posts[1]["audio"], f"/audiobookshelf/{KEY}/b3/6#t=0.000,40.000")
         self.assertEqual(posts[1]["published"], 1_700_000_000)  # when it was added, with no date known
@@ -69,12 +85,12 @@ class ChapterPostTests(unittest.TestCase):
     def test_a_book_without_a_cover_has_no_picture(self):
         b = book("b4", "Fourth")
         b["media"]["coverPath"] = None
-        self.assertIsNone(abs_.posts(SERVER, b)[0]["image"])
+        self.assertIsNone(book_posts(SERVER, b)[0]["image"])
 
     def test_each_book_is_a_sequence_and_books_go_in_sequence_order(self):
         first = book("b1", "First", [(0, 10, "A"), (10, 20, "B")], sequence="1")
         second = book("b2", "Second", [(0, 10, "A"), (10, 20, "B")], sequence="1.5")
-        items = abs_.posts(SERVER, second, "saga") + abs_.posts(SERVER, first, "saga")
+        items = book_posts(SERVER, second, "saga") + book_posts(SERVER, first, "saga")
         groups = sequences.groups({"title": "Saga", "items": items})
         self.assertEqual(sorted(g["title"] for g in groups), ["#1 · First", "#1.5 · Second"])
         b1 = next(g for g in groups if g["id"] == "b1")
@@ -84,7 +100,7 @@ class ChapterPostTests(unittest.TestCase):
 
 class PublishedTests(unittest.TestCase):
     def date(self, **meta):
-        post = abs_.posts(SERVER, book("b", "Old", **meta))[0]
+        post = book_posts(SERVER, book("b", "Old", **meta))[0]
         return post["published"], post.get("date_approx", False)
 
     def test_dates_and_years_of_our_era(self):
@@ -116,7 +132,7 @@ class PublishedTests(unittest.TestCase):
             self.assertEqual(self.date(publishedYear=value), (1_700_000_000, False), value)
 
     def test_an_approximate_year_marks_the_posts_date_as_approximate(self):
-        old, new = (abs_.posts(SERVER, book("b", "Old", publishedYear=year))[0] for year in ("c. 375 BC", "1867"))
+        old, new = (book_posts(SERVER, book("b", "Old", publishedYear=year))[0] for year in ("c. 375 BC", "1867"))
         self.assertTrue(old["date_approx"])
         self.assertNotIn("date_approx", new)
         self.assertFalse(server.missing_details(old))  # nothing could make an ancient book's date exact
@@ -138,7 +154,7 @@ class FetchTests(unittest.TestCase):
             return {"libraryItems": [book("b1", "First", [(0, 60, "All")]), book("b2", "Second", sequence="2")]}
 
         with patch.object(abs_, "get", get):
-            result = abs_.fetch("https://abs.example/library/lib/series/saga", {"token": "t"})
+            result = read_books("https://abs.example/library/lib/series/saga")
         self.assertEqual(calls[0][0], "/api/libraries/lib/items?filter=series.c2FnYQ%3D%3D&sort=sequence&limit=500")
         self.assertEqual(calls[1], ("/api/items/batch/get", {"libraryItemIds": ["b1", "b2"]}))
         self.assertEqual(result["title"], "Saga")
@@ -157,7 +173,7 @@ class RelayTests(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(temporary_data_dir())
-        posts = abs_.posts(SERVER, book("b1", "First", [(0, 60, "All")], files=((7, 60.0),)))
+        posts = book_posts(SERVER, book("b1", "First", [(0, 60, "All")], files=((7, 60.0),)))
         patches = [patch.object(server, "subscriptions", {"sub": {"items": posts}}),
                    patch.object(server.audiobookshelf, "read_logins", return_value=({SERVER: {"token": "t"}}, None))]
         for p in patches:

@@ -5,7 +5,7 @@ from fractions import Fraction
 from unittest.mock import patch
 
 import ranking
-from .support import match_percent, compare_match
+from .support import apply_recent_matches, match_percent, compare_match
 
 
 NOW = 2_000_000
@@ -155,7 +155,7 @@ class SimilarityTests(unittest.TestCase):
                          similar_age_weight=publish, similar_length_weight=length)
                 expected, actual = copy.deepcopy(items), copy.deepcopy(items)
                 brute_force(expected, w)
-                ranking.similar_to_recent(actual, NOW, w)
+                apply_recent_matches(actual, NOW, w)
                 self.assertEqual(actual, expected)
 
     def test_linear_decay_and_cutoff(self):
@@ -163,20 +163,20 @@ class SimilarityTests(unittest.TestCase):
         for age, expected in [(0, -40), (6, -30), (12, -20), (23, -1.67), (24, 0), (25, 0)]:
             with self.subTest(age=age):
                 it = item("self", age=age)
-                ranking.similar_to_recent([it], NOW, w)
+                apply_recent_matches([it], NOW, w)
                 self.assertEqual(sum(p for _, p in ranking.score(it, NOW, w)), expected)
 
     def test_recent_weaker_similarity_can_win(self):
         candidate = item("candidate", "a", date=NOW - 15 * 86400)
         old = item("old", "a", age=23, date=NOW - 15 * 86400)
         fresh = item("fresh", "a", age=0, date=NOW - 30 * 86400)
-        ranking.similar_to_recent([candidate, old, fresh], NOW, TERMS_ON)
+        apply_recent_matches([candidate, old, fresh], NOW, TERMS_ON)
         self.assertEqual(candidate["similar"]["title"], "fresh")
         self.assertEqual(candidate["similar"]["strength"], 75)
 
     def test_self_wins_ties(self):
         first, second = item("first", "a", 0), item("second", "a", 0)
-        ranking.similar_to_recent([first, second], NOW, TERMS_ON)
+        apply_recent_matches([first, second], NOW, TERMS_ON)
         self.assertEqual(first["similar"]["why"], "itself")
         self.assertEqual(second["similar"]["why"], "itself")
 
@@ -191,7 +191,7 @@ class SimilarityTests(unittest.TestCase):
             calls += 1
             return original(metric, *args)
         with patch.object(ranking.SimilarityMetric, "percent", counted):
-            ranking.similar_to_recent(items, NOW, TERMS_ON)
+            apply_recent_matches(items, NOW, TERMS_ON)
         self.assertEqual(calls, 19_900)  # 20,000 same-sub candidates, including 100 self matches
 
 
@@ -321,7 +321,7 @@ class NormalizedSimilarityTests(unittest.TestCase):
         candidate = dict(item('candidate', 'feed', date=NOW - 15 * 86400), estimated_minutes=10)
         near = dict(item('near', 'feed', age=0, date=NOW - 15 * 86400), estimated_minutes=100)
         far = dict(item('far', 'feed', age=6, date=NOW - 30 * 86400), estimated_minutes=10)
-        ranking.similar_to_recent([candidate, near, far], NOW, self.terms())
+        apply_recent_matches([candidate, near, far], NOW, self.terms())
         self.assertEqual(candidate['similar']['title'], 'far')
         self.assertEqual(candidate['similar']['percent'], 75)
         self.assertEqual(candidate['similar']['strength'], 56.25)

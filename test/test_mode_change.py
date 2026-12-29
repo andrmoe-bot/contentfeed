@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import ranking
 import server
-from .support import run_startup, mock_page_jobs, temporary_data_dir
+from .support import subscription_feed, run_startup, mock_page_jobs, temporary_data_dir
 from .test_ranking import NOW, item
 
 # These tests use a 30-minute lead time (the default is 0).
@@ -24,10 +24,9 @@ class ModeChangeTermTests(unittest.TestCase):
             ranking.check_terms(dict(ranking.DEFAULT_TERMS, event_lead_minutes=-1))
 
     def minutes_past(self, post, stop):
-        with patch.object(server, "build_items", return_value=[dict(post)]), \
-                patch.object(server, "read_folders", return_value=([], {})), patch.object(server, "ranked_cache", {}):
-            ranked, _ = server.ranking_for("score", LEAD_30, [], "", None, stop, NOW)
-        return ranked.source[0].get("past_mode_change")
+        result = subscription_feed({"items": [dict(post, published=post["date"])]},
+                                   now=NOW, until=stop, terms=LEAD_30)
+        return result["items"][0].get("past_mode_change")
 
     def test_minutes_past_by_estimated_length(self):
         post = dict(item("post", "feed"), estimated_minutes=45)

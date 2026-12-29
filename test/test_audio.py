@@ -139,16 +139,22 @@ class AudioFileLengthTests(unittest.TestCase):
         self.assertEqual(result["audio"], response.geturl())
 
     def test_a_length_cut_short_in_the_list(self):
-        card = pages.audio_card("https://archive.example/a.mp3", [
-            {"text": ["Download"], "row": {"cells": ["1942/12/24", "Washington, DC - Christmas Eve message (7 m"]}}], "")
-        self.assertEqual(card["estimated_minutes"], 7)
+        url = "https://archive.example/recordings"
+        html = """<table><tr><td>1942/12/24</td><td>Washington, DC - Christmas Eve message (7 m</td>
+        <td><a href="/a.mp3">Download</a></td></tr>
+        <tr><td><a href="/b.mp3">Another recording</a></td></tr>
+        <tr><td><a href="/c.mp3">A third recording</a></td></tr></table>"""
+        with mock.patch.object(pages, "open_url", return_value=FakeResponse(url, html)):
+            result = pages.PageSource({}).read(url, None, True)
+        self.assertEqual(result["items"][0]["estimated_minutes"], 7)
 
 
 class AudioPageTests(unittest.TestCase):
     def fetch(self, html=ARCHIVE, known=frozenset()):
         url = "https://archive.example/recordings"
         with mock.patch.object(pages, "open_url", side_effect=lambda u, accept: FakeResponse(url, html)) as opened:
-            result = pages.fetch(url, known)
+            prior = {"items": [{"url": address} for address in known]}
+            result = pages.PageSource({}).read(url, prior, False)
         return result, opened
 
     def test_audio_files_listed_on_a_page_are_its_posts(self):
@@ -176,20 +182,14 @@ class AudioPageTests(unittest.TestCase):
 
     def test_posts_under_the_page_win_over_a_few_audio_files(self):
         html = ARCHIVE.replace("<table>", '<a href="/recordings/one">One</a> <a href="/recordings/two">Two</a><table>')
-        found = pages.post_links(self.links(html), "https://archive.example/recordings")
-        self.assertEqual(list(found), ["https://archive.example/recordings/one", "https://archive.example/recordings/two"])
+        found, _ = self.fetch(html)
+        self.assertEqual([it["url"] for it in found["items"]], ["https://archive.example/recordings/one", "https://archive.example/recordings/two"])
 
     def test_a_folder_of_pages_wins_over_fewer_audio_files(self):
         posts = "".join(f'<a href="/post/{i}">Post {i}</a>' for i in range(5))
-        found = pages.post_links(self.links(posts + ARCHIVE), "https://archive.example/recordings")
-        self.assertEqual(len(found), 5)
-        self.assertTrue(all("/post/" in u for u in found))
-
-    @staticmethod
-    def links(html):
-        parser = pages.Links()
-        parser.feed(html)
-        return parser.links
+        found, _ = self.fetch(posts + ARCHIVE)
+        self.assertEqual(len(found["items"]), 5)
+        self.assertTrue(all("/post/" in it["url"] for it in found["items"]))
 
 
 class VideoPagePostTests(unittest.TestCase):

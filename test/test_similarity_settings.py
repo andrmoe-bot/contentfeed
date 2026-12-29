@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import ranking
 import server
-from .support import mock_page_jobs, temporary_data_dir
+from .support import run_startup, mock_page_jobs, temporary_data_dir
 
 
 def normal(settings=None):
@@ -43,11 +43,11 @@ class SimilaritySettingsTests(unittest.TestCase):
         terms = dict(ranking.DEFAULT_TERMS)
         del terms['similar_base_percent']
         self.path.write_text(json.dumps({'terms': terms}))
-        server.load_settings()
+        run_startup(read_settings=True)
         self.assertEqual(normal()['similar_base_percent'], 50)
         for base in [0, 12.5, 50, 100]:
             self.assertIsNone(server.settings_api({'terms': dict(normal(), similar_base_percent=base)})[0]['error'])
-            server.load_settings()
+            run_startup(read_settings=True)
             self.assertEqual(normal()['similar_base_percent'], base)
 
     def test_relative_weights_round_trip_including_zero_and_fractional_values(self):
@@ -57,7 +57,7 @@ class SimilaritySettingsTests(unittest.TestCase):
                                similar_length_weight=length)
                 self.assertIsNone(server.settings_api({'terms': terms})[0]['error'])
                 self.assertEqual(normal(json.loads(self.path.read_text())), terms)
-                server.load_settings()
+                run_startup(read_settings=True)
                 self.assertEqual(normal(server.settings()), terms)
 
     def test_older_settings_keep_new_defaults_and_existing_preferences(self):
@@ -67,7 +67,7 @@ class SimilaritySettingsTests(unittest.TestCase):
         terms['similar_title_weight'] = 2  # settings that no longer exist are dropped
         terms['similar_days'] = 30
         self.path.write_text(json.dumps({'terms': terms}))
-        server.load_settings()
+        run_startup(read_settings=True)
         self.assertEqual(normal()['similar_hours'], 7)
         self.assertEqual(normal()['similar_penalty'], 60)
         self.assertEqual(normal()['similar_age_weight'], 1)
@@ -80,7 +80,7 @@ class SimilaritySettingsTests(unittest.TestCase):
             "version": 6,
             "modes": [{"name": "Normal", "terms": {"series_penalty": -12, "similar_series_percent": 84}}],
         }))
-        server.load_settings()
+        run_startup(read_settings=True)
         terms = normal()
         self.assertEqual((terms["sequence_penalty"], terms["similar_sequence_percent"]), (-12, 84))
         self.assertIsNone(server.settings_api({'terms': terms, 'mode': 'Normal'})[0]['error'])
@@ -206,12 +206,12 @@ class SimilaritySettingsTests(unittest.TestCase):
             terms = dict(ranking.DEFAULT_TERMS, repeat_per_post=amount)
             del terms['above_similarity_penalty']
             self.path.write_text(json.dumps({'terms': terms}))
-            server.load_settings()
+            run_startup(read_settings=True)
             self.assertEqual(normal()['above_similarity_penalty'], amount)
             self.assertNotIn('repeat_per_post', normal(server.settings()))
 
     def test_explicit_new_penalty_wins_over_legacy_amount(self):
         terms = dict(ranking.DEFAULT_TERMS, repeat_per_post=100, above_similarity_penalty=3)
         self.path.write_text(json.dumps({'terms': terms}))
-        server.load_settings()
+        run_startup(read_settings=True)
         self.assertEqual(normal()['above_similarity_penalty'], 3)

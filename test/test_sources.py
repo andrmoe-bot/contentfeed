@@ -35,7 +35,7 @@ class SourceTableTests(unittest.TestCase):
         pages = [BytesIO(json.dumps({"page": {"totalPages": 2, "totalElements": 2},
                                     "_embedded": {"items": [hit]}}).encode()) for hit in reversed(hits)]
         with patch.object(server.nb, "open_url", side_effect=pages) as opened:
-            source, result = server.detect_source(url)
+            source, result = server.read_source(url, None, False)
         self.assertEqual(source, "nb")
         self.assertEqual(result["title"], "Salten")
         self.assertEqual([item["url"] for item in result["items"]], ["https://www.nb.no/items/issue"])
@@ -77,7 +77,7 @@ class SourceTableTests(unittest.TestCase):
                 body = json.dumps({"page": {"totalPages": 1, "totalElements": 1},
                                    "_embedded": {"items": [issue]}}).encode()
                 with patch.object(server.nb, "open_url", return_value=BytesIO(body)) as opened:
-                    source, result = server.detect_source(url)
+                    source, result = server.read_source(url, None, False)
                 params = parse_qs(urlparse(opened.call_args.args[0]).query)
                 self.assertEqual(source, "nb")
                 self.assertEqual(result["items"][0]["media"], media)
@@ -101,7 +101,7 @@ class SourceTableTests(unittest.TestCase):
             (channel_feed, channel_feed),
         ):
             with self.subTest(url=url), patch.object(server.feeds, "fetch", return_value={"feed_url": feed_url}) as fetch:
-                self.assertEqual(server.detect_source(url), ("youtube", {"feed_url": feed_url}))
+                self.assertEqual(server.read_source(url, None, False), ("youtube", {"feed_url": feed_url}))
                 fetch.assert_called_once_with(feed_url)
 
         handle = "https://www.youtube.com/@channel"
@@ -109,7 +109,7 @@ class SourceTableTests(unittest.TestCase):
         page.geturl = lambda: handle
         with patch.object(server.feeds, "open_url", return_value=page), \
                 patch.object(server.feeds, "fetch", return_value={"feed_url": channel_feed}) as fetch:
-            self.assertEqual(server.detect_source(handle), ("youtube", {"feed_url": channel_feed}))
+            self.assertEqual(server.read_source(handle, None, False), ("youtube", {"feed_url": channel_feed}))
             fetch.assert_called_once_with(channel_feed)
 
     def test_existing_youtube_feed_keeps_its_url_and_validators(self):

@@ -57,7 +57,7 @@ class HboMaxTests(unittest.TestCase):
             with self.subTest(route=route):
                 self.assertEqual(hbomax.content_route(url), route)
                 with self.assertRaisesRegex(hbomax.FeedError, "individual shows or movies"):
-                    hbomax.fetch(url)
+                    hbomax.HBOMaxSource({}).read(url, None, True)
 
     def test_catalog_builds_episode_posts_in_order_and_skips_unreleased(self):
         show, posts = hbomax.catalog(page(), URL)
@@ -120,7 +120,7 @@ class HboMaxTests(unittest.TestCase):
         }}}}}
         body = ("<script id='__NEXT_DATA__' type='application/json'>" + json.dumps(payload) + "</script>").encode()
         with patch.object(hbomax, "read_page", return_value=(MOVIE_URL, body)):
-            feed = hbomax.fetch(MOVIE_URL)
+            feed = hbomax.HBOMaxSource({}).read(MOVIE_URL, None, True)
         self.assertEqual(feed["title"], "Example Film")
         self.assertEqual(len(feed["items"]), 1)
         self.assertEqual(feed["items"][0]["title"], "Example Film")

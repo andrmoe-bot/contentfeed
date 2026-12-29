@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import ranking
 import server
-from .support import mock_post_metadata, refresh_status, fetch_post_metadata, REAL_SUBMIT, mock_page_jobs, temporary_data_dir
+from .support import run_startup, mock_post_metadata, refresh_status, fetch_post_metadata, REAL_SUBMIT, mock_page_jobs, temporary_data_dir
 
 
 class ServerCase(unittest.TestCase):
@@ -160,7 +160,7 @@ class FeedCacheTests(ServerCase):
         server.FEEDS_FILE.write_text(old_url + " home\n")
         server.subscriptions.clear()
         server.subscriptions[old_url] = {"title": "Work", "items": []}
-        self.assertEqual(server.migrate_caldav_url_credentials(), 1)
+        run_startup()
         logins, problem = server.caldav.read_logins(server.CALDAV_FILE)
         self.assertIsNone(problem)
         self.assertEqual(logins[clean_url], {"username": "reader", "password": "p@ss"})
@@ -225,14 +225,14 @@ class FeedCacheTests(ServerCase):
         (data / "viewed.json").write_text('{"a": 2, "b": 3}')
         (data / "skipped.json").write_text('{"b": 4}')
         (data / "colors.json").write_text('{"a": "green"}')
-        server.load_state()
+        run_startup(read_state=True)
         self.assertEqual(server.load_json(server.STATE_FILE), {"version": 1, "items": {
             "a": {"viewed": 2, "color": "green"}, "b": {"viewed": 3, "color": "white"}}})
         self.assertFalse((data / "viewed.json").exists())
         self.assertTrue((data / "viewed.json.bak").exists())
         for values in (server.viewed, server.colors):
             values.clear()
-        server.load_state()  # now from state.json
+        run_startup(read_state=True)  # now from state.json
         self.assertEqual((server.viewed, server.colors),
                          ({"a": 2, "b": 3}, {"a": "green", "b": "white"}))
 
@@ -241,7 +241,7 @@ class FeedCacheTests(ServerCase):
         server.save_json(server.STATE_FILE, {"version": 1, "items": {
             "skipped": {"skipped": 5}, "reopened": {"viewed": 6, "skipped": 5},
             "red": {"skipped": 5, "color": "red"}, "opened": {"viewed": 1}}})
-        server.load_state()
+        run_startup(read_state=True)
         self.assertEqual(server.colors, {"skipped": "white", "red": "red"})
         self.assertEqual(server.viewed, {"reopened": 6, "opened": 1})
         saved = server.load_json(server.STATE_FILE)["items"]
@@ -265,7 +265,7 @@ class FeedCacheTests(ServerCase):
         for green, expected in ((0, 1), (25, 25)):
             with self.subTest(green=green):
                 server.save_json(server.SETTINGS_FILE, {"version": 1, "terms": dict(old, green_bonus_points=green)})
-                server.load_settings()
+                run_startup(read_settings=True)
                 self.assertEqual((server.mode_terms("Normal")["green_points"], server.mode_terms("Normal")["white_points"], server.mode_terms("Normal")["red_points"]),
                                  (expected, -5, -100))
 
@@ -273,7 +273,7 @@ class FeedCacheTests(ServerCase):
         self.assertIsNone(server.settings_api({'terms': dict(ranking.DEFAULT_TERMS, task_bonus=5)})[0]['error'])
         saved = server.load_json(server.SETTINGS_FILE)
         self.assertEqual(saved["version"], server.SETTINGS_VERSION)
-        server.load_settings()  # task_bonus is the fixed term here, not the old deadline ramp
+        run_startup(read_settings=True)  # task_bonus is the fixed term here, not the old deadline ramp
         self.assertEqual((server.mode_terms("Normal")["task_bonus"], server.mode_terms("Normal")["task_deadline_bonus"]), (5, 20))
         limits = server.settings()["limits"]
         self.assertEqual(limits["seen_bonus"], {"min": -ranking.LIMIT, "max": ranking.LIMIT, "integer": False})
@@ -281,19 +281,19 @@ class FeedCacheTests(ServerCase):
 
     def test_saved_settings_ignore_removed_tag_similarity(self):
         server.save_json(server.SETTINGS_FILE, {"terms": dict(ranking.DEFAULT_TERMS, tag_similarity=99)})
-        server.load_settings()
+        run_startup(read_settings=True)
         self.assertEqual(server.mode_terms("Normal"), ranking.DEFAULT_TERMS)
 
     def test_settings_saved_under_the_old_weights_key_still_load(self):
         server.save_json(server.SETTINGS_FILE, {"weights": dict(ranking.DEFAULT_TERMS, seen_bonus=-50)})
-        server.load_settings()
+        run_startup(read_settings=True)
         self.assertEqual(server.mode_terms("Normal")["seen_bonus"], -50)
 
     def test_old_calendar_urgency_values_migrate_to_renamed_settings(self):
         old = {key: value for key, value in ranking.DEFAULT_TERMS.items() if key != "task_deadline_bonus"}
         old.update(task_bonus=60, event_urgency_bonus=80)  # the removed event ramp is dropped
         server.save_json(server.SETTINGS_FILE, {"terms": old})
-        server.load_settings()
+        run_startup(read_settings=True)
         self.assertEqual(server.mode_terms("Normal")["task_deadline_bonus"], 60)
         self.assertEqual(server.mode_terms("Normal")["task_bonus"], 0)
         self.assertNotIn("event_urgency_bonus", server.mode_terms("Normal"))
@@ -689,7 +689,7 @@ class DailyLimitTests(ServerCase):
 
     def test_what_you_allowed_one_subscription_isnt_anothers(self):
         self.refresh({"title": "Example", "items": self.posts(1, 2, 3, 4)})
-        server.unsubscribe(self.url)  # instead of letting it through
+        server.POST_APIS["/api/subscriptions/remove"]({"url": self.url})[0]["ok"]  # instead of letting it through
         self.assertEqual(server.paused_now()["subscriptions"], [])
         self.assertTrue(server.allow_paused_api({})[0]['ok'])
         self.assertEqual(server.daily_limit["allowance"], {})

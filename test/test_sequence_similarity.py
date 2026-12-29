@@ -5,7 +5,7 @@ import random
 import unittest
 
 import ranking
-from .support import match_percent, compare_match
+from .support import subscription_feed, apply_recent_matches, match_percent, compare_match
 import sequences
 from .test_above_similarity import reference_similarity, greedy_reference
 from .test_ranking import item, brute_force, NOW
@@ -76,7 +76,7 @@ class SequenceSimilarityTests(unittest.TestCase):
                 self.assertEqual(ranking.rank('score', posts, NOW, terms), greedy_reference(posts, terms))
                 expected, actual = copy.deepcopy(posts), copy.deepcopy(posts)
                 brute_force(expected, terms)
-                ranking.similar_to_recent(actual, NOW, terms)
+                apply_recent_matches(actual, NOW, terms)
                 self.assertEqual(actual, expected)
 
 
@@ -87,7 +87,7 @@ class MembershipTests(unittest.TestCase):
                   ('a', 'CPU part 1')]]
         found = sequences.memberships({'items': posts})
         self.assertEqual(found, {})
-        self.assertEqual(sequences.of_post({'items': posts}, 'c'), [])
+        self.assertEqual(subscription_feed({'items': posts}, post_url='c')['sequences'], [])
 
     def test_playlists_and_episodes(self):
         sub = {'items': [{'url': 'v1', 'youtube': 'y1'}, {'url': 'v2', 'youtube': 'y2'}, {'url': 'v3', 'youtube': 'y3'}],
