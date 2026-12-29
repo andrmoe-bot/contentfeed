@@ -6,7 +6,7 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 
 from feeds import MAX_FEED_BYTES, FeedError, MetaParser, html_to_text, is_audio_url, open_url
 
-from .pages import Links, audio_card
+from .page_listings import Links, audio_card
 from .source import Source, saved_urls
 
 
@@ -46,7 +46,7 @@ class FDRSource(Source):
             "title": title or "Utterances of FDR",
             "site": final_url,
             "icon": urljoin(final_url, meta.icon or "/favicon.ico"),
-            "items": [{"youtube": None, **audio_card(address, links, final_url)}
+            "items": [{"youtube": None, **audio_card(address, links)}
                       for address, links in recordings.items() if address not in known],
             "fetched": time.time(),
             "feed_url": final_url,
