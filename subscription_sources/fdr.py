@@ -5,10 +5,8 @@ from typing import Any
 from urllib.parse import urldefrag, urljoin, urlsplit
 
 from source_utils import (
-    MAX_FEED_BYTES, FeedError, Links, MetaParser, audio_card, html_to_text, is_audio_url, open_url,
+    MAX_FEED_BYTES, FeedError, Links, MetaParser, Source, audio_card, html_to_text, is_audio_url, open_url, saved_urls,
 )
-
-from .source import Source, saved_urls
 
 
 class FDRSource(Source):

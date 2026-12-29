@@ -6,7 +6,8 @@ linking to it, so discover() also tries the usual addresses, such as /feed and /
 feed at all are read by pages.py instead.
 """
 
-from collections.abc import Callable
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Mapping
 from typing import Any
 import re
 import time
@@ -16,6 +17,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import parse_qs, urljoin, urlparse
 import outbound
 
@@ -29,6 +31,38 @@ MAX_WATCH_PAGE_BYTES = 4_000_000
 FEED_TYPES = ("application/rss+xml", "application/atom+xml", "application/feed+xml", "application/rdf+xml")
 # Where feeds usually are when a page doesn't link to one, tried under the page and then the site
 USUAL_FEEDS = ("feed", "rss.xml", "feed.xml", "index.xml", "atom.xml", "rss")
+
+
+class Source(ABC):
+    """A kind of subscription: how to read its posts, and how to tell a subscription is one."""
+
+    name: str
+    # Whether posts have their own pages to read details from (see server.refresh).
+    pages: bool = True
+
+    def __init__(self, data_files: Mapping[str, Path]) -> None:
+        self.data_files = data_files
+
+    @abstractmethod
+    def read(self, url: str, prior: dict[str, Any] | None, force: bool) -> dict[str, Any] | None:
+        """Read the subscription’s posts, or return None if unchanged.
+
+        Prior is the saved subscription, or None to read from scratch. Force requests a read
+        even when the subscription was read recently.
+        """
+
+    def claims(self, url: str) -> bool:
+        """Whether a new subscription is this kind by its address or its server's login."""
+        return False
+
+    def saved_as(self, old: dict[str, Any]) -> bool:
+        """Whether a subscription saved before sources were recorded is this kind."""
+        return False
+
+
+def saved_urls(prior: dict[str, Any] | None) -> set[str]:
+    """The addresses of the posts saved about a subscription."""
+    return {p["url"] for p in (prior or {}).get("items", [])}
 
 
 class FeedError(Exception):

@@ -35,11 +35,9 @@ from urllib.parse import urljoin, urlparse
 import source_utils
 from content_length import mp3_minutes, mp4_minutes, page_minutes
 from source_utils import (
-    GENERIC, MAX_FEED_BYTES, FeedError, Links, MetaParser, audio_card, html_to_text, is_audio_url,
-    local, open_url, parse_date, text_date,
+    GENERIC, MAX_FEED_BYTES, FeedError, Links, MetaParser, Source, audio_card, html_to_text, is_audio_url,
+    local, open_url, parse_date, text_date, saved_urls,
 )
-
-from .source import Source, saved_urls
 
 MP4_FILE = re.compile(r"\.(mp4|m4v|mov)$", re.I)
 MP3_FILE = re.compile(r"\.mp3(/[^/]*)?$", re.I)  # as source_utils.AUDIO_FILE, for files served with another type

@@ -15,9 +15,8 @@ from pathlib import Path
 from typing import Any, IO
 
 import outbound
-from source_utils import FeedError
+from source_utils import FeedError, Source
 from icalendar_parser import ICalendarError, calendar_result, parse_calendar_items
-from .source import Source
 
 USER_AGENT = outbound.USER_AGENT
 TIMEOUT = 10

@@ -19,8 +19,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from source_utils import FeedError, parse, youtube_id
-from .source import Source
+from source_utils import FeedError, parse, youtube_id, Source
 
 PREFIX = "list:"
 MAX_BYTES = 16_000_000

@@ -26,8 +26,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode, urlparse
 
 import outbound
-from source_utils import FETCH_TIMEOUT, FeedError
-from .source import Source
+from source_utils import FETCH_TIMEOUT, FeedError, Source
 
 MAX_BYTES = 50_000_000
 MAX_BOOKS = 500  # in a series

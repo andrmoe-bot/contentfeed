@@ -36,9 +36,9 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse, urlsplit
 import icalendar_parser
 import outbound
 import source_utils
+from source_utils import Source
 from subscription_sources import audiobookshelf, caldav, fdr, hbomax, jellyfin, linklists, nb, nrk, pages, youtube
 from subscription_sources.feeds import FeedSource
-from subscription_sources.source import Source
 
 import ranking
 import sequences

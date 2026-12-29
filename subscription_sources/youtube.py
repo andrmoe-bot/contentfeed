@@ -11,8 +11,8 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import source_utils
 import outbound
 from content_length import duration_minutes
+from source_utils import Source
 
-from .source import Source
 
 YOUTUBE_HOST = "www.youtube.com"
 FEED_URL = f"https://{YOUTUBE_HOST}/feeds/videos.xml"

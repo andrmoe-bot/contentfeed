@@ -3,8 +3,8 @@
 from typing import Any
 
 import source_utils
+from source_utils import Source
 
-from .source import Source
 
 
 class FeedSource(Source):
