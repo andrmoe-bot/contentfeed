@@ -19,9 +19,8 @@ from datetime import datetime
 from typing import Any, NotRequired, TypedDict
 from urllib.parse import quote, urlparse
 
-from content_length import duration_minutes
 
-from source_utils import MAX_FEED_BYTES, FeedError, open_url, Source, saved_urls
+from source_utils import MAX_FEED_BYTES, FeedError, open_url, Source, saved_urls, duration_minutes
 
 API = "https://psapi.nrk.no"
 SITE = "https://tv.nrk.no"

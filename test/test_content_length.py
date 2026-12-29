@@ -3,11 +3,10 @@ import unittest
 from email.message import Message
 from unittest import mock
 
-import content_length
+import source_utils
 import server
 
-from content_length import duration_minutes, page_minutes
-from source_utils import MetaParser, parse
+from source_utils import MetaParser, duration_minutes, page_minutes, parse
 from subscription_sources.youtube import youtube_minutes
 import ranking
 from .support import run_startup, fetch_post_metadata, temporary_data_dir
@@ -83,7 +82,6 @@ class ContentLengthTests(unittest.TestCase):
     def test_watch_page_continues_after_date_to_find_runtime(self):
         import io
         from unittest.mock import patch
-        import source_utils
         body = b'<meta itemprop="datePublished" content="2020-01-01">'
         body += b' ' * 256000 + b'{"lengthSeconds":"120"}'
         subs = {"feed": {"items": [{"url": "https://www.youtube.com/watch?v=abc", "youtube": "abc"}]}}
@@ -119,17 +117,17 @@ class VideoFileLengthTests(unittest.TestCase):
         return read
 
     def test_length_from_the_movie_header(self):
-        self.assertAlmostEqual(content_length.mp4_minutes(self.reader(mp4_file(13800))), 230)
-        self.assertAlmostEqual(content_length.mp4_minutes(self.reader(mp4_file(90, version=1))), 1.5)
+        self.assertAlmostEqual(source_utils.mp4_minutes(self.reader(mp4_file(13800))), 230)
+        self.assertAlmostEqual(source_utils.mp4_minutes(self.reader(mp4_file(90, version=1))), 1.5)
 
     def test_a_header_after_the_video_data_is_reached_by_skipping_it(self):
-        self.assertAlmostEqual(content_length.mp4_minutes(self.reader(mp4_file(600, moov_last=True))), 10)
+        self.assertAlmostEqual(source_utils.mp4_minutes(self.reader(mp4_file(600, moov_last=True))), 10)
         self.assertTrue(all(length <= 128 for _, length in self.reads))  # the video data is never read
 
     def test_not_an_mp4(self):
-        self.assertIsNone(content_length.mp4_minutes(self.reader(b"<!DOCTYPE html><html>" + bytes(200))))
-        self.assertIsNone(content_length.mp4_minutes(self.reader(b"")))
-        self.assertIsNone(content_length.mp4_minutes(self.reader(mp4_box(b"ftyp", b"isom") + mp4_box(b"mdat", bytes(50)))))
+        self.assertIsNone(source_utils.mp4_minutes(self.reader(b"<!DOCTYPE html><html>" + bytes(200))))
+        self.assertIsNone(source_utils.mp4_minutes(self.reader(b"")))
+        self.assertIsNone(source_utils.mp4_minutes(self.reader(mp4_box(b"ftyp", b"isom") + mp4_box(b"mdat", bytes(50)))))
 
 
 class Response(io.BytesIO):

@@ -10,8 +10,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import source_utils
 import outbound
-from content_length import duration_minutes
-from source_utils import Source
+from source_utils import Source, duration_minutes
 
 
 YOUTUBE_HOST = "www.youtube.com"

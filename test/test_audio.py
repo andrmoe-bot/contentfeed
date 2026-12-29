@@ -5,7 +5,6 @@ from unittest import mock
 import io
 from email.message import Message
 
-import content_length
 import ranking
 import server
 from .support import fetch_post_metadata, temporary_data_dir
@@ -116,15 +115,15 @@ class AudioFileLengthTests(unittest.TestCase):
     def test_constant_bitrate_length_from_the_file_size(self):
         head = mp3_head(id3=b"x" * 100)
         audio_bytes = 128000 // 8 * 600  # ten minutes at 128 kbit/s
-        self.assertAlmostEqual(content_length.mp3_minutes(head, 110 + audio_bytes), 10)
+        self.assertAlmostEqual(source_utils.mp3_minutes(head, 110 + audio_bytes), 10)
 
     def test_variable_bitrate_length_from_the_frame_count(self):
         # 1152 samples a frame at 44.1 kHz: 2297 frames is 60 seconds, whatever the file's size
-        self.assertAlmostEqual(content_length.mp3_minutes(mp3_head(xing_frames=2297), 10**9), 2297 * 1152 / 44100 / 60)
+        self.assertAlmostEqual(source_utils.mp3_minutes(mp3_head(xing_frames=2297), 10**9), 2297 * 1152 / 44100 / 60)
 
     def test_not_an_mp3(self):
-        self.assertIsNone(content_length.mp3_minutes(b"\x00\x00\x00\x20ftypM4A " + bytes(500), 10**6))
-        self.assertIsNone(content_length.mp3_minutes(b"ID3\x03\x00\x00\x7f\x7f\x7f\x7f" + bytes(500), 10**6))  # tags past the head
+        self.assertIsNone(source_utils.mp3_minutes(b"\x00\x00\x00\x20ftypM4A " + bytes(500), 10**6))
+        self.assertIsNone(source_utils.mp3_minutes(b"ID3\x03\x00\x00\x7f\x7f\x7f\x7f" + bytes(500), 10**6))  # tags past the head
 
     def test_metadata_fetch_reads_only_the_start_of_an_audio_file(self):
         head = mp3_head()

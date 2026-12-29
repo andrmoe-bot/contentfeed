@@ -33,10 +33,9 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin, urlparse
 
 import source_utils
-from content_length import mp3_minutes, mp4_minutes, page_minutes
 from source_utils import (
     GENERIC, MAX_FEED_BYTES, FeedError, Links, MetaParser, Source, audio_card, html_to_text, is_audio_url,
-    local, open_url, parse_date, text_date, saved_urls,
+    local, mp3_minutes, mp4_minutes, open_url, page_minutes, parse_date, saved_urls, text_date,
 )
 
 MP4_FILE = re.compile(r"\.(mp4|m4v|mov)$", re.I)
