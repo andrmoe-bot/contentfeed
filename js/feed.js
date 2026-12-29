@@ -274,7 +274,7 @@ function card(item) {
   else if (media) art.append(media);
   art.append(link);
   // The score's details, then one footer row: links to the post's page, its subscription and each sequence
-  // it's in (a playlist, a season, a book or posts with numbered titles), then when it was viewed and its
+  // it's in (a playlist, a season or a book), then when it was viewed and its
   // color dots. A sequence with a page of its own links there; others link to their first part's page here,
   // which lists them in order.
   const links = el("div", { class: "card-links" },
@@ -342,11 +342,23 @@ function render() {
   renderList(feedEl, items, "feed");
 }
 
+function containedSequences(sequences) {
+  if (!sequences?.length) return null;
+  return el("div", { class: "sequence-meta" },
+    el("span", {}, "Contains"),
+    el("ul", { class: "sequence-contained" }, ...sequences.map((s) => {
+      const href = s.url || (s.first ? `/post?url=${encodeURIComponent(s.first)}` : null);
+      return el("li", {}, href ? el("a", { href }, s.title) : s.title);
+    })));
+}
+
 // One row of the subscription's Sequences view: a picture (its first part's), the sequence's name, which opens its first part's page (the sequence
 // in order), a link to its own page elsewhere, if it has one, how much of it you've opened and its next up part.
-function sequenceRow(s) {
+function sequenceRow(s, excluded) {
   const counts = [`${s.posts} part${s.posts === 1 ? "" : "s"}`, `${s.opened} opened`, lengthLabel(s.minutes)];
-  const thumb = el("a", { class: "sequence-thumb", href: `/post?url=${encodeURIComponent(s.first)}`, tabindex: "-1", "aria-hidden": "true" });
+  const firstUrl = `/post?url=${encodeURIComponent(s.first)}`;
+  const href = excluded && s.url ? s.url : firstUrl;
+  const thumb = el("a", { class: "sequence-thumb", href, tabindex: "-1", "aria-hidden": "true" });
   if (s.image) {
     const img = el("img", { loading: "lazy", alt: "", src: s.image });
     img.onerror = () => img.remove();
@@ -354,34 +366,36 @@ function sequenceRow(s) {
   }
   return el("li", { class: "sequence-row" }, thumb, el("div", { class: "sequence-text" },
     el("div", { class: "sequence-name" },
-      el("a", { href: `/post?url=${encodeURIComponent(s.first)}`, title: "This sequence in order" }, s.title),
-      s.url ? el("a", { class: "sequence-out", href: s.url, target: "_blank", rel: "noopener noreferrer",
+      el("a", { href, title: excluded ? (s.url ? "Open at the source" : "Open the first part") : "This sequence in order" }, s.title),
+      s.url && !excluded ? el("a", { class: "sequence-out", href: s.url, target: "_blank", rel: "noopener noreferrer",
         title: "Its page at the source" }, "↗") : null),
     el("div", { class: "sequence-meta" }, counts.filter(Boolean).join(" · "),
-      ...(s.next_up ? [" · Next up: ", el("a", { href: `/post?url=${encodeURIComponent(s.next_up.url)}` }, s.next_up.title)] : []))));
+      ...(s.next_up ? [" · Next up: ", el("a", { href: `/post?url=${encodeURIComponent(s.next_up.url)}` }, s.next_up.title)] : [])), containedSequences(s.contained)));
 }
 
 function renderSequenceView() {
+  const excluded = currentSubView === "excluded-sequences";
+  const title = excluded ? "Excluded sequences" : "Sequences";
   const query = searchEl.value.trim().toLowerCase();
-  const list = (subData.sequences || []).filter((s) => !query || s.title.toLowerCase().includes(query));
+  const list = ((excluded ? subData.excluded_sequences : subData.sequences) || []).filter((s) => !query || s.title.toLowerCase().includes(query));
   shown = [];
-  for (const [id, section] of sections) if (id !== "sequence") { section.remove(); sections.delete(id); }
-  let section = sections.get("sequence");
+  for (const [id, section] of sections) if (id !== currentSubView) { section.remove(); sections.delete(id); }
+  let section = sections.get(currentSubView);
   if (!section) {
-    section = el("section", { class: "post-section", id: "sequence", "aria-label": "Sequences" },
-      el("h2", {}, "Sequences"), el("p", { class: "section-note" }), el("div"));
-    sections.set("sequence", section);
+    section = el("section", { class: "post-section", id: currentSubView, "aria-label": title },
+      el("h2", {}, title), el("p", { class: "section-note" }), el("div"));
+    sections.set(currentSubView, section);
   }
   feedEl.append(section);
-  section.children[1].textContent = "Books, seasons, playlists and other sequences in this subscription, in order. "
+  section.children[1].textContent = excluded ? "These sequences contain all the parts of a smaller sequence." : "Books, seasons, playlists and other sequences in this subscription, in order. "
     + "Select a name to open the sequence in order. Select ↗ to open its page at the source.";
-  section.children[2].replaceChildren(list.length ? el("ul", { class: "sequence-list" }, ...list.map(sequenceRow))
-    : el("p", { class: "empty" }, query ? "No sequences match your search." : "This subscription has no sequences."));
+  section.children[2].replaceChildren(list.length ? el("ul", { class: "sequence-list" }, ...list.map((s) => sequenceRow(s, excluded)))
+    : el("p", { class: "empty" }, query ? "No sequences match your search." : `This subscription has no ${title.toLowerCase()}.`));
 }
 
 function renderSubscription() {
   if (!subData) return;
-  if (currentSubView === "sequence") return renderSequenceView();
+  if (currentSubView === "sequence" || currentSubView === "excluded-sequences") return renderSequenceView();
   const nextUp = subData.next_up || [];
   const incomplete = subData.incomplete || [];
   const isNextUpOnly = currentSubView === "next-up";
@@ -869,7 +883,7 @@ document.getElementById("more").addEventListener("click", (e) => {
 function setSubView(view) {
   currentSubView = view;
   const url = new URL(location.href);
-  if (view === "next-up" || view === "sequence") url.searchParams.set("view", view);
+  if (["next-up", "sequence", "excluded-sequences"].includes(view)) url.searchParams.set("view", view);
   else url.searchParams.delete("view");
   history.replaceState(null, "", url);
   showSubView();
@@ -879,18 +893,19 @@ function setSubView(view) {
 function showSubView() {
   const nextUp = subData?.next_up?.length ?? 0;
   if (subData?.subscription) {
-    const view = { "next-up": " · Next up", sequence: " · Sequences" }[currentSubView] || "";
+    const view = { "next-up": " · Next up", sequence: " · Sequences", "excluded-sequences": " · Excluded sequences" }[currentSubView] || "";
     document.title = `${subData.subscription.title}${view} · Content Feed`;
   }
-  updateSubViewButtons(nextUp, subData?.sequences?.length ?? 0);
+  updateSubViewButtons(nextUp, subData?.sequences?.length ?? 0, subData?.excluded_sequences?.length ?? 0);
   if (subData) {
     if (currentSubView === "next-up") {
       document.getElementById("more").hidden = true;
       showStatus(subData, `${nextUp} next up item${nextUp === 1 ? "" : "s"}`);
-    } else if (currentSubView === "sequence") {
-      const count = subData.sequences?.length ?? 0;
+    } else if (currentSubView === "sequence" || currentSubView === "excluded-sequences") {
+      const excluded = currentSubView === "excluded-sequences";
+      const count = (excluded ? subData.excluded_sequences : subData.sequences)?.length ?? 0;
       document.getElementById("more").hidden = true;
-      showStatus(subData, `${count} ${count === 1 ? "sequence" : "sequences"}`);
+      showStatus(subData, `${count} ${excluded ? "excluded " : ""}${count === 1 ? "sequence" : "sequences"}`);
     } else {
       showRanked(subData);
     }
@@ -898,14 +913,16 @@ function showSubView() {
   render();
 }
 
-function updateSubViewButtons(count = 0, sequenceCount = 0) {
+function updateSubViewButtons(count = 0, sequenceCount = 0, excludedCount = 0) {
   const container = document.getElementById("subscription-views");
   if (!container) return;
   const labels = { all: "All posts", "next-up": count ? `Next up (${count})` : "Next up",
-    sequence: sequenceCount ? `Sequences (${sequenceCount})` : "Sequences" };
+    sequence: sequenceCount ? `Sequences (${sequenceCount})` : "Sequences",
+    "excluded-sequences": excludedCount ? `Excluded sequences (${excludedCount})` : "Excluded sequences" };
   const active = labels[currentSubView] ? currentSubView : "all";
   for (const btn of container.querySelectorAll("[data-view]")) {
     btn.className = btn.dataset.view === active ? "view-btn active" : "view-btn";
+    btn.setAttribute("aria-pressed", String(btn.dataset.view === active));
     btn.textContent = labels[btn.dataset.view];
   }
 }
@@ -917,7 +934,8 @@ if (subscriptionPage) {
   const viewNav = el("div", { class: "bar subscription-views", id: "subscription-views" },
     el("button", { type: "button", class: "view-btn active", "data-view": "all" }, "All posts"),
     el("button", { type: "button", class: "view-btn", "data-view": "next-up" }, "Next up"),
-    el("button", { type: "button", class: "view-btn", "data-view": "sequence" }, "Sequences"));
+    el("button", { type: "button", class: "view-btn", "data-view": "sequence" }, "Sequences"),
+    el("button", { type: "button", class: "view-btn", "data-view": "excluded-sequences" }, "Excluded sequences"));
   for (const btn of viewNav.querySelectorAll("[data-view]")) btn.addEventListener("click", () => setSubView(btn.dataset.view));
   feedEl.before(el("div", { class: "bar" }, el("h2", { id: "subscription-title" }, "Subscription")),
     el("div", { class: "bar", id: "subscription-info" }),
