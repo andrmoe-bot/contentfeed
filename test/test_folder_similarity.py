@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import ranking
 import server
-from .support import match_percent, compare_match
+from .support import apply_recent_matches, match_percent, compare_match
 from .test_ranking import NOW, TERMS_ON, brute_force, item
 from .test_above_similarity import reference_similarity
 from .test_server import ServerCase
@@ -145,7 +145,7 @@ class FolderSimilarityTests(unittest.TestCase):
         opened = post("esa-1", "esa", "space", age=12)
         other = post("nasa-1", "nasa", "space", date=NOW - 400 * 86400)
         elsewhere = post("hn-1", "hn", date=NOW - 400 * 86400)
-        ranking.similar_to_recent([opened, other, elsewhere], NOW, terms)
+        apply_recent_matches([opened, other, elsewhere], NOW, terms)
         self.assertEqual(other["similar"]["percent"], 25)
         self.assertEqual(other["similar"]["strength"], 12.5)
         self.assertEqual(other["similar"]["why"], "same folder “space”")
@@ -166,7 +166,7 @@ class FolderSimilarityTests(unittest.TestCase):
                          similar_length_weight=rng.choice([0, 1]))
             expected = copy.deepcopy(items)
             brute_force(expected, terms)
-            ranking.similar_to_recent(items, NOW, terms)
+            apply_recent_matches(items, NOW, terms)
             with self.subTest(case=case):
                 for got, want in zip(items, expected):
                     if want["similar"] is None:
@@ -183,7 +183,7 @@ class FolderSimilarityTests(unittest.TestCase):
         opened = post("esa-1", "esa", "space", age=12)
         sibling = post("esa-2", "esa", "space")
         other = post("nasa-1", "nasa", "space")
-        ranking.similar_to_recent([opened, sibling, other], NOW, terms)
+        apply_recent_matches([opened, sibling, other], NOW, terms)
         self.assertIsNone(opened["similar"])
         self.assertIsNone(sibling["similar"])
         self.assertEqual(other["similar"]["percent"], 25)

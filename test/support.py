@@ -1,12 +1,12 @@
 """Shared setup for tests that use the server's data files."""
 
-from contextlib import contextmanager
-from pathlib import Path
+from contextlib import ExitStack, contextmanager
+from io import BytesIO
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
+from urllib.parse import urlencode
 
 import ranking
-
 import server
 
 
@@ -59,18 +59,63 @@ def compare_match(item, other, terms, now):
         return percent, "itself"
     if item["sub"] != other["sub"]:
         return percent, ranking.same_folder(item, other)
-    return percent, ranking.similarity_reason(
-        item, other, metric, ranking.known_minutes(item), ranking.known_minutes(other), now)
+    pair = [
+        {**{"date": None, "title": item["url"]}, **item, "last_viewed": None},
+        {**{"date": None, "title": other["url"]}, **other, "last_viewed": now},
+    ]
+    match_terms = dict(terms, similar_penalty=-1, similar_hours=1)
+    ranked = ranking.rank("chronological", pair, now, match_terms, lazy=True)
+    match = ranked.source[0].get("similar")
+    return percent, match["why"] if match else None
 
 
-def run_startup():
-    """Run migrations against the test data directory without serving HTTP or starting background work."""
-    args = ["server.py", "--data-dir", str(server.FEED_CACHE_FILE.parent)]
+def apply_recent_matches(items, now, terms):
+    """Take the recent-match results from the ranking without reordering the fixtures."""
+    ranked = ranking.rank("chronological", items, now, terms, lazy=True)
+    for item, result in zip(items, ranked.source):
+        item["similar"] = result["similar"]
+
+
+def subscription_feed(subscription, *, post_url=None, now=None, until=None, terms=None):
+    url = "https://example.test/feed"
+    with patch.object(server, "subscriptions", {url: {"title": "Example", **subscription}}), \
+            patch.object(server, "read_entries", return_value=[url]), \
+            patch.object(server, "read_folders", return_value=([], {})), patch.object(server, "ranked_cache", {}), \
+            patch.object(server, "cache", {}), patch.object(server, "schedule_subscription"), ExitStack() as stack:
+        if now is not None:
+            stack.enter_context(patch.object(server.time, "time", return_value=now))
+            active_mode = server.active_mode
+            stack.enter_context(patch.object(server, "active_mode", side_effect=lambda *args: {
+                **active_mode(*args), "until": until, "source": "none",
+            }))
+        if post_url is not None:
+            return server.feed("score", post_url=post_url)
+        return server.feed("score", terms=terms, subscription_url=url)
+
+
+def upload_list(name, data):
+    handler = server.Handler.__new__(server.Handler)
+    handler.path = "/api/lists?" + urlencode({"name": name})
+    handler.headers = {"Content-Length": str(len(data))}
+    handler.rfile = BytesIO(data)
+    with patch.object(handler, "_json") as send:
+        handler.do_POST()
+    result = send.call_args.args[0]
+    return result["error"], result.get("url")
+
+
+def run_startup(directory=None, *, read_state=False, read_settings=False):
+    """Run startup against the test data directory without HTTP or background work."""
+    args = ["server.py", "--data-dir", str(directory or server.FEED_CACHE_FILE.parent)]
     with patch("sys.argv", args), patch.object(server, "FeedHTTPServer"), \
             patch.object(server, "feed_interval", server.feed_interval), \
             patch.object(server, "feed"), patch.object(server.socket, "socket", side_effect=OSError), \
-            patch.object(server, "load_state"), patch.object(server, "load_settings"), \
-            patch.object(server.threading, "Thread"), patch("builtins.print"):
+            patch.object(server.threading, "Thread"), patch("builtins.print"), ExitStack() as stack:
+        if not read_state:
+            for name in ("viewed", "colors", "not_next_up"):
+                stack.enter_context(patch.object(server, name, {}))
+        if not read_settings:
+            stack.enter_context(patch.object(server, "modes", []))
         server.main()
 
 
@@ -81,7 +126,9 @@ def temporary_data_dir():
     previous = {name: getattr(server, name) for name in names}
     with TemporaryDirectory() as directory:
         try:
-            server.set_data_dir(Path(directory))
+            with patch.object(server, "subscriptions", {}), patch.object(server, "cache", {}), \
+                    patch.object(server, "daily_limit", {}):
+                run_startup(directory)
             yield
         finally:
             vars(server).update(previous)

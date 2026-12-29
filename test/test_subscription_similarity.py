@@ -3,7 +3,7 @@ import random
 import unittest
 
 import ranking
-from .support import match_percent
+from .support import apply_recent_matches, match_percent
 from .test_ranking import NOW, item, TERMS_ON
 from .test_above_similarity import greedy_reference
 
@@ -38,12 +38,12 @@ class SubscriptionSimilarityTests(unittest.TestCase):
                        similar_length_weight=0)
         first, second = self.pair(365)
         first['last_viewed'] = NOW - 12 * 3600
-        ranking.similar_to_recent([first, second], NOW, terms)
+        apply_recent_matches([first, second], NOW, terms)
         self.assertEqual(second['similar']['percent'], 50)
         self.assertEqual(second['similar']['strength'], 25)
         self.assertEqual(first['similar']['percent'], 100)
         disabled = dict(terms, similar_base_percent=0, similar_sequence_percent=0)
-        ranking.similar_to_recent([first, second], NOW, disabled)
+        apply_recent_matches([first, second], NOW, disabled)
         self.assertIsNone(first['similar'])
         self.assertIsNone(second['similar'])
 

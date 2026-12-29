@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import sequences
 import server
-from .support import run_startup, temporary_data_dir
+from .support import subscription_feed, run_startup, temporary_data_dir
 
 
 def ep(url, season, number, **extra):
@@ -53,7 +53,9 @@ class SequenceSummaryTests(unittest.TestCase):
                          ["YouTube playlist · small", "YouTube playlist · equal"])
         self.assertEqual([s["url"] for s in excluded[1]["contained"]],
                          [sequences.PLAYLIST_URL + pid for pid in ("middle", "small", "equal")])
-        self.assertEqual([s["id"] for s in sequences.of_post(sub, "b")], ["playlist:small", "playlist:equal"])
+        result = subscription_feed(sub, post_url="b")
+        self.assertEqual([s["id"] for s in result["sequences"]],
+                         ["https://example.test/feed:playlist:small", "https://example.test/feed:playlist:equal"])
         self.assertEqual([g["kind"] for g in sequences.groups(sub)], ["playlist", "playlist", "playlist", "loose"])
 
     def test_containment_applies_across_sequence_types(self):

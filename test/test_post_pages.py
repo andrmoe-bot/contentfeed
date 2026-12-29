@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import ranking
 import server
-from .support import match_percent, mock_page_jobs, temporary_data_dir
+from .support import run_startup, match_percent, mock_page_jobs, temporary_data_dir
 from .test_ranking import OLD_POINTS
 
 
@@ -155,7 +155,7 @@ class PostPageTests(unittest.TestCase):
         self.assertEqual(next_up(), [])
         self.assertEqual(json.loads(server.STATE_FILE.read_text())['items'][s1[1]['url']], {'not_next_up': 200})
         server.not_next_up.clear()
-        server.load_state()
+        run_startup(read_state=True)
         self.assertEqual(server.not_next_up, {s1[1]['url']: 200})
         server.viewed[s1[2]['url']] = 300  # Ep 1 again: Ep 2 is next up again
         server.ranked_cache.clear()

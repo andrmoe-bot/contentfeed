@@ -1,6 +1,7 @@
 import unittest
 
 import ranking
+from .support import apply_recent_matches
 from .test_ranking import NOW, item, TERMS_ON
 
 
@@ -34,7 +35,7 @@ class CalendarScoringTests(unittest.TestCase):
         task = dict(item("task", "calendar"), calendar_kind="task")
         opened_task = dict(item("opened-task", "calendar", age=1), calendar_kind="task")
         opened_event = dict(item("opened-event", "calendar", age=1), calendar_kind="event")
-        ranking.similar_to_recent([task, opened_task, opened_event], NOW, TERMS_ON)
+        apply_recent_matches([task, opened_task, opened_event], NOW, TERMS_ON)
         self.assertEqual(task["similar"]["url"], "opened-task")
 
     def test_task_urgency_scales_to_its_deadline_and_is_optional(self):
@@ -63,7 +64,7 @@ class CalendarScoringTests(unittest.TestCase):
     def test_task_score_applies_recent_task_similarity(self):
         task = dict(item("task", "calendar"), calendar_kind="task")
         opened = dict(item("opened", "calendar", age=1), calendar_kind="task")
-        ranking.similar_to_recent([task, opened], NOW, TERMS_ON)
+        apply_recent_matches([task, opened], NOW, TERMS_ON)
         reasons = ranking.score(task, NOW, TERMS_ON)
         self.assertEqual(len(reasons), 1)
         self.assertLess(reasons[0][1], 0)

@@ -13,6 +13,12 @@ import icalendar_parser
 NOW = datetime(2026, 11, 16, 12, tzinfo=timezone.utc).timestamp()
 
 
+def read_calendar(url, login=None):
+    source = caldav.CalDAVSource({"CALDAV_FILE": Path("caldav.json")})
+    with patch.object(caldav, "read_logins", return_value=({url: login} if login else {}, None)):
+        return source.read(url, None, True)
+
+
 def calendar_data(*components):
     return ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" + "\r\n".join(components)
             + "\r\nEND:VCALENDAR\r\n").encode()
@@ -94,7 +100,7 @@ class CalendarParserTests(unittest.TestCase):
         headers = Message()
         headers["Content-Type"] = "text/calendar"
         with patch.object(caldav, "_request", return_value=(calendar_data(event()), url, headers)):
-            result = caldav.fetch(url)
+            result = read_calendar(url)
         self.assertEqual(result["parser"], icalendar_parser.PARSER_VERSION)
 
     def test_unreadable_resource_raises_a_parse_error(self):
@@ -284,7 +290,7 @@ class CalendarFetchTests(unittest.TestCase):
         headers["Content-Type"] = "text/calendar"
         body = calendar_data(event())
         with patch.object(caldav, "_request", return_value=(body, "https://example.test/a.ics", headers)) as request:
-            result = caldav.fetch("https://example.test/a.ics")
+            result = read_calendar("https://example.test/a.ics")
         self.assertEqual([it["title"] for it in result["events"]], ["Event"])
         self.assertEqual(result["items"], [])  # events aren't posts
         request.assert_called_once()
@@ -294,7 +300,7 @@ class CalendarFetchTests(unittest.TestCase):
         headers["Content-Type"] = "text/calendar"
         with patch.object(caldav, "_request", return_value=(b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\n", "https://example.test/a.ics", headers)):
             with self.assertRaises(caldav.CalDAVError):
-                caldav.fetch("https://example.test/a.ics")
+                read_calendar("https://example.test/a.ics")
 
     def test_empty_calendar_is_a_valid_subscription(self):
         collection = "https://example.test/empty/"
@@ -304,7 +310,7 @@ class CalendarFetchTests(unittest.TestCase):
         empty = f'<D:multistatus xmlns:D="{caldav.DAV}"/>'.encode()
         with patch.object(caldav, "_request", side_effect=[
                 (propfind, collection, Message()), (empty, collection, Message()), (empty, collection, Message())]):
-            result = caldav.fetch(collection)
+            result = read_calendar(collection)
         self.assertEqual(result["items"], [])
         self.assertEqual(result["events"], [])
         self.assertTrue(result["complete"])
@@ -334,7 +340,7 @@ class CalendarFetchTests(unittest.TestCase):
         ]
         login = {"username": "reader", "password": "secret"}
         with patch.object(caldav, "_request", side_effect=responses) as request:
-            result = caldav.fetch(collection, login)
+            result = read_calendar(collection, login)
         self.assertEqual(result["title"], "Work")
         self.assertEqual(result["version"], "http://radicale.org/ns/sync/1")
         self.assertEqual([it["calendar_kind"] for it in result["items"]], ["task"])
@@ -405,6 +411,6 @@ class CalendarFetchTests(unittest.TestCase):
         <D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response></D:multistatus>'''.encode()
         with patch.object(caldav, "_request", return_value=(propfind, "https://example.test/feed", Message())):
             with self.assertRaises(caldav.CalDAVError):
-                caldav.fetch("https://example.test/feed")
+                read_calendar("https://example.test/feed")
         with self.assertRaises(caldav.CalDAVError):
-            caldav.fetch("file:///tmp/calendar.ics")
+            read_calendar("file:///tmp/calendar.ics")

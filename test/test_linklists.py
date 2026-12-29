@@ -6,7 +6,7 @@ from unittest.mock import patch
 from subscription_sources import linklists, nb
 import ranking
 import server
-from .support import fetch_post_metadata
+from .support import upload_list, fetch_post_metadata
 from subscription_sources.feeds import FeedError
 from .test_resolve import resolve_post
 from .test_server import ServerCase
@@ -26,8 +26,8 @@ class FileNameTests(ServerCase):
             for name, kept in ((r"C:\Users\a\Radio 1947 (talar).txt", "Radio-1947-talar.txt"),
                                ("../../etc/passwd", "passwd.txt"), ("hørespel.xml", "hørespel.xml")):
                 with self.subTest(name=name):
-                    self.assertEqual(server.upload_list(name, RSS.encode()), (None, f"list:{kept}"))
-            error, url = server.upload_list("...", RSS.encode())
+                    self.assertEqual(upload_list(name, RSS.encode()), (None, f"list:{kept}"))
+            error, url = upload_list("...", RSS.encode())
             self.assertIsNotNone(error)
             self.assertIsNone(url)
         self.assertIsNone(linklists.name_of("list:../feeds.txt"))
@@ -67,7 +67,7 @@ class UploadTests(ServerCase):
         self.stack.enter_context(patch.object(server, "schedule_older", return_value=None))
 
     def test_uploading_subscribes_and_reuploading_replaces_the_list(self):
-        error, url = server.upload_list("My links.txt", b"https://a.example/1 One\nhttps://a.example/2 Two\n")
+        error, url = upload_list("My links.txt", b"https://a.example/1 One\nhttps://a.example/2 Two\n")
         self.assertIsNone(error)
         self.assertEqual(url, "list:My-links.txt")
         self.assertIn(url, server.read_entries())
@@ -75,23 +75,23 @@ class UploadTests(ServerCase):
         status = next(s for s in server.subscription_status() if s["url"] == url)
         self.assertEqual((status["href"], status["source"]), ("/lists/My-links.txt", "list"))
 
-        self.assertIsNone(server.upload_list("My links.txt", b"https://a.example/2 Two\n")[0])
+        self.assertIsNone(upload_list("My links.txt", b"https://a.example/2 Two\n")[0])
         self.assertEqual([p["url"] for p in server.subscriptions[url]["items"]], ["https://a.example/2"])
         self.assertEqual(server.read_entries().count(url), 1)
 
     def test_a_file_that_isnt_a_list_is_not_kept(self):
-        error, _ = server.upload_list("notes.txt", b"nothing here")
+        error, _ = upload_list("notes.txt", b"nothing here")
         self.assertIn("no links", error)
         self.assertFalse((server.LISTS_DIR / "notes.txt").exists())
         self.assertNotIn("list:notes.txt", server.read_entries())
 
     def test_unsubscribing_removes_the_file(self):
-        _, url = server.upload_list("radio.xml", RSS.encode())
-        self.assertTrue(server.unsubscribe(url))
+        _, url = upload_list("radio.xml", RSS.encode())
+        self.assertTrue(server.POST_APIS["/api/subscriptions/remove"]({"url": url})[0]["ok"])
         self.assertFalse((server.LISTS_DIR / "radio.xml").exists())
 
     def test_plain_list_posts_get_their_pages_details(self):
-        _, url = server.upload_list("l.txt", b"https://a.example/1\nhttps://a.example/2 My title\n")
+        _, url = upload_list("l.txt", b"https://a.example/1\nhttps://a.example/2 My title\n")
         for u in ("https://a.example/1", "https://a.example/2"):
             server.cache[u] = {"url": u, "title": "Page title", "description": "About it", "published": 1_500_000,
                                "estimated_minutes": 7, "fetched": 2, "length_version": 1}
@@ -109,7 +109,7 @@ class UploadTests(ServerCase):
         rss = f"""<?xml version="1.0"?><rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
 <channel><title>Land og folk</title><item><title>Fred på jordi</title><link>{nb_url}</link>
 <pubDate>Thu, 22 Dec 1966 12:00:00 GMT</pubDate><itunes:duration>12:52</itunes:duration></item></channel></rss>"""
-        _, url = server.upload_list("radio.xml", rss.encode())
+        _, url = upload_list("radio.xml", rss.encode())
         server.cache.pop(nb_url, None)  # never fetched: the list gave everything else
         status = next(s for s in server.subscription_status() if s["url"] == url)
         self.assertEqual(status["missing_details"], 1)
@@ -129,7 +129,7 @@ class UploadTests(ServerCase):
 
     def test_an_item_that_isnt_a_recording_is_an_article_once_nb_says_so(self):
         nb_url = "https://www.nb.no/items/URN:NBN:no-nb_digibok_1"
-        _, url = server.upload_list("books.txt", f"{nb_url} A book\n".encode())
+        _, url = upload_list("books.txt", f"{nb_url} A book\n".encode())
         server.cache[nb_url] = {"url": nb_url, "media": None, "estimated_minutes": 300, "published": 1,
                                 "fetched": 2, "length_version": 1}
         status = next(s for s in server.subscription_status() if s["url"] == url)
@@ -173,7 +173,7 @@ class NbTests(unittest.TestCase):
         for data, expected in ((manifest("Sound"), "audio"), (manifest("Video"), "video"),
                                (manifest("Image"), None), ({}, None)):
             with patch.object(nb, "open_url", return_value=BytesIO(json.dumps(data).encode())):
-                self.assertEqual(nb.details("https://www.nb.no/items/x")["media"], expected)
+                self.assertEqual(fetch_post_metadata("https://www.nb.no/items/x")["media"], expected)
 
     def test_a_list_post_takes_the_kind_from_its_page(self):
         post = resolve_post({"source": "list"}, {"url": "https://www.nb.no/items/x", "title": "Radio"},

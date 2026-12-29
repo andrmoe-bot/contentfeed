@@ -127,9 +127,9 @@ class AboveSimilarityTests(unittest.TestCase):
         posts = [item('a', 'feed'), item('b', 'feed')]
         for terms in [self.terms(above_similarity_penalty=0),
                         self.terms(similar_age_weight=0, similar_length_weight=0)]:
-            with patch.object(ranking, 'spread_by_similarity', wraps=ranking.spread_by_similarity) as spread:
+            with patch.object(ranking.SimilarityMetric, "percent") as compare:
                 result = ranking.rank('score', posts, NOW, terms)
-            spread.assert_not_called()
+            compare.assert_not_called()
             self.assertTrue(all(it['score'] == 0 for it in result))
 
     def test_chronological_ranker_remains_unaffected(self):

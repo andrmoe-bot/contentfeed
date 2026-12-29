@@ -7,7 +7,7 @@ from unittest.mock import patch
 import icalendar_parser
 import ranking
 import server
-from .support import mock_page_jobs, temporary_data_dir
+from .support import run_startup, mock_page_jobs, temporary_data_dir
 from .test_caldav import calendar_data
 from .test_ranking import NOW, item
 
@@ -262,7 +262,7 @@ class ModeTests(ServerTestCase):
         self.assertEqual(saved["modes"][0]["terms"]["task_bonus"], 100)
         self.assertIsNone(server.modes_api({'mode': 'Work', 'when': {'free_time': True}})[0]['error'])
         server.modes.clear()
-        server.load_settings()
+        run_startup(read_settings=True)
         self.assertEqual(server.mode_terms("Work")["task_bonus"], 100)
         self.assertEqual(server.find_mode("Work")["when"], {"busy": False, "not_busy": False, "free_time": True})
         self.assertEqual(server.modes_api({"remove": "work"})[1], 200)
@@ -277,7 +277,7 @@ class ModeTests(ServerTestCase):
             {"name": "Never", "pattern": "", "terms": terms}, {"name": "Focus", "pattern": "^focus", "terms": terms},
             {"name": "Idle", "when": {"free_time": True, "busy": "yes", "gone": True}, "terms": terms},
             {"name": ""}, "junk"], "mode_choice": "Missing"}))
-        server.load_settings()
+        run_startup(read_settings=True)
         # Modes saved with a title pattern (or before patterns, matching their name) are on during free
         # events. The normal settings of before become the Normal mode, at the bottom.
         on = lambda m: [s for s in server.SITUATIONS if m["when"][s]]
@@ -290,17 +290,17 @@ class ModeTests(ServerTestCase):
         server.SETTINGS_FILE.write_text(json.dumps({"version": 2, "terms": dict(ranking.DEFAULT_TERMS, video_bonus=7),
                                                     "modes": [{"name": "Work", "when": {"busy": True}, "terms": ranking.DEFAULT_TERMS}],
                                                     "mode_choice": "Normal"}))
-        server.load_settings()
+        run_startup(read_settings=True)
         self.assertEqual([(m["name"], m["when"]) for m in server.modes],
                          [("Work", {"busy": True, "not_busy": False, "free_time": False}),
                           ("Normal", {"busy": False, "not_busy": False, "free_time": True})])
         self.assertEqual(server.mode_terms("Normal")["video_bonus"], 7)
         # Without saved settings, the modes are the starting ones; with the current version, as saved.
         server.SETTINGS_FILE.unlink()
-        server.load_settings()
+        run_startup(read_settings=True)
         self.assertEqual(server.modes, server.starting_modes())
         server.SETTINGS_FILE.write_text(json.dumps({"version": server.SETTINGS_VERSION, "modes": []}))
-        server.load_settings()
+        run_startup(read_settings=True)
         self.assertEqual(server.modes, [])
 
     def test_modes_api(self):
@@ -383,7 +383,7 @@ class ModeSettingsTests(ServerTestCase):
 
     def load(self, data):
         server.SETTINGS_FILE.write_text(json.dumps(data))
-        server.load_settings()
+        run_startup(read_settings=True)
 
     def test_older_settings_keep_each_modes_lead_time(self):
         mode = lambda name, **terms: {"name": name, "when": {"free_time": True}, "terms": dict(ranking.DEFAULT_TERMS, **terms)}
