@@ -1,7 +1,7 @@
 """Sequences within a subscription: which posts are parts of the same sequence, and in what order.
 
 Sequences come from imported playlists or explicit sequence and episode metadata.
-Sequences with no subscription posts, every subscription post, or all parts of a smaller sequence are excluded.
+Sequences with no subscription posts or all parts of a smaller sequence are excluded.
 """
 
 from typing import Any, TypedDict
@@ -75,14 +75,9 @@ def groups(subscription: dict[str, Any], *, excluded: bool = False) -> list[Sequ
         candidates.append((group, members))
 
     out = []
-    post_urls = {p["url"] for p in items}
     for group, members in candidates:
         contained = [other for other, other_members in candidates if other_members and other_members < members]
-        coverage = None
-        if not group["posts"]:
-            coverage = "empty"
-        elif post_urls <= members:
-            coverage = "all"
+        coverage = "empty" if not group["posts"] else None
         if excluded and (coverage or contained):
             group["coverage"] = coverage
             group["contained"] = [

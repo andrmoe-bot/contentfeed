@@ -70,24 +70,23 @@ class SequenceSummaryTests(unittest.TestCase):
                 self.assertEqual([s["id"] for s in self.summary(items, **sub)], [included])
                 self.assertEqual([s["id"] for s in self.summary(items, excluded=True, **sub)], [excluded])
 
-    def test_empty_and_all_post_playlists_are_excluded(self):
+    def test_only_empty_and_unmatched_playlists_are_excluded(self):
         items = [{"url": v, "youtube": v, "title": v} for v in ("b", "a")]
         sub = {"youtube_playlists": [{"id": "all", "videos": ["a", "b", "extra"]},
                                      {"id": "empty", "videos": []},
                                      {"id": "unmatched", "videos": ["unknown"]}]}
-        self.assertEqual(self.summary(items, **sub), [])
+        self.assertEqual([s["id"] for s in self.summary(items, **sub)], ["playlist:all"])
         excluded = self.summary(items, excluded=True, **sub)
         self.assertEqual([(s["id"], s["coverage"], s["posts"], s["first"]) for s in excluded],
-                         [("playlist:all", "all", 2, "a"), ("playlist:empty", "empty", 0, None),
+                         [("playlist:empty", "empty", 0, None),
                           ("playlist:unmatched", "empty", 0, None)])
         self.assertEqual(excluded[0]["contained"], [])
 
-    def test_explicit_sequence_covering_every_post_is_excluded(self):
+    def test_explicit_sequence_covering_every_post_is_active(self):
         items = [ep("a2", 1, 2), ep("a1", 1, 1)]
-        self.assertEqual(self.summary(items), [])
-        excluded = self.summary(items, excluded=True)
-        self.assertEqual([(s["id"], s["coverage"]) for s in excluded], [("sequence:s1", "all")])
-        self.assertEqual(sequences.memberships({"items": items}), {})
+        self.assertEqual([s["id"] for s in self.summary(items)], ["sequence:s1"])
+        self.assertEqual(self.summary(items, excluded=True), [])
+        self.assertEqual(sequences.memberships({"items": items}), {"a1": ["sequence:s1"], "a2": ["sequence:s1"]})
 
     def test_thumbnail_is_the_first_part_s_picture_or_another_s(self):
         first, second = self.summary([ep("a2", 1, 2, image="/a2.jpg"), ep("a1", 1, 1, image="/a1.jpg"),

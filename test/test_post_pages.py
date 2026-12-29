@@ -132,6 +132,17 @@ class PostPageTests(unittest.TestCase):
         self.assertEqual(stats['unseen'], 0)
         self.assertIsNone(stats['last_viewed'])
 
+    def test_next_up_follows_chapter_order_for_a_single_book(self):
+        first, opened, following = reversed(self.posts)
+        for chapter in self.posts:
+            chapter['published'] = 100
+        server.subscriptions[self.sub]['items'] = [first, opened, following]
+        server.viewed[opened['url']] = 200
+
+        page = server.feed('score', 300, subscription_url=self.sub)
+        self.assertEqual(self.urls(page['next_up']), [following['url']])
+        self.assertIn({'label': 'next up after “Part 2”', 'points': 30}, page['next_up'][0]['reasons'])
+
     def test_subscription_next_up_view_across_sequence(self):
         s1 = [dict(url=f'https://example.com/s1/{i}', sequence='S1', episode=[1, i],
                    title=f'Show 1 Ep {i}', published=i * 100) for i in (3, 2, 1)]
