@@ -36,7 +36,7 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse, urlsplit
 import feeds
 import icalendar_parser
 import outbound
-from subscription_sources import audiobookshelf, caldav, hbomax, jellyfin, linklists, nb, nrk, pages, youtube
+from subscription_sources import audiobookshelf, caldav, fdr, hbomax, jellyfin, linklists, nb, nrk, pages, youtube
 from subscription_sources.feeds import FeedSource
 from subscription_sources.source import Source
 
@@ -199,6 +199,7 @@ def set_data_dir(path: Path) -> None:
         hbomax.HBOMaxSource(data_files),
         jellyfin.JellyfinSource(data_files),
         audiobookshelf.AudiobookshelfSource(data_files),
+        fdr.FDRSource(data_files),
         pages.PageSource(data_files),
         youtube.YouTubeSource(data_files),
         FeedSource(data_files),
@@ -524,6 +525,8 @@ def merge_posts(old: list[dict[str, Any]], new: list[dict[str, Any]], now: float
 def known_source(url: str, old: dict[str, Any]) -> str | None:
     """The subscription's kind, if it has been found before or its address says."""
     name: str | None = old.get("source")
+    if name == "page" and SOURCE_BY_NAME["fdr"].claims(url):
+        return "fdr"
     if name == "feed" and SOURCE_BY_NAME["youtube"].saved_as(old):
         return "youtube"
     if name is not None and name in SOURCE_BY_NAME:
