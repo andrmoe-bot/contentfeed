@@ -68,7 +68,7 @@ class SimilaritySettingsTests(unittest.TestCase):
         terms['similar_days'] = 30
         self.path.write_text(json.dumps({'terms': terms}))
         run_startup(read_settings=True)
-        self.assertEqual(normal()['similar_hours'], 7)
+        self.assertNotIn('similar_hours', normal())
         self.assertEqual(normal()['similar_penalty'], 60)
         self.assertEqual(normal()['similar_age_weight'], 1)
         self.assertEqual(normal()['similar_length_weight'], 0)

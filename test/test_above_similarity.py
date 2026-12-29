@@ -109,7 +109,7 @@ class AboveSimilarityTests(unittest.TestCase):
 
     def test_above_penalty_has_no_viewing_time_fade_or_dependency(self):
         posts = [item('first', 'feed', age=1000), item('second', 'feed')]
-        terms = self.terms(seen_bonus=0, similar_penalty=0, similar_hours=0)
+        terms = self.terms(seen_bonus=0, similar_penalty=0)
         result = ranking.rank('score', posts, NOW, terms)
         self.assertEqual([it['url'] for it in result], ['second', 'first'])
         self.assertEqual(result[-1]['score'], -15)

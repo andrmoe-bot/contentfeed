@@ -63,7 +63,7 @@ def compare_match(item, other, terms, now):
         {**{"date": None, "title": item["url"]}, **item, "last_viewed": None},
         {**{"date": None, "title": other["url"]}, **other, "last_viewed": now},
     ]
-    match_terms = dict(terms, similar_penalty=-1, similar_hours=1)
+    match_terms = dict(terms, similar_penalty=-1)
     ranked = ranking.rank("chronological", pair, now, match_terms, lazy=True)
     match = ranked.source[0].get("similar")
     return percent, match["why"] if match else None

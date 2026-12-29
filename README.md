@@ -583,17 +583,12 @@ How alike two items are, from 0 to 100%:
 - Every item is 100% like itself, even without a known length. Set both bases, the folder
   percent and both weights to 0 to disable the similarity penalties entirely, including for opened items.
 
-The similarity penalty fades linearly to zero over 24 hours, updated in whole hours. Every
-recently opened match adds its own similarity × remaining fraction, so the penalty is the sum
-over all of them: two 50% matches opened 12 hours ago together cost the same as one 100% match
-done. With Like something opened at −40, after you
-watch a two-week-old video, its channel's next one, a week old, starts at −30 (75% alike: half of 1 week ÷
-2 weeks on top of the 50% base; next up adds 0 by default); after 12 hours, that penalty is only 15.2, as both
-are now half a day older (76% alike). These examples use the default 50% subscription base and age-only
-measured similarity.
-Something you've opened then starts at −43 (−3 for opened and −40 for being like itself),
-reaches −23 after 12 hours, and −3 after 24 hours. Both similarity penalties are 0, so off, by
-default.
+**Like something opened** sets the points for 100% similarity in the first hour. Each match
+contributes those points multiplied by its similarity fraction and divided by the hours since
+it was opened, rounded up to at least 1. At −40 points, a post's match to itself contributes
+−40 through the first hour, −20 just after one hour, and −1.67 at 24 hours. The combined penalty is
+rounded to two decimal places, so it disappears when the total rounds to zero. Both
+similarity penalties default to 0.
 
 The feed is built from the top down, choosing the highest current score after accounting for
 similarity to all posts already placed. Less-similar posts can overtake closer matches from the
