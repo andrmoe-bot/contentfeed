@@ -1,7 +1,7 @@
 """Sequences within a subscription: which posts are parts of the same sequence, and in what order.
 
 Sequences come from imported playlists or explicit sequence and episode metadata.
-A sequence is excluded if its membership is a proper superset of another sequence's.
+Sequences with no subscription posts, every subscription post, or all parts of a smaller sequence are excluded.
 """
 
 from typing import Any, TypedDict
@@ -23,6 +23,7 @@ class SequenceGroup(TypedDict):
     posts: list[dict[str, Any]]
     prev: dict[str, dict[str, Any]]
     contained: list[SequenceReference]
+    coverage: str | None
 
 
 class PostSequence(TypedDict):
@@ -41,7 +42,7 @@ class SequenceEntry(TypedDict):
 
 def _chained(kind: str, ident: str, title: str, url: str | None, posts: list[dict[str, Any]]) -> SequenceGroup:
     """A group whose parts follow each other in list order, last part first."""
-    return {"kind": kind, "id": ident, "title": title, "url": url, "posts": posts, "contained": [],
+    return {"kind": kind, "id": ident, "title": title, "url": url, "posts": posts, "contained": [], "coverage": None,
             "prev": {p["url"]: posts[i + 1] for i, p in enumerate(posts[:-1])}}
 
 
@@ -74,16 +75,23 @@ def groups(subscription: dict[str, Any], *, excluded: bool = False) -> list[Sequ
         candidates.append((group, members))
 
     out = []
+    post_urls = {p["url"] for p in items}
     for group, members in candidates:
         contained = [other for other, other_members in candidates if other_members and other_members < members]
-        if excluded and contained:
+        coverage = None
+        if not group["posts"]:
+            coverage = "empty"
+        elif post_urls <= members:
+            coverage = "all"
+        if excluded and (coverage or contained):
+            group["coverage"] = coverage
             group["contained"] = [
                 {"title": other["title"], "url": other["url"],
                  "first": other["posts"][-1]["url"] if other["posts"] else None}
                 for other in contained
             ]
             out.append(group)
-        elif not excluded and not contained and group["posts"]:
+        elif not excluded and not (coverage or contained):
             out.append(group)
     if not excluded:
         assigned = {p["url"] for group in out for p in group["posts"]}
@@ -95,7 +103,7 @@ def groups(subscription: dict[str, Any], *, excluded: bool = False) -> list[Sequ
         for posts in loose.values():
             if posts:
                 out.append({"kind": "loose", "id": None, "title": None, "url": None, "posts": posts,
-                            "prev": {}, "contained": []})
+                            "prev": {}, "contained": [], "coverage": None})
     return out
 
 

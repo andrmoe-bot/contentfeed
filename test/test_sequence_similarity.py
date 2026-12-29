@@ -102,7 +102,7 @@ class ListingTests(unittest.TestCase):
     """What a card's footer names: each sequence a post is in, with its page or its first part."""
 
     def test_playlists_link_to_youtube_by_name(self):
-        sub = {'items': [{'url': 'v1', 'youtube': 'y1'}, {'url': 'v2', 'youtube': 'y2'}],
+        sub = {'items': [{'url': 'v1', 'youtube': 'y1'}, {'url': 'v2', 'youtube': 'y2'}, {'url': 'other'}],
                'youtube_playlists': [{'id': 'p', 'title': 'Builds', 'videos': ['y1', 'y2']}]}
         self.assertEqual(sequences.listing(sub)['v2'], [{'id': 'playlist:p', 'title': 'Builds',
                                                       'url': sequences.PLAYLIST_URL + 'p', 'first': 'v1'}])
@@ -110,5 +110,5 @@ class ListingTests(unittest.TestCase):
     def test_seasons_and_books_link_to_their_page(self):
         posts = [{'url': f'e{i}', 'sequence': 's2', 'episode': [2, i], 'sequence_title': 'Show · Season 2',
                   'sequence_url': 'https://tv.example/s2'} for i in (2, 1)]
-        self.assertEqual(sequences.listing({'title': 'Show', 'items': posts})['e2'],
+        self.assertEqual(sequences.listing({'title': 'Show', 'items': posts + [{'url': 'other'}]})['e2'],
                          [{'id': 'sequence:s2', 'title': 'Show · Season 2', 'url': 'https://tv.example/s2', 'first': 'e1'}])

@@ -191,7 +191,7 @@ a "Missing details" section listing the posts without a length or exact date, an
 lists its books, seasons and playlists in order, each with
 a picture (its first part's: a book's cover, an episode's or a video's thumbnail), how many parts it has, how many you've opened, its length and its next up part; a sequence's name opens it in order
 on its first part's page, and ↗ opens its own page at the source. The Excluded sequences view lists
-sequences that contain all the parts of a smaller sequence and shows which sequences each contains. From the subscription page you can move a
+sequences that contain no posts, every post, or all parts of a smaller sequence and shows which sequences each contains. From the subscription page you can move a
 subscription to another folder, check a feed now and unsubscribe. Every change is written straight to `feeds.txt`, keeping
 your comments in it. Unsubscribing also forgets which of its posts you opened or tagged (unless a post is
 also in another subscription), so subscribing again starts afresh. Removing a
@@ -540,9 +540,8 @@ and imported once, with its name; failures retry automatically. Playlists import
 saved are imported again once.
 
 Shows use episode order within each season, and books use chapter order. Post titles do not define
-sequences. A sequence that contains all the parts of a smaller sequence in the same subscription is
-listed under **Excluded sequences** and does not affect ranking or Next up. Sequences with identical
-membership remain eligible.
+sequences. A sequence with no posts, every post, or all parts of a smaller sequence in the same
+subscription is listed under **Excluded sequences** and does not affect ranking or Next up.
 
 A card names each sequence its post is in next to the subscription. The name links to the first part
 and ↗ opens the sequence at the source when a source page is available.

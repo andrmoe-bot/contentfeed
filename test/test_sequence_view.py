@@ -58,6 +58,7 @@ class SequenceSummaryTests(unittest.TestCase):
 
     def test_containment_applies_across_sequence_types(self):
         items = [ep(v, 1, i, youtube=v) for i, v in enumerate(("a", "b", "c"), 1)]
+        items.append({"url": "other", "title": "Unrelated"})
         for videos, included, excluded in [
             (["a", "b"], "playlist:PL", "sequence:s1"),
             (["a", "b", "c", "d"], "sequence:s1", "playlist:PL"),
@@ -67,18 +68,30 @@ class SequenceSummaryTests(unittest.TestCase):
                 self.assertEqual([s["id"] for s in self.summary(items, **sub)], [included])
                 self.assertEqual([s["id"] for s in self.summary(items, excluded=True, **sub)], [excluded])
 
-    def test_only_playlist_can_cover_every_channel_video(self):
+    def test_empty_and_all_post_playlists_are_excluded(self):
         items = [{"url": v, "youtube": v, "title": v} for v in ("b", "a")]
-        sub = {"feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCabc",
-               "youtube_playlists": [{"id": "all", "videos": ["a", "b"]}, {"id": "empty", "videos": []}]}
-        self.assertEqual([s["id"] for s in self.summary(items, **sub)], ["playlist:all"])
-        self.assertEqual(self.summary(items, excluded=True, **sub), [])
+        sub = {"youtube_playlists": [{"id": "all", "videos": ["a", "b", "extra"]},
+                                     {"id": "empty", "videos": []},
+                                     {"id": "unmatched", "videos": ["unknown"]}]}
+        self.assertEqual(self.summary(items, **sub), [])
+        excluded = self.summary(items, excluded=True, **sub)
+        self.assertEqual([(s["id"], s["coverage"], s["posts"], s["first"]) for s in excluded],
+                         [("playlist:all", "all", 2, "a"), ("playlist:empty", "empty", 0, None),
+                          ("playlist:unmatched", "empty", 0, None)])
+        self.assertEqual(excluded[0]["contained"], [])
+
+    def test_explicit_sequence_covering_every_post_is_excluded(self):
+        items = [ep("a2", 1, 2), ep("a1", 1, 1)]
+        self.assertEqual(self.summary(items), [])
+        excluded = self.summary(items, excluded=True)
+        self.assertEqual([(s["id"], s["coverage"]) for s in excluded], [("sequence:s1", "all")])
+        self.assertEqual(sequences.memberships({"items": items}), {})
 
     def test_thumbnail_is_the_first_part_s_picture_or_another_s(self):
         first, second = self.summary([ep("a2", 1, 2, image="/a2.jpg"), ep("a1", 1, 1, image="/a1.jpg"),
                                       ep("b2", 2, 2, image="/b2.jpg"), ep("b1", 2, 1)])
         self.assertEqual((first["image"], second["image"]), ("/a1.jpg", "/b2.jpg"))
-        self.assertIsNone(self.summary([ep("c1", 3, 1)])[0]["image"])
+        self.assertIsNone(self.summary([ep("c1", 3, 1), {"url": "other"}])[0]["image"])
 
     def test_playlists_imported_without_names_are_imported_again(self):
         subs = {"named": {"playlists_loaded": 1, "older_loaded": 1, "youtube_playlists": [{"id": "P", "title": None}]},

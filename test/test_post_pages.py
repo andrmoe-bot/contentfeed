@@ -36,6 +36,11 @@ class PostPageTests(unittest.TestCase):
         server.subscriptions[self.sub] = {'title': 'Example', 'items': self.posts}
         self.url = self.posts[1]['url']
 
+    def add_unrelated_post(self):
+        server.subscriptions[self.sub]['items'] = self.posts + [
+            dict(url='https://example.com/other', title='Unrelated', published=1, estimated_minutes=20, media=None)
+        ]
+
     def page(self, url=None, limit=300, **kwargs):
         return server.feed('score', limit, post_url=url or self.url, **kwargs)
 
@@ -74,6 +79,7 @@ class PostPageTests(unittest.TestCase):
         self.assertEqual(server.feed('score', 1, subscription_url=self.sub, search='needle')['total'], 1)
 
     def test_post_search_keeps_target_and_filters_related_posts(self):
+        self.add_unrelated_post()
         page = self.page(search='Part 1', limit=1)
         self.assertEqual(page['item']['url'], self.url)
         self.assertEqual(self.urls(page['sequences'][0]['items']), [self.posts[2]['url']])
@@ -160,17 +166,19 @@ class PostPageTests(unittest.TestCase):
             self.check_explicit_sequence_order_and_similarity()
 
     def check_explicit_sequence_order_and_similarity(self):
+        self.add_unrelated_post()
         page = self.page()
         self.assertEqual(page['item']['url'], self.url)
         self.assertEqual(self.urls(page['sequences'][0]['items']), self.urls(self.posts[::-1]))
         self.assertEqual(page['sequences'][0]['total'], 3)
         self.assertNotIn(self.url, self.urls(page['similar']['items']))
-        self.assertEqual(page['similar']['total'], 2)
+        self.assertEqual(page['similar']['total'], 3)
         for p in page['similar']['items']:
             self.assertEqual(p['related_percent'], match_percent(page['item'], p, ranking.TERMS, server.time.time()))
         self.assertEqual(server.viewed, {})  # Browsing the page does not open its source.
 
     def test_overlapping_playlists_keep_imported_order(self):
+        self.add_unrelated_post()
         for p in self.posts:
             p.pop("sequence")
             p['youtube'] = p['url'].rsplit('/', 1)[-1]
@@ -185,6 +193,7 @@ class PostPageTests(unittest.TestCase):
         self.assertIn('PLone', page['sequences'][0]['url'])
 
     def test_explicit_episode_sequence_and_no_sequence(self):
+        self.add_unrelated_post()
         for i, p in enumerate(self.posts):
             p.update(sequence='show', episode=[1, 3 - i])
         page = self.page()
@@ -212,15 +221,17 @@ class PostPageTests(unittest.TestCase):
         self.assertEqual(self.page(terms=terms)['similar'], {'items': [], 'total': 0})
 
     def test_limits_do_not_hide_target_or_memberships(self):
+        self.add_unrelated_post()
         page = self.page(url=self.posts[2]['url'], limit=1)
         self.assertEqual(page['item']['url'], self.posts[2]['url'])
         self.assertEqual(len(page['sequences'][0]['items']), 1)
         self.assertEqual(page['sequences'][0]['total'], 3)
         self.assertEqual(len(page['similar']['items']), 1)
-        self.assertEqual(page['similar']['total'], 2)
+        self.assertEqual(page['similar']['total'], 3)
         self.assertEqual(len(self.page(limit=3)['sequences'][0]['items']), 3)
 
     def test_scores_and_view_state_do_not_change_cached_main_feed(self):
+        self.add_unrelated_post()
         before = copy.deepcopy(server.feed('score'))
         page = self.page()
         self.assertEqual(page['item']['score'], ranking.TERMS['sequence_penalty'])
@@ -253,6 +264,7 @@ class PostPageTests(unittest.TestCase):
             self.assertEqual(enrich.call_args.args[0][0]['url'], self.url)
 
     def test_http_routes_validation_and_etag(self):
+        self.add_unrelated_post()
         httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
         httpd.ranker = 'score'
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)

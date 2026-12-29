@@ -1925,6 +1925,7 @@ def sequence_summary(sub_url: str, *, excluded: bool = False) -> list[dict[str, 
                    "next_up": {"url": nxt["url"], "title": nxt.get("title") or nxt["url"]} if nxt else None}
         if excluded:
             summary["contained"] = group["contained"]
+            summary["coverage"] = group["coverage"]
         out.append(summary)
     return out
 
