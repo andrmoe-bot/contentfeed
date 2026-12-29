@@ -225,9 +225,10 @@ class PlaylistIntegrationTests(server_tests.FeedCacheTests):
         import ranking
         first = dict(self.post, youtube='a', title='First', url='https://www.youtube.com/watch?v=a', video_metadata_checked=1)
         second = dict(self.post, youtube='b', title='Second', url='https://www.youtube.com/watch?v=b', video_metadata_checked=1)
+        unrelated = dict(first, youtube='c', title='Unrelated', url='https://www.youtube.com/watch?v=c')
         self.post = first
         entry = server.subscriptions[self.url]
-        entry.update(feed_url='https://www.youtube.com/feeds/videos.xml?channel_id=UCabc', items=[second, first])
+        entry.update(feed_url='https://www.youtube.com/feeds/videos.xml?channel_id=UCabc', items=[second, first, unrelated])
         # Populate the ranking cache before import; importing must invalidate it.
         before = server.feed('score')
         self.assertFalse(any(p.get('sequence_first') for p in before['items']))

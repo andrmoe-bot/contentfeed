@@ -114,6 +114,8 @@ class SimilaritySettingsTests(unittest.TestCase):
              'published': now - 10 * 86400, 'estimated_minutes': 10, 'media': None},
             {'url': 'https://example.com/candidate', 'title': 'Building a CPU part 2', 'sequence': 'cpu', 'episode': [2],
              'published': now - 30 * 86400, 'estimated_minutes': 40, 'media': None},
+            {'url': 'https://example.com/other', 'title': 'Unrelated',
+             'published': now - 60 * 86400, 'estimated_minutes': 15, 'media': None},
         ]
         with contextlib.ExitStack() as stack:
             server.FEEDS_FILE.write_text(sub)

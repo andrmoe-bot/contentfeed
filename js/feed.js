@@ -355,6 +355,7 @@ function containedSequences(sequences) {
 // One row of the subscription's Sequences view: a picture (its first part's), the sequence's name, which opens its first part's page (the sequence
 // in order), a link to its own page elsewhere, if it has one, how much of it you've opened and its next up part.
 function sequenceRow(s, excluded) {
+  const coverage = { empty: "No posts in this subscription", all: "Contains every post in this subscription" };
   const counts = [`${s.posts} part${s.posts === 1 ? "" : "s"}`, `${s.opened} opened`, lengthLabel(s.minutes)];
   const firstUrl = `/post?url=${encodeURIComponent(s.first)}`;
   const href = excluded && s.url ? s.url : firstUrl;
@@ -369,6 +370,7 @@ function sequenceRow(s, excluded) {
       el("a", { href, title: excluded ? (s.url ? "Open at the source" : "Open the first part") : "This sequence in order" }, s.title),
       s.url && !excluded ? el("a", { class: "sequence-out", href: s.url, target: "_blank", rel: "noopener noreferrer",
         title: "Its page at the source" }, "↗") : null),
+    s.coverage ? el("div", { class: "sequence-meta" }, coverage[s.coverage]) : null,
     el("div", { class: "sequence-meta" }, counts.filter(Boolean).join(" · "),
       ...(s.next_up ? [" · Next up: ", el("a", { href: `/post?url=${encodeURIComponent(s.next_up.url)}` }, s.next_up.title)] : [])), containedSequences(s.contained)));
 }
@@ -387,7 +389,7 @@ function renderSequenceView() {
     sections.set(currentSubView, section);
   }
   feedEl.append(section);
-  section.children[1].textContent = excluded ? "These sequences contain all the parts of a smaller sequence." : "Books, seasons, playlists and other sequences in this subscription, in order. "
+  section.children[1].textContent = excluded ? "Sequences are excluded when they contain no posts, every post, or all parts of a smaller sequence." : "Books, seasons, playlists and other sequences in this subscription, in order. "
     + "Select a name to open the sequence in order. Select ↗ to open its page at the source.";
   section.children[2].replaceChildren(list.length ? el("ul", { class: "sequence-list" }, ...list.map((s) => sequenceRow(s, excluded)))
     : el("p", { class: "empty" }, query ? "No sequences match your search." : `This subscription has no ${title.toLowerCase()}.`));
