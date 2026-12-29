@@ -91,8 +91,7 @@ DEFAULT_TERMS = {
     "next_up_bonus": 0,  # the post after the one you opened most recently in a subscription
     "seen_bonus": -3,  # items you've opened; below 0 puts them under unopened ones
     "new_sub_bonus": 0,  # for posts from a subscription you've never opened anything from
-    "similar_penalty": 0,  # added per 100% combined similarity to what you opened recently (see similarity):
-    "similar_hours": 24,  # penalty fades linearly to zero this many hours after opening
+    "similar_penalty": 0,  # first-hour points per 100% similarity to an opened item
     "similar_base_percent": 50,  # same-subscription baseline; other similarity fills the remainder
     "similar_sequence_percent": 75,  # baseline for posts in the same sequence; never below the subscription's
     "similar_folder_percent": 25,  # posts from two subscriptions in the same folder
@@ -347,8 +346,7 @@ def explain_similarities(visible: list[dict[str, Any]], source: list[dict[str, A
     if not visible:
         return []
     by_url = {item["url"]: item for item in source}
-    window = terms["similar_hours"]
-    recent_by_sub = recent_view_index(source, now, window) if window else {}
+    recent_by_sub = recent_view_index(source, now) if any(item.get("similar") for item in visible) else {}
     recent_by_folder = recent_folder_index(recent_by_sub) if folder_percent(terms) else {}
     groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
     folders: dict[str, list[dict[str, Any]]] = {}
@@ -414,18 +412,16 @@ def similarity_reason(item: dict[str, Any], other: dict[str, Any], metric: Simil
     return ", ".join(details)
 
 
-def recent_view_index(items: list[dict[str, Any]], now: float, window: float) -> RecentIndex:
-    """Recently viewed items inside the window, indexed by subscription, each as
-    (other, hours since opened, fraction of the window remaining, minutes, sequence ids).
+def recent_view_index(items: list[dict[str, Any]], now: float) -> RecentIndex:
+    """Viewed items indexed by subscription, each as
+    (other, rounded-up hours since opening, reciprocal decay factor, minutes, sequence ids).
     Recency is computed once per viewed item, rather than once per comparison."""
     recent_by_sub: RecentIndex = {}
     for other in items:
         if other["last_viewed"] is None:
             continue
-        hours = hours_since(now, other["last_viewed"])
-        if hours >= window:
-            continue
-        entry = (other, hours, 1 - hours / window, known_minutes(other), sequence_of(other))
+        hours = max(0, math.ceil((now - other["last_viewed"]) / 3600))
+        entry = (other, hours, 1 / max(1, hours), known_minutes(other), sequence_of(other))
         recent_by_sub.setdefault(other["sub"], []).append(entry)
     return recent_by_sub
 
@@ -447,19 +443,17 @@ def recent_folder_index(recent_by_sub: RecentIndex) -> RecentIndex:
 
 
 def similar_to_recent(items: list[dict[str, Any]], now: float, terms: dict[str, Any]) -> None:
-    """Set each item's "similar" to the strongest match after linear recency decay, as
-    {title, hours (since opened), percent, strength, why, total, matches}, or None if all
-    strengths are zero. Strength is similarity percent times the fraction of similar_hours
-    remaining; total and matches sum that strength over every match, and the similar_penalty
-    is based on the sum, not on the strongest match alone."""
+    """Set each item's "similar" to the strongest match after reciprocal recency decay, as
+    {title, hours (since opened), percent, strength, why, total, matches}, or None if the
+    combined points round to zero. Strength is similarity percent divided by elapsed hours
+    rounded up to at least one, and the penalty uses the sum of all match strengths."""
     for it in items:
         it["similar"] = None
-    window = terms["similar_hours"]
     folder_alike = folder_percent(terms)
-    if not terms["similar_penalty"] or not window or not (similarity_enabled(terms) or folder_alike):
+    if not terms["similar_penalty"] or not (similarity_enabled(terms) or folder_alike):
         return
     metric = metric_for(terms)
-    recent_by_sub = recent_view_index(items, now, window)
+    recent_by_sub = recent_view_index(items, now)
     recent_by_folder = recent_folder_index(recent_by_sub) if folder_alike else {}
     # Folders alone (every other measure off) match only across subscriptions.
     own = similarity_enabled(terms)
@@ -506,7 +500,7 @@ def similar_to_recent(items: list[dict[str, Any]], now: float, terms: dict[str, 
                     # Delay explanation strings until the strongest match is known.
                     best = {"title": other["title"], "hours": hours, "percent": percent, "strength": strength,
                             "other": other, "minutes": second}
-        if best:
+        if best and points(terms["similar_penalty"] * total / 100):
             other, second = best.pop("other"), best.pop("minutes")
             best["url"] = other["url"]
             best["why"] = ("itself" if it["url"] == other["url"]
@@ -514,7 +508,7 @@ def similar_to_recent(items: list[dict[str, Any]], now: float, terms: dict[str, 
                            else similarity_reason(it, other, metric, first, second, now))
             best["total"] = total
             best["matches"] = matches
-        it["similar"] = best
+            it["similar"] = best
 
 
 def media_type(item: dict[str, Any]) -> str | None:
@@ -578,14 +572,14 @@ def _similarity_reasons(item: dict[str, Any], terms: dict[str, Any]) -> Reasons:
     like = item.get("similar")
     if not like or not terms["similar_penalty"]:
         return []
-    when = f"opened {hours_label(like['hours'])} ago" if like["hours"] else "opened in the last hour"
+    when = f"opened ~{hours_label(like['hours'])} ago" if like["hours"] > 1 else "opened in the last hour"
     if like["why"] == "itself":
         label = f"100% like itself, {when}"
     else:
         label = f"{like['percent']}% like “{short(like['title'])}”, {when} ({like['why']})"
     if like["matches"] > 1:
         label += f", {like['matches']} matches, {points(like['total'])}% combined"
-    label += f", {points(100 * (1 - like['hours'] / terms['similar_hours']))}% penalty remaining"
+    label += f", {points(100 / max(1, like['hours']))}% penalty remaining"
     return [(label, points(terms["similar_penalty"] * like["total"] / 100))]
 
 

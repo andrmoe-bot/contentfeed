@@ -147,7 +147,7 @@ class FolderSimilarityTests(unittest.TestCase):
         elsewhere = post("hn-1", "hn", date=NOW - 400 * 86400)
         apply_recent_matches([opened, other, elsewhere], NOW, terms)
         self.assertEqual(other["similar"]["percent"], 25)
-        self.assertEqual(other["similar"]["strength"], 12.5)
+        self.assertAlmostEqual(other["similar"]["strength"], 25 / 12)
         self.assertEqual(other["similar"]["why"], "same folder “space”")
         self.assertIsNone(elsewhere["similar"])
         self.assertEqual(opened["similar"]["why"], "itself")

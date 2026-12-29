@@ -493,8 +493,8 @@ function scoreDetail(item, reason) {
   }
   if (item.similar && label.includes("% like")) {
     const like = item.similar;
-    const remaining = 100 * (1 - like.hours / w.similar_hours);
-    const strongest = `${like.percent}% similarity × ${n(remaining)}% remaining · ${like.hours}/${rate(w.similar_hours)} h elapsed`;
+    const remaining = 100 / Math.max(1, like.hours);
+    const strongest = `${like.percent}% similarity × ${n(remaining)}% remaining · ${Math.max(1, like.hours)} h rounded up`;
     return like.matches > 1
       ? `${rate(w.similar_penalty)} × ${n(like.total)}% combined · ${like.matches} matches · strongest ${strongest}`
       : `${rate(w.similar_penalty)} × ${strongest}`;

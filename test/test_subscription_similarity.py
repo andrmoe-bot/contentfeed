@@ -40,7 +40,7 @@ class SubscriptionSimilarityTests(unittest.TestCase):
         first['last_viewed'] = NOW - 12 * 3600
         apply_recent_matches([first, second], NOW, terms)
         self.assertEqual(second['similar']['percent'], 50)
-        self.assertEqual(second['similar']['strength'], 25)
+        self.assertAlmostEqual(second['similar']['strength'], 50 / 12)
         self.assertEqual(first['similar']['percent'], 100)
         disabled = dict(terms, similar_base_percent=0, similar_sequence_percent=0)
         apply_recent_matches([first, second], NOW, disabled)

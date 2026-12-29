@@ -1,4 +1,5 @@
 import copy
+import math
 import random
 import unittest
 from fractions import Fraction
@@ -25,8 +26,7 @@ def item(url, sub=None, age=None, date=NOW):
 def brute_force(items, terms):
     """The original all-pairs algorithm, with tag similarity removed: the strongest match wins,
     and total/matches sum the strength over every match for the penalty."""
-    recent = [it for it in items if it["last_viewed"] is not None
-              and ranking.hours_since(NOW, it["last_viewed"]) < terms["similar_hours"]]
+    recent = [it for it in items if it["last_viewed"] is not None]
     for it in items:
         best = None
         total = 0
@@ -34,18 +34,20 @@ def brute_force(items, terms):
         if terms["similar_penalty"] and (terms["similar_base_percent"] or terms["similar_sequence_percent"] or terms["similar_age_weight"] or terms["similar_length_weight"]):
             for other in recent:
                 percent, why = compare_match(it, other, terms, NOW)
-                hours = ranking.hours_since(NOW, other["last_viewed"])
-                strength = percent * (1 - hours / terms["similar_hours"])
+                hours = max(0, math.ceil((NOW - other["last_viewed"]) / 3600))
+                strength = percent * (1 / max(1, hours))
                 if strength:
                     total += strength
                     matches += 1
                     if not best or strength > best["strength"] or (strength == best["strength"] and why == "itself"):
                         best = {"title": other["title"], "url": other["url"], "hours": hours, "percent": percent,
                                 "strength": strength, "why": why}
-        if best:
+        if best and round(terms["similar_penalty"] * total / 100, 2):
             best["total"] = total
             best["matches"] = matches
-        it["similar"] = best
+            it["similar"] = best
+        else:
+            it["similar"] = None
 
 
 class ViewedPenaltyTests(unittest.TestCase):
@@ -146,11 +148,10 @@ class SimilarityTests(unittest.TestCase):
                       NOW - rng.randrange(100) * 86400) for i in range(200)]
         for it in items:
             it["estimated_minutes"] = rng.choice([None, 0.5, 10, 20, 120])
-        cases = [(24, 40, 1, 0), (24, 40, 1, 1), (24, 40, 0, 1),
-                 (24, 40, 0, 0), (1.5, 40, 2, 3), (0, 40, 1, 1), (24, 0, 1, 1)]
-        for hours, penalty, publish, length in cases:
-            with self.subTest(hours=hours, penalty=penalty, publish=publish, length=length):
-                w = dict(TERMS_ON, similar_base_percent=0, similar_sequence_percent=0, similar_hours=hours,
+        cases = [(40, 1, 0), (40, 1, 1), (40, 0, 1), (40, 0, 0), (40, 2, 3), (0, 1, 1)]
+        for penalty, publish, length in cases:
+            with self.subTest(penalty=penalty, publish=publish, length=length):
+                w = dict(TERMS_ON, similar_base_percent=0, similar_sequence_percent=0,
                          similar_penalty=penalty,
                          similar_age_weight=publish, similar_length_weight=length)
                 expected, actual = copy.deepcopy(items), copy.deepcopy(items)
@@ -158,13 +159,27 @@ class SimilarityTests(unittest.TestCase):
                 apply_recent_matches(actual, NOW, w)
                 self.assertEqual(actual, expected)
 
-    def test_linear_decay_and_cutoff(self):
+    def test_reciprocal_decay_and_cutoff(self):
         w = dict(TERMS_ON, similar_base_percent=0, similar_sequence_percent=0, seen_bonus=0)
-        for age, expected in [(0, -40), (6, -30), (12, -20), (23, -1.67), (24, 0), (25, 0)]:
+        for age, expected in [(0, -40), (0.5, -40), (1, -40), (1.01, -20),
+                              (24, -1.67), (7999, -0.01), (8001, 0)]:
             with self.subTest(age=age):
                 it = item("self", age=age)
                 apply_recent_matches([it], NOW, w)
                 self.assertEqual(sum(p for _, p in ranking.score(it, NOW, w)), expected)
+
+    def test_matches_are_summed_before_rounding_to_zero(self):
+        terms = dict(TERMS_ON, seen_bonus=0, above_similarity_penalty=0)
+        candidate = item("candidate", "a")
+        matches = [item(str(i), "a", age=10_000) for i in range(2)]
+        for count, expected in [(1, 0), (2, -0.01)]:
+            with self.subTest(count=count):
+                ranked = ranking.rank("score", [candidate, *matches[:count]], NOW, terms)
+                result = next(post for post in ranked if post["url"] == "candidate")
+                self.assertEqual(result["score"], expected)
+                if not expected:
+                    self.assertIsNone(result["similar"])
+                    self.assertEqual(result["reasons"], [])
 
     def test_recent_weaker_similarity_can_win(self):
         candidate = item("candidate", "a", date=NOW - 15 * 86400)
@@ -309,22 +324,22 @@ class NormalizedSimilarityTests(unittest.TestCase):
         ranked = ranking.rank('score', [first, second], NOW, terms)
         candidate = next(it for it in ranked if it['url'] == first['url'])
         self.assertEqual(candidate['similar']['percent'], 50)
-        self.assertEqual(candidate['similar']['strength'], 25)
-        self.assertEqual(candidate['score'], -10)
+        self.assertAlmostEqual(candidate['similar']['strength'], 50 / 12)
+        self.assertEqual(candidate['score'], -1.67)
         reason = candidate['reasons'][0]['label']
         self.assertIn('age 50%', reason)
         self.assertIn('length 50%', reason)
         self.assertIn('normalized', reason)
-        self.assertIn('50% penalty remaining', reason)
+        self.assertIn('8.33% penalty remaining', reason)
 
     def test_strongest_combined_match_wins_after_recency_decay(self):
         candidate = dict(item('candidate', 'feed', date=NOW - 15 * 86400), estimated_minutes=10)
-        near = dict(item('near', 'feed', age=0, date=NOW - 15 * 86400), estimated_minutes=100)
-        far = dict(item('far', 'feed', age=6, date=NOW - 30 * 86400), estimated_minutes=10)
+        near = dict(item('near', 'feed', age=1, date=NOW - 15 * 86400), estimated_minutes=100)
+        far = dict(item('far', 'feed', age=2, date=NOW - 30 * 86400), estimated_minutes=10)
         apply_recent_matches([candidate, near, far], NOW, self.terms())
-        self.assertEqual(candidate['similar']['title'], 'far')
-        self.assertEqual(candidate['similar']['percent'], 75)
-        self.assertEqual(candidate['similar']['strength'], 56.25)
+        self.assertEqual(candidate['similar']['title'], 'near')
+        self.assertEqual(candidate['similar']['percent'], 55)
+        self.assertEqual(candidate['similar']['strength'], 55)
 
     def test_penalty_sums_all_matches_not_just_the_strongest(self):
         terms = dict(TERMS_ON, similar_base_percent=0, similar_sequence_percent=0, seen_bonus=0, above_similarity_penalty=0)
@@ -333,12 +348,12 @@ class NormalizedSimilarityTests(unittest.TestCase):
         older = item('older', 'a', age=6, date=NOW - 30 * 86400)
         ranked = ranking.rank('score', [candidate, fresh, older], NOW, terms)
         cand = next(it for it in ranked if it['url'] == 'candidate')
-        # Both matches are 50% similar (15 and 30 days old); fresh counts fully, older at 75% remaining.
+        # Both matches are 50% similar (15 and 30 days old); fresh counts fully, older at one sixth.
         self.assertEqual(cand['similar']['matches'], 2)
-        self.assertEqual(cand['similar']['total'], 87.5)
+        self.assertAlmostEqual(cand['similar']['total'], 50 + 50 / 6)
         self.assertEqual(cand['similar']['strength'], 50)  # still the strongest single match
-        self.assertEqual(cand['score'], -35)  # -40 x 87.5% combined, not -40 x 50%
-        self.assertIn('2 matches, 87.5% combined', cand['reasons'][0]['label'])
+        self.assertEqual(cand['score'], -23.33)
+        self.assertIn('2 matches, 58.33% combined', cand['reasons'][0]['label'])
 
     def test_length_similarity_changes_feed_order(self):
         anchor = dict(item('anchor', 'feed', age=0), estimated_minutes=10)

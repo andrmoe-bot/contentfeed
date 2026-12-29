@@ -59,9 +59,8 @@ const SETTINGS = [
     hint: "Times the task's priority number, 1 (highest) to 9 (lowest); no priority counts as 9. Use a negative value to favour higher priorities." },
   { group: "tasks", key: "task_bonus", label: "Every task", after: "points" },
 
-  { group: "similarity", key: "similar_penalty", label: "Like something opened", after: "points, fading over",
-    extra: { key: "similar_hours", after: "hours" },
-    hint: "Per 100% similarity to each post you opened recently." },
+  { group: "similarity", key: "similar_penalty", label: "Like something opened", after: "points in the first hour",
+    hint: "Per 100% similarity to each opened post, divided by the hours since opening, rounded up to at least 1." },
   { group: "similarity", key: "above_similarity_penalty", label: "Like posts above", after: "points",
     hint: "Per 100% similarity to each post above it, to mix up the feed." },
   { group: "similarity", measure: true, key: "similar_base_percent", label: "Same subscription", after: "% alike",
