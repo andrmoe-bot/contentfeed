@@ -274,7 +274,7 @@ function card(item) {
   else if (media) art.append(media);
   art.append(link);
   // The score's details, then one footer row: links to the post's page, its subscription and each sequence
-  // it's in (a playlist, a season, a book or posts with numbered titles), then when it was viewed and its
+  // it's in (a playlist, a season or a book), then when it was viewed and its
   // color dots. A sequence with a page of its own links there; others link to their first part's page here,
   // which lists them in order.
   const links = el("div", { class: "card-links" },
@@ -342,6 +342,16 @@ function render() {
   renderList(feedEl, items, "feed");
 }
 
+function containedSequences(sequences) {
+  if (!sequences?.length) return null;
+  return el("div", { class: "sequence-meta" },
+    el("span", {}, "Contains"),
+    el("ul", { class: "sequence-contained" }, ...sequences.map((s) => {
+      const href = s.url || (s.first ? `/post?url=${encodeURIComponent(s.first)}` : null);
+      return el("li", {}, href ? el("a", { href }, s.title) : s.title);
+    })));
+}
+
 // One row of the subscription's Sequences view: a picture (its first part's), the sequence's name, which opens its first part's page (the sequence
 // in order), a link to its own page elsewhere, if it has one, how much of it you've opened and its next up part.
 function sequenceRow(s, excluded) {
@@ -356,11 +366,11 @@ function sequenceRow(s, excluded) {
   }
   return el("li", { class: "sequence-row" }, thumb, el("div", { class: "sequence-text" },
     el("div", { class: "sequence-name" },
-      el("a", { href, title: excluded && s.url ? "Open at the source" : "This sequence in order" }, s.title),
+      el("a", { href, title: excluded ? (s.url ? "Open at the source" : "Open the first part") : "This sequence in order" }, s.title),
       s.url && !excluded ? el("a", { class: "sequence-out", href: s.url, target: "_blank", rel: "noopener noreferrer",
         title: "Its page at the source" }, "↗") : null),
     el("div", { class: "sequence-meta" }, counts.filter(Boolean).join(" · "),
-      ...(s.next_up ? [" · Next up: ", el("a", { href: `/post?url=${encodeURIComponent(s.next_up.url)}` }, s.next_up.title)] : []))));
+      ...(s.next_up ? [" · Next up: ", el("a", { href: `/post?url=${encodeURIComponent(s.next_up.url)}` }, s.next_up.title)] : [])), containedSequences(s.contained)));
 }
 
 function renderSequenceView() {

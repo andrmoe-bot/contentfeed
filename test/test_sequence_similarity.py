@@ -81,13 +81,13 @@ class SequenceSimilarityTests(unittest.TestCase):
 
 
 class MembershipTests(unittest.TestCase):
-    def test_title_sequence_and_loose_posts(self):
+    def test_numbered_titles_do_not_define_memberships(self):
         posts = [{'url': u, 'title': t} for u, t in
                  [('e', 'CPU part 3'), ('d', 'Bread'), ('c', 'CPU part 2'), ('b', 'GPU 1 of 2'),
                   ('a', 'CPU part 1')]]
         found = sequences.memberships({'items': posts})
-        self.assertEqual(found, {'a': ['titles:a'], 'c': ['titles:a'], 'e': ['titles:a']})
-        self.assertEqual({s['id'] for s in sequences.of_post({'items': posts}, 'c')}, {'titles:a'})
+        self.assertEqual(found, {})
+        self.assertEqual(sequences.of_post({'items': posts}, 'c'), [])
 
     def test_playlists_and_episodes(self):
         sub = {'items': [{'url': 'v1', 'youtube': 'y1'}, {'url': 'v2', 'youtube': 'y2'}, {'url': 'v3', 'youtube': 'y3'}],
@@ -100,11 +100,6 @@ class MembershipTests(unittest.TestCase):
 
 class ListingTests(unittest.TestCase):
     """What a card's footer names: each sequence a post is in, with its page or its first part."""
-
-    def test_title_sequence_are_named_by_their_first_part(self):
-        posts = [{'url': u, 'title': t} for u, t in [('e', 'CPU part 3'), ('c', 'CPU part 2'), ('z', 'CPU part 1')]]
-        entry = {'id': 'titles:c', 'title': 'CPU part 1', 'url': None, 'first': 'z'}
-        self.assertEqual(sequences.listing({'items': posts}), {'e': [entry], 'c': [entry], 'z': [entry]})
 
     def test_playlists_link_to_youtube_by_name(self):
         sub = {'items': [{'url': 'v1', 'youtube': 'y1'}, {'url': 'v2', 'youtube': 'y2'}],
