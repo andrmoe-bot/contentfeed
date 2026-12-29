@@ -23,7 +23,7 @@ class SourceTableTests(unittest.TestCase):
 
     def test_every_saved_kind_has_an_entry(self):
         self.assertEqual(set(server.SOURCE_BY_NAME), {"list", "nrk", "nb", "hbomax", "jellyfin",
-                                               "audiobookshelf", "caldav", "feed", "page", "youtube"})
+                                               "audiobookshelf", "caldav", "feed", "fdr", "page", "youtube"})
 
     def test_nb_newspaper_search_reads_only_matching_series(self):
         url = "https://www.nb.no/search?mediatype=aviser&series.exact=Salten"

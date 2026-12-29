@@ -37,7 +37,7 @@ def fetch_post_metadata(url):
 
 def mock_post_metadata(fetch):
     """Use a fake page response while letting the page job update the real cache."""
-    def fill(url, item):
+    def fill(url, item, read_video_page=None):
         item.update(fetch(url))
 
     return patch.object(server.pages, "fetch_page_metadata", side_effect=fill)

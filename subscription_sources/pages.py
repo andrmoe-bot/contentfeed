@@ -20,7 +20,7 @@ feed first saw it.
 """
 
 import json
-from collections.abc import Set
+from collections.abc import Callable, Set
 from typing import Any
 
 from outbound import Response
@@ -30,14 +30,13 @@ import urllib.error
 import xml.etree.ElementTree as ET
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
-from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
+import feeds
 from content_length import mp3_minutes, mp4_minutes, page_minutes
+from feeds import MAX_FEED_BYTES, FeedError, MetaParser, html_to_text, is_audio_url, local, open_url, parse_date
 
-from . import feeds, hbomax, nb, youtube
-from .feeds import MAX_FEED_BYTES, FeedError, MetaParser, html_to_text, is_audio_url, local, open_url, parse_date
+from .page_listings import GENERIC, Links, audio_card, text_date
 from .source import Source, saved_urls
 
 MP4_FILE = re.compile(r"\.(mp4|m4v|mov)$", re.I)
@@ -50,11 +49,13 @@ MAX_POST_PAGE_BYTES = 1_000_000
 GONE_STATUSES = (404, 410)
 
 
-def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
-    # The video ID and thumbnail are available even if the watch page fails to load.
-    video_id = youtube.youtube_id(url)
-    if video_id:
-        item.update(youtube=video_id, image=youtube.video_thumbnail(video_id))
+# A provider can read the HTML and supply the runtime for a video page it recognizes.
+VideoPageReader = Callable[[str, Response, str], tuple[str, float | None] | None]
+
+
+def fetch_page_metadata(
+    url: str, item: dict[str, Any], read_video_page: VideoPageReader | None = None,
+) -> None:
     try:
         # Request just the header of a URL that points to an audio file.
         headers = {"Range": f"bytes=0-{AUDIO_HEAD_BYTES - 1}"} if feeds.is_audio_url(url) else None
@@ -69,33 +70,27 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
             elif "html" in ctype:
                 charset = resp.headers.get_content_charset() or "utf-8"
                 parser = feeds.MetaParser()
-                episode_page = hbomax.is_episode_page(url) or hbomax.is_episode_page(final_url)
-                if video_id:
-                    # Read a YouTube watch page and extract its runtime from the player data.
-                    html = resp.read(feeds.MAX_WATCH_PAGE_BYTES).decode(charset, errors="replace")
-                    minutes = youtube.youtube_minutes(html)
-                elif episode_page:
-                    html = resp.read(feeds.MAX_WATCH_PAGE_BYTES).decode(charset, errors="replace")
-                    minutes = hbomax.episode_minutes(html)
+                video_page = read_video_page(url, resp, charset) if read_video_page is not None else None
+                if video_page is None:
+                    html, runtime = resp.read(MAX_POST_PAGE_BYTES).decode(charset, errors="replace"), None
                 else:
-                    html, minutes = resp.read(MAX_POST_PAGE_BYTES).decode(charset, errors="replace"), None
+                    html, runtime = video_page
                 parser.feed(html)
                 m = parser.meta
                 # A page with a video file but no length for it, such as stortinget.no's archive, gives
                 # the file's own length, not the time to read the page's text.
                 video_file = None
-                if not video_id:
-                    # Open Graph video metadata can point to an embedded player. Only accept an MP4 file there.
-                    if parser.video and not parser.video.startswith("blob:"):
-                        candidate = urljoin(final_url, parser.video)
-                    else:
-                        candidate = urljoin(final_url, m.get("og:video:secure_url") or m.get("og:video:url") or m.get("og:video") or "")
-                        if not MP4_FILE.search(urlparse(candidate).path):
-                            candidate = ""
-                    if urlparse(candidate).scheme in ("http", "https"):
-                        video_file = candidate
+                # Open Graph video metadata can point to an embedded player. Only accept an MP4 file there.
+                if parser.video and not parser.video.startswith("blob:"):
+                    candidate = urljoin(final_url, parser.video)
+                else:
+                    candidate = urljoin(final_url, m.get("og:video:secure_url") or m.get("og:video:url") or m.get("og:video") or "")
+                    if not MP4_FILE.search(urlparse(candidate).path):
+                        candidate = ""
+                if urlparse(candidate).scheme in ("http", "https"):
+                    video_file = candidate
                 # On NRK TV, the player determines the runtime.
-                video = bool(video_id) or urlparse(url).netloc.removeprefix("www.") == "tv.nrk.no"
+                video = urlparse(url).netloc.removeprefix("www.") == "tv.nrk.no"
                 # A podcast episode's page, the only place left to find its audio once it has dropped off
                 # its feed, gives the audio's length too, never the time to read its show notes.
                 audio_file = None
@@ -127,8 +122,8 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
                         if urlparse(candidate).scheme in ("http", "https"):
                             audio_file = candidate
                             break
-                item["estimated_minutes"] = minutes
-                if not episode_page and minutes is None:
+                item["estimated_minutes"] = runtime
+                if video_page is None:
                     item["estimated_minutes"] = page_minutes(
                         parser, video=video or bool(video_file) or bool(audio_file))
                 # If the file's length can't be read either, the length stays empty rather than the time to
@@ -179,7 +174,7 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
                 img = m.get("og:image") or m.get("og:image:url") or m.get("twitter:image")
                 if img and "image" not in item:
                     item["image"] = urljoin(final_url, img)
-                if episode_page or (parser.video and not parser.video.startswith("blob:")):
+                if video_page is not None or (parser.video and not parser.video.startswith("blob:")):
                     item["media"] = "video"
                 item["site"] = m.get("og:site_name") or ""
                 if published := meta_date(parser):  # for a subscription's post whose source has none
@@ -191,121 +186,20 @@ def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
         if isinstance(e, urllib.error.HTTPError) and e.code in GONE_STATUSES:
             item["gone"] = True  # the page says it's no longer there, not merely that it failed
 
-def fetch_post_metadata(url: str, item: dict[str, Any]) -> None:
-    """Read metadata for a single post URL."""
-    # NB item URLs get their details through the National Library API.
-    if nb.item_id(url):
-        try:
-            item.update(nb.details(url), icon=nb.ICON)
-        except Exception as e:
-            item["error"] = str(e)[:200]
-    else:
-        fetch_page_metadata(url, item)
-
-
 MIN_POSTS = 2
 MAX_POSTS = 200  # read from the page; some list a whole series at once, oldest first
-SKIPPED_TAGS = {"nav", "header", "footer"}
 # Paths to lists rather than posts, such as /blog/category/news or /blog/page/2
 LIST_PARTS = {"tag", "tags", "category", "categories", "topic", "topics", "author", "authors", "page", "search", "feed"}
 NOT_PAGES = re.compile(r"\.(pdf|png|jpe?g|gif|svg|webp|mp4|zip|xml|json|css|js)$", re.I)
 SOCIAL = {"x.com", "twitter.com", "linkedin.com", "facebook.com", "instagram.com", "youtube.com", "github.com",
           "bsky.app", "threads.net", "tiktok.com", "discord.gg", "t.me", "forms.gle", "docs.google.com"}
-MONTH_NAMES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
-MONTH = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
-DATES = [  # (pattern, order of year, month and day in it)
-    (re.compile(r"\b(\d{4})[-/](\d{2})[-/](\d{2})\b"), "ymd"),
-    (re.compile(rf"\b{MONTH}\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})\b", re.I), "mdy"),
-    (re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+{MONTH},?\s+(\d{{4}})\b", re.I), "dmy"),
-]
 # Metadata that gives a page's date, most telling first
 DATE_META = ("article:published_time", "datepublished", "citation_publication_date", "citation_online_date",
              "citation_date", "dc.date", "date")
 # What separates a page's title from the site's name, as in "Some post | Example"
 TITLE_SUFFIX = re.compile(r"\s+[|–—·•\\-]\s+[^|–—·•\\]{1,60}$")
-# Link text that isn't a title
-GENERIC = {"read more", "learn more", "continue reading", "read", "more", "read the post", "read article", "view", "see more"}
-# What holds a link and the text that goes with it, such as an audio file's row in a table
-ROWS = {"tr", "li", "article"}
-CELLS = {"td", "th", "p", "div", "span", "h1", "h2", "h3", "h4", "h5", "h6", "dt", "dd"}
-# A cell that is just a date, as archives write them: 1924/06/26, 1924-06, or 1920
-CELL_DATE = re.compile(r"(\d{4})(?:[-/.](\d{1,2}))?(?:[-/.](\d{1,2}))?")
-# A length written in brackets, as in "(4 min.)", "(13 min 42 sec)", "(Total program 36 min)", "(25 secs)" or "(7 m",
-# also where the closing bracket is missing at the end
-LENGTH = re.compile(r"\([^()]*?\b(?:(\d+)\s*m(?:in(?:ute)?s?)?\.?\s*)?(?:(\d+)\s*sec(?:ond)?s?\.?)?\s*(?:\)|$)", re.I)
-SHORT_TITLE = 120
 WORKERS = 6  # posts' pages read at the same time
 MAX_SITEMAPS = 5  # read from a sitemap index
-
-
-class Links(HTMLParser):
-    """The page's links outside <nav>, <header> and <footer>, in order, with each one's text, headings,
-    picture and <time datetime>, and the table row or list item it's in, as its cells' texts. An <audio>
-    file counts as a link too."""
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.links: list[dict[str, Any]] = []
-        self.skipping = 0
-        self.open: dict[str, Any] | None = None
-        self.heading = 0
-        self.rows: list[dict[str, Any]] = []  # the rows the parser is in, innermost last
-        self.in_audio = False
-
-    def link(self, href: str) -> dict[str, Any]:
-        row = self.rows[-1] if self.rows else None
-        return {"href": href, "text": [], "headings": [], "image": None, "time": None, "row": row}
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        a = {k.lower(): (v or "") for k, v in attrs}
-        if tag in ROWS:
-            self.rows.append({"cells": [""]})
-        elif (tag in CELLS or tag in ("a", "br")) and self.rows:
-            self.rows[-1]["cells"].append("")
-        if tag == "audio":
-            self.in_audio = True
-        if tag in SKIPPED_TAGS:
-            self.skipping += 1
-        elif tag == "a" and a.get("href") and not self.skipping:
-            self.open = self.link(a["href"])
-            self.links.append(self.open)
-            self.heading = 0
-        elif tag in ("audio", "source") and self.in_audio and a.get("src") and not self.skipping:
-            self.links.append(self.link(a["src"]))
-        elif self.open:
-            if tag == "img" and not self.open["image"]:
-                self.open["image"] = a.get("src") or (a.get("srcset") or "").split(" ")[0] or None
-            elif tag == "time" and a.get("datetime"):
-                self.open["time"] = a["datetime"]
-            elif re.fullmatch(r"h[1-6]", tag):
-                self.heading += 1
-                self.open["headings"].append("")
-            if tag in ("p", "div", "br", "span", "li", "time") or re.fullmatch(r"h[1-6]", tag):
-                self.open["text"].append(" ")
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag in ROWS and self.rows:
-            self.rows.pop()
-        elif (tag in CELLS or tag == "a") and self.rows:
-            self.rows[-1]["cells"].append("")
-        if tag == "audio":
-            self.in_audio = False
-        if tag in SKIPPED_TAGS:
-            self.skipping = max(0, self.skipping - 1)
-        elif tag == "a":
-            self.open = None
-        elif re.fullmatch(r"h[1-6]", tag):
-            self.heading = max(0, self.heading - 1)
-            if self.open:
-                self.open["text"].append(" ")
-
-    def handle_data(self, data: str) -> None:
-        if self.rows and not self.skipping and not self.in_audio:  # not "Your browser can't play this"
-            self.rows[-1]["cells"][-1] += data
-        if self.open:
-            self.open["text"].append(data)
-            if self.heading and self.open["headings"]:
-                self.open["headings"][-1] += data
 
 
 def site(url: str) -> str:
@@ -335,22 +229,6 @@ def under(url: str, page_url: str) -> bool:
     return site(url) == site(page_url) and path != "/" and urlparse(url).path.startswith(path)
 
 
-def text_date(text: str) -> float | None:
-    """The first date written in the text, such as "March 5, 2026", "5 Mar 2026" or "2026-03-05"."""
-    found = []
-    for pattern, order in DATES:
-        for m in pattern.finditer(text or ""):
-            parts = dict(zip(order, m.groups()))
-            month = parts["m"] if parts["m"].isdigit() else MONTH_NAMES.index(parts["m"][:3].lower()) + 1
-            try:
-                day = datetime(int(parts["y"]), int(month), int(parts["d"]), 12, tzinfo=timezone.utc)
-            except ValueError:  # such as 2026-13-45
-                continue
-            found.append((m.start(), day.timestamp()))
-            break  # later matches of this pattern come after this one
-    return min(found)[1] if found else None
-
-
 def page_date(value: str | None) -> float | None:
     """A date from a page's metadata: ISO 8601 (2026-03-05T10:00:00Z), RFC 822, or written out."""
     if not value:
@@ -374,17 +252,6 @@ def meta_date(parser: MetaParser) -> float | None:
                 value = match.group(1)
                 break
     return page_date(value or parser.time)
-
-
-def cell_date(text: str) -> float | None:
-    """The date in a cell that holds only a date, such as 1924/06/26 or 1920 (as its first day)."""
-    m = CELL_DATE.fullmatch(text.strip())
-    if not m:
-        return None
-    try:
-        return datetime(int(m.group(1)), int(m.group(2) or 1), int(m.group(3) or 1), tzinfo=timezone.utc).timestamp()
-    except ValueError:
-        return None
 
 
 def sitemap_posts(page_url: str) -> dict[str, dict[str, Any]]:
@@ -432,46 +299,23 @@ def post_links(links: list[dict[str, Any]], page_url: str) -> dict[str, list[dic
         depths = [depth(u) for u in posts]
         usual = max(set(depths), key=depths.count)
         return {u: ls for u, ls in posts.items() if depth(u) == usual}
-    folder_counts = Counter(folder(u) for u in found if folder(u) != site(u))  # not at the top, like /about
-    if len(audio) >= MIN_POSTS and len(audio) >= max(folder_counts.values(), default=0):
+    own_folders: Counter[str] = Counter()
+    external_folders: Counter[str] = Counter()
+    page_site = site(page_url)
+    for url in found:
+        host, parent = site(url), folder(url)
+        if parent != host:  # Top-level links like /about don't make a group.
+            counts = own_folders if host == page_site else external_folders
+            counts[parent] += 1
+
+    largest_folder = max((*own_folders.values(), *external_folders.values()), default=0)
+    if len(audio) >= MIN_POSTS and len(audio) >= largest_folder:
         return audio
-    for same_site in (True, False):
-        folders: dict[str, int] = {}
-        for u in found:
-            if (site(u) == site(page_url)) == same_site and folder(u) != site(u):  # not at the top, like /about
-                folders[folder(u)] = folders.get(folder(u), 0) + 1
-        if folders and max(folders.values()) >= MIN_POSTS:
-            top = max(folders, key=folders.__getitem__)
-            return {u: ls for u, ls in found.items() if folder(u) == top}
+    for counts in (own_folders, external_folders):
+        parent = max(counts, key=counts.__getitem__, default="")
+        if counts[parent] >= MIN_POSTS:
+            return {url: matches for url, matches in found.items() if folder(url) == parent}
     return {}
-
-
-def audio_card(url: str, links: list[dict[str, Any]], page_url: str) -> dict[str, Any]:
-    """An audio file's post, from the row its link is in: titled with the row's longest text, with all of
-    that text as the description when the title had to be shortened, dated by a cell that is a date and
-    with a length written as "(4 min.)"."""
-    link_texts = {" ".join("".join(l["text"]).split()) for l in links}
-    cells = [" ".join(c.split()) for l in links if l["row"] for c in l["row"]["cells"]]
-    cells = [c for c in cells if c and c not in link_texts]
-    text = max(cells, key=len, default="") or max(link_texts, key=len, default="")
-    if text.lower().strip(" .…→›»") in GENERIC | {"download", "download audio file", "listen", "play", "audio"}:
-        text = ""
-    title = text
-    if len(title) > SHORT_TITLE:
-        end = title.find(". ", 20, SHORT_TITLE)
-        title = title[:end + 1] if end > 0 else title[:SHORT_TITLE].rsplit(" ", 1)[0] + "…"
-    name = urlparse(url).path.rstrip("/")
-    name = next((p for p in reversed(name.split("/")) if is_audio_url("/" + p)), name.rsplit("/", 1)[-1])
-    length = next((m for m in LENGTH.finditer(text) if m.group(1) or m.group(2)), None)
-    return {
-        "url": url,
-        "title": title or name,
-        "description": text if title != text else "",
-        "image": None,
-        "audio": url,
-        "published": next((d for d in map(cell_date, cells) if d is not None), None) or text_date(" ".join(cells)),
-        "estimated_minutes": int(length.group(1) or 0) + int(length.group(2) or 0) / 60 if length else None,
-    }
 
 
 def read_post(post: dict[str, Any]) -> dict[str, Any]:
@@ -529,7 +373,7 @@ def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:
         cards = []
         for address, matches in found.items():
             if is_audio_url(address):
-                cards.append(audio_card(address, matches, final_url))
+                cards.append(audio_card(address, matches))
                 continue
             texts = [" ".join("".join(link["text"]).split()) for link in matches]
             headings = [" ".join(h.split()) for link in matches for h in link["headings"]]

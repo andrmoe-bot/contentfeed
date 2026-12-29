@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, IO
 
 import outbound
-from .feeds import FeedError
+from feeds import FeedError
 from icalendar_parser import ICalendarError, calendar_result, parse_calendar_items
 from .source import Source
 

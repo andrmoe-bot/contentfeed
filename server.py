@@ -33,9 +33,11 @@ from pathlib import Path
 from typing import Any, Protocol, TypeVar, cast, overload
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse, urlsplit, urlunsplit
 
+import feeds
 import icalendar_parser
 import outbound
-from subscription_sources import audiobookshelf, caldav, feeds, hbomax, jellyfin, linklists, nb, nrk, pages, youtube
+from subscription_sources import audiobookshelf, caldav, fdr, hbomax, jellyfin, linklists, nb, nrk, pages, youtube
+from subscription_sources.feeds import FeedSource
 from subscription_sources.source import Source
 
 import ranking
@@ -197,9 +199,10 @@ def set_data_dir(path: Path) -> None:
         hbomax.HBOMaxSource(data_files),
         jellyfin.JellyfinSource(data_files),
         audiobookshelf.AudiobookshelfSource(data_files),
+        fdr.FDRSource(data_files),
         pages.PageSource(data_files),
         youtube.YouTubeSource(data_files),
-        feeds.FeedSource(data_files),
+        FeedSource(data_files),
         caldav.CalDAVSource(data_files),
     )
     SOURCE_BY_NAME = {source.name: source for source in SOURCE_TABLE}
@@ -407,7 +410,10 @@ def refresh(url: str) -> None:
     item: dict[str, Any] = {"url": url, "domain": urlparse(url).netloc.removeprefix("www."), "fetched": time.time(), "length_version": 1}
     if hbomax.is_episode_page(url):
         item["length_version"] = 2
-    pages.fetch_post_metadata(url, item)
+    if (metadata := nb.fetch_post_metadata(url)) is not None:
+        item.update(metadata)
+    else:
+        pages.fetch_page_metadata(url, item, hbomax.read_episode_runtime)
     item["title"] = (item.get("title") or url)[:300]
     item["description"] = (item.get("description") or "")[:500]
     with lock:
@@ -519,6 +525,8 @@ def merge_posts(old: list[dict[str, Any]], new: list[dict[str, Any]], now: float
 def known_source(url: str, old: dict[str, Any]) -> str | None:
     """The subscription's kind, if it has been found before or its address says."""
     name: str | None = old.get("source")
+    if name == "page" and SOURCE_BY_NAME["fdr"].claims(url):
+        return "fdr"
     if name == "feed" and SOURCE_BY_NAME["youtube"].saved_as(old):
         return "youtube"
     if name is not None and name in SOURCE_BY_NAME:
@@ -2582,7 +2590,7 @@ def main() -> None:
     feed_interval = max(args.feed_interval, 1) * 60
     set_data_dir(args.data_dir.resolve())
     cache.update(load_json(CACHE_FILE))
-    # HBO Max episode pages previously supplied reading-time estimates.
+    # Refresh episode metadata cached by the generic page reader.
     for url in list(cache):
         if hbomax.is_episode_page(url) and cache[url].get("length_version") in (None, 1):
             del cache[url]

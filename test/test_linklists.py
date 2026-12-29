@@ -7,7 +7,7 @@ from subscription_sources import linklists, nb
 import ranking
 import server
 from .support import upload_list, fetch_post_metadata
-from subscription_sources.feeds import FeedError
+from feeds import FeedError
 from .test_resolve import resolve_post
 from .test_server import ServerCase
 

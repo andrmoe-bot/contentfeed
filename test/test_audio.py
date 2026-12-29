@@ -8,8 +8,9 @@ from email.message import Message
 import content_length
 import ranking
 import server
-from .support import fetch_post_metadata
-from subscription_sources import feeds, pages
+from .support import fetch_post_metadata, temporary_data_dir
+import feeds
+from subscription_sources import fdr, pages
 from . import test_content_length
 
 
@@ -190,6 +191,25 @@ class AudioPageTests(unittest.TestCase):
         found, _ = self.fetch(posts + ARCHIVE)
         self.assertEqual(len(found["items"]), 5)
         self.assertTrue(all("/post/" in it["url"] for it in found["items"]))
+
+
+class FDRArchiveTests(unittest.TestCase):
+    def test_archive_reads_recordings_and_adopts_saved_page_subscriptions(self):
+        url = "https://www.fdrlibrary.org/utterancesfdr"
+        html = ARCHIVE.replace("<table>", '<a href="/utterancesfdr/about">About the archive</a>'
+                               '<a href="/utterancesfdr/guide">Guide</a><table>')
+        response = FakeResponse(url, html)
+        with temporary_data_dir(), mock.patch.object(fdr, "open_url", return_value=response) as opened:
+            name, result = server.read_source(url, None, True)
+            self.assertEqual(name, "fdr")
+            first = result["items"][0]
+            self.assertEqual(len(result["items"]), 3)
+            self.assertEqual((first["published"], first["estimated_minutes"]), (ts(1920, 1, 1), 4))
+            self.assertTrue(first["audio"].endswith("/a001.mp3/f5f4-91"))
+            name, refreshed = server.read_source(url, {"source": "page", "page": True, "items": [first]}, False)
+        self.assertEqual(name, "fdr")
+        self.assertEqual(refreshed["items"], result["items"][1:])
+        self.assertEqual(opened.call_args_list, [mock.call(url, "text/html")] * 2)
 
 
 class VideoPagePostTests(unittest.TestCase):

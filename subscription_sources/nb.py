@@ -18,7 +18,7 @@ from html import unescape
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
-from .feeds import MAX_FEED_BYTES, FeedError, open_url
+from feeds import MAX_FEED_BYTES, FeedError, open_url
 from .source import Source
 
 MANIFEST = "https://api.nb.no/catalog/v3/iiif/{}/manifest"
@@ -91,6 +91,16 @@ def details(url: str) -> dict[str, str | float | None]:
         "site": SITE_NAME,
         "media": media,
     }
+
+
+def fetch_post_metadata(url: str) -> dict[str, str | float | None] | None:
+    """Read an NB item's metadata, or return None for URLs the catalogue does not handle."""
+    if item_id(url) is None:
+        return None
+    try:
+        return {**details(url), "icon": ICON}
+    except Exception as e:
+        return {"error": str(e)[:200]}
 
 
 def catalog_page(params: list[tuple[str, str]], page: int) -> dict[str, Any]:

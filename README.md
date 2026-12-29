@@ -298,8 +298,9 @@ picture or the podcast's cover, and plays the file from the podcast's own server
 opening the episode. The card links to the episode's page, or to the audio file for an episode without one.
 Its length is the feed's `itunes:duration`.
 
-A page that lists audio files without a feed, such as an archive's table of recordings
-(`https://www.fdrlibrary.org/utterancesfdr`), works too, when it links to more audio files (`.mp3`, `.m4a`,
+The FDR Presidential Library's Utterances of FDR archive (`https://www.fdrlibrary.org/utterancesfdr`)
+is read directly from its recordings table. Other pages that list audio files without a feed work
+when they link to more audio files (`.mp3`, `.m4a`,
 `.ogg`, `.opus`, `.wav`, `.flac` and so on, also with an id after the name, as in `/talk.mp3/f5f4…`) than to
 any folder of pages, and has fewer than two posts under its own address. Every audio file on the page
 becomes a post, with no limit of 200, and none is downloaded until you play it. Such links usually just say

@@ -3,7 +3,8 @@ import json
 import unittest
 from unittest.mock import patch
 
-from subscription_sources import feeds, youtube
+import feeds
+from subscription_sources import youtube
 import outbound
 import server
 
