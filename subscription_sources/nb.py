@@ -93,6 +93,16 @@ def details(url: str) -> dict[str, str | float | None]:
     }
 
 
+def fetch_post_metadata(url: str) -> dict[str, str | float | None] | None:
+    """Read an NB item's metadata, or return None for URLs the catalogue does not handle."""
+    if item_id(url) is None:
+        return None
+    try:
+        return {**details(url), "icon": ICON}
+    except Exception as e:
+        return {"error": str(e)[:200]}
+
+
 def catalog_page(params: list[tuple[str, str]], page: int) -> dict[str, Any]:
     query = urlencode([*params, ("page", str(page))])
     with open_url(f"{CATALOG}?{query}", "application/json") as response:
