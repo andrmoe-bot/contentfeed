@@ -31,7 +31,7 @@ article a.link:hover h2 { color: var(--accent); }
 .tag-edit select { border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 14px; padding: 6px 8px; }
 button.danger { color: var(--error); }
 button:disabled { opacity: .5; cursor: default; }
-.subscription-views { max-width: 720px; margin: 0 auto; padding: 0 16px 12px; display: flex; gap: 8px; }
+.subscription-views { max-width: 720px; margin: 0 auto; padding: 0 16px 12px; display: flex; flex-wrap: wrap; gap: 8px; }
 .view-btn { padding: 6px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 14px; cursor: pointer; }
 .view-btn.active { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
 .clickable-stat { cursor: pointer; }

@@ -8,7 +8,6 @@ YouTube videos in no playlist, and posts marked no_sequence such as NRK TV's new
 from typing import Any, TypedDict
 
 import ranking
-from subscription_sources.youtube import youtube_channel_id
 
 PLAYLIST_URL = "https://www.youtube.com/playlist?list="
 
@@ -42,25 +41,36 @@ def _chained(kind: str, ident: str, title: str, url: str | None, posts: list[dic
             "prev": {p["url"]: posts[i + 1] for i, p in enumerate(posts[:-1])}}
 
 
-def groups(subscription: dict[str, Any]) -> list[SequenceGroup]:
+def _playlist_groups(subscription: dict[str, Any], by_video: dict[str, dict[str, Any]],
+                     *, excluded: bool) -> list[SequenceGroup]:
+    playlists = subscription.get("youtube_playlists", [])
+    # Compare complete memberships, including videos outside the saved feed history.
+    memberships = [set(playlist["videos"]) for playlist in playlists]
+    out = []
+    for playlist, members in zip(playlists, memberships):
+        contains_sequence = any(other and other < members for other in memberships)
+        if contains_sequence != excluded:
+            continue
+        ordered = [by_video[v] for v in playlist["videos"] if v in by_video]
+        if ordered:
+            pid = playlist["id"]
+            out.append(_chained("playlist", pid, playlist.get("title") or f"YouTube playlist · {pid}",
+                                PLAYLIST_URL + pid, list(reversed(ordered))))
+    return out
+
+
+def groups(subscription: dict[str, Any], *, excluded: bool = False) -> list[SequenceGroup]:
     """A subscription's posts in groups, each {"kind", "id", "title", "url", "posts", "prev"}: its posts
     last part first (or newest first), and prev, which maps a post's url to the part before it. kind is
     "playlist", "sequence" (Jellyfin and NRK TV episode order), "titles" (other posts; prev comes from
     their titles, so it holds several sequences or none) or "loose" (posts in no sequence; prev is empty)."""
     items: list[dict[str, Any]] = subscription.get("items", [])
-    out: list[SequenceGroup] = []
     by_video = {p["youtube"]: p for p in items if p.get("youtube")}
-    channel_videos = set(by_video) if youtube_channel_id(subscription.get("feed_url") or "") else set()
-    assigned: set[str] = set()
-    for playlist in subscription.get("youtube_playlists", []):
-        videos = playlist["videos"]
-        if channel_videos and channel_videos.issubset(videos):
-            continue
-        ordered = [by_video[v] for v in videos if v in by_video]
-        if ordered:
-            out.append(_chained("playlist", playlist["id"], playlist.get("title") or f"YouTube playlist · {playlist['id']}",
-                                PLAYLIST_URL + playlist["id"], list(reversed(ordered))))
-            assigned.update(p["youtube"] for p in ordered)
+    out = _playlist_groups(subscription, by_video, excluded=excluded)
+    if excluded:
+        return out
+    # Explicit seasons and title chains are disjoint by construction.
+    assigned = {p["youtube"] for group in out for p in group["posts"]}
     by_sequence: dict[str, list[dict[str, Any]]] = {}
     titled, loose_videos, unnumbered = [], [], []
     for p in items:
@@ -127,12 +137,12 @@ def of_post(subscription: dict[str, Any], url: str) -> list[PostSequence]:
     return found
 
 
-def listing(subscription: dict[str, Any]) -> dict[str, list[SequenceEntry]]:
+def listing(subscription: dict[str, Any], *, excluded: bool = False) -> dict[str, list[SequenceEntry]]:
     """{a post's url: the sequences it's in}, for posts in any sequence, each {"id", "title", "url", "first"}: the id
     as of_post gives it, the sequence's name, its page (a playlist, a season or a book), if it has one, and the url
     of its first part, whose page lists the sequence."""
     out: dict[str, list[SequenceEntry]] = {}
-    for group in groups(subscription):
+    for group in groups(subscription, excluded=excluded):
         if group["kind"] == "loose":
             continue
         if group["kind"] == "titles":

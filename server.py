@@ -1896,7 +1896,7 @@ def check_calendar(url: str) -> None:
         state["checked"] = time.monotonic()
 
 
-def sequence_summary(sub_url: str) -> list[dict[str, Any]]:
+def sequence_summary(sub_url: str, *, excluded: bool = False) -> list[dict[str, Any]]:
     """The subscription's sequences, for its Sequences view: each {"id", "title", "url", "first", "image", "posts",
     "opened", "minutes", "next_up"}: its page, if it has one, its first part's url, a picture (its first part's,
     or another part's if that has none), how many parts it has and
@@ -1904,12 +1904,12 @@ def sequence_summary(sub_url: str) -> list[dict[str, Any]]:
     come first in YouTube's order, then seasons and books by their number, then sequences from titles, oldest first."""
     with lock:
         s = dict(subscriptions.get(sub_url, {}))
-        next_up, _ = sequence_state([sub_url])
+        next_up = {} if excluded else sequence_state([sub_url])[0]
         opened = {p["url"] for p in s.get("items", []) if p["url"] in viewed}
     by_url = {p["url"]: p for p in s.get("items", [])}
     playlist_order = {f"playlist:{pl['id']}": i for i, pl in enumerate(s.get("youtube_playlists", []))}
     found: dict[str, dict[str, Any]] = {}
-    for url, entries in sequences.listing(s).items():
+    for url, entries in sequences.listing(s, excluded=excluded).items():
         for entry in entries:
             found.setdefault(entry["id"], {**entry, "parts": []})["parts"].append(by_url[url])
 
@@ -2069,6 +2069,7 @@ class Handler(BaseHTTPRequestHandler):
             result["subscription"] = next((s for s in subscription_status() if s["url"] == url), None)
             result["folders"] = read_folders()[0]
             result["sequences"] = sequence_summary(url)
+            result["excluded_sequences"] = sequence_summary(url, excluded=True)
             if query.get("view") == ["next-up"]:
                 result["items"] = result.get("next_up", [])
                 result["total"] = len(result["items"])

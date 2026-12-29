@@ -91,8 +91,8 @@ class MembershipTests(unittest.TestCase):
 
     def test_playlists_and_episodes(self):
         sub = {'items': [{'url': 'v1', 'youtube': 'y1'}, {'url': 'v2', 'youtube': 'y2'}, {'url': 'v3', 'youtube': 'y3'}],
-               'youtube_playlists': [{'id': 'p', 'videos': ['y1', 'y2']}, {'id': 'q', 'videos': ['y2']}]}
-        self.assertEqual(sequences.memberships(sub), {'v1': ['playlist:p'], 'v2': ['playlist:p', 'playlist:q']})
+               'youtube_playlists': [{'id': 'p', 'videos': ['y1', 'y2']}, {'id': 'q', 'videos': ['y2', 'y3']}]}
+        self.assertEqual(sequences.memberships(sub), {'v1': ['playlist:p'], 'v2': ['playlist:p', 'playlist:q'], 'v3': ['playlist:q']})
         shows = {'items': [{'url': 'e1', 'sequence': 7, 'episode': [1, 1]}, {'url': 'e2', 'sequence': 7, 'episode': [1, 2]},
                            {'url': 'n', 'no_sequence': True}]}
         self.assertEqual(sequences.memberships(shows), {'e1': ['sequence:7'], 'e2': ['sequence:7']})

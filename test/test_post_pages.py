@@ -175,7 +175,7 @@ class PostPageTests(unittest.TestCase):
             p['youtube'] = p['url'].rsplit('/', 1)[-1]
         server.subscriptions[self.sub]['youtube_playlists'] = [
             dict(id='PLone', videos=['2', '1', '3', 'missing']),
-            dict(id='PLtwo', videos=['3', '2']),
+            dict(id='PLtwo', videos=['3', '2', 'another-missing']),
         ]
         page = self.page()
         self.assertEqual(len(page['sequences']), 2)

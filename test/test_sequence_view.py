@@ -2,6 +2,7 @@
 import unittest
 from unittest.mock import patch
 
+import sequences
 import server
 from .support import run_startup, temporary_data_dir
 
@@ -13,11 +14,11 @@ def ep(url, season, number, **extra):
 
 
 class SequenceSummaryTests(unittest.TestCase):
-    def summary(self, items, viewed=None, **sub):
+    def summary(self, items, viewed=None, *, excluded=False, **sub):
         subs = {"sub": {"title": "Show", "items": items, **sub}}
         with patch.object(server, "subscriptions", subs), patch.object(server, "viewed", viewed or {}), \
                 patch.object(server, "not_next_up", {}):
-            return server.sequence_summary("sub")
+            return server.sequence_summary("sub", excluded=excluded)
 
     def test_seasons_in_order_with_counts_and_next_up(self):
         items = [ep("b2", 2, 2), ep("b1", 2, 1), ep("a2", 1, 2), ep("a1", 1, 1)]
@@ -32,6 +33,31 @@ class SequenceSummaryTests(unittest.TestCase):
                  {"url": "t2", "title": "CPU part 2", "published": 2}, {"url": "t1", "title": "CPU part 1", "published": 1}]
         found = self.summary(items, youtube_playlists=[{"id": "PL", "title": "Builds", "videos": ["y1"]}])
         self.assertEqual([(s["id"], s["title"]) for s in found], [("playlist:PL", "Builds"), ("titles:t1", "CPU part 1")])
+
+    def test_containing_sequences_are_listed_only_as_excluded(self):
+        items = [{"url": v, "youtube": v, "title": v} for v in ("d", "c", "b", "a")]
+        playlists = [
+            {"id": "middle", "videos": ["c", "a", "b"]},
+            {"id": "all", "videos": ["missing", "a", "b", "c", "d"]},
+            {"id": "small", "videos": ["a", "b"]},
+            {"id": "equal", "videos": ["b", "a"]},
+            {"id": "overlap", "videos": ["a", "unavailable"]},
+        ]
+        sub = {"items": items, "youtube_playlists": playlists}
+        self.assertEqual([s["id"] for s in self.summary(**sub)],
+                         ["playlist:small", "playlist:equal", "playlist:overlap"])
+        excluded = self.summary(**sub, viewed={"a": 1}, excluded=True)
+        self.assertEqual([(s["id"], s["first"], s["posts"], s["opened"], s["next_up"]) for s in excluded],
+                         [("playlist:middle", "c", 3, 1, None), ("playlist:all", "a", 4, 1, None)])
+        self.assertEqual([s["id"] for s in sequences.of_post(sub, "b")], ["playlist:small", "playlist:equal"])
+        self.assertEqual([g["kind"] for g in sequences.groups(sub)], ["playlist", "playlist", "playlist", "loose"])
+
+    def test_only_playlist_can_cover_every_channel_video(self):
+        items = [{"url": v, "youtube": v, "title": v} for v in ("b", "a")]
+        sub = {"feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCabc",
+               "youtube_playlists": [{"id": "all", "videos": ["a", "b"]}, {"id": "empty", "videos": []}]}
+        self.assertEqual([s["id"] for s in self.summary(items, **sub)], ["playlist:all"])
+        self.assertEqual(self.summary(items, excluded=True, **sub), [])
 
     def test_thumbnail_is_the_first_part_s_picture_or_another_s(self):
         first, second = self.summary([ep("a2", 1, 2, image="/a2.jpg"), ep("a1", 1, 1, image="/a1.jpg"),
