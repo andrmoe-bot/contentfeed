@@ -38,7 +38,7 @@ class ApplyChangeTests(ServerCase):
         def fetch(*args):  # meanwhile, older videos are loaded (see load_older)
             server.apply_change(self.url, lambda s: {**s, "items": [*s["items"], older]})
             return {"title": "Example", "items": [copy.deepcopy(self.post)]}
-        with patch.object(server.feeds, "fetch", side_effect=fetch):
+        with patch.object(server.source_utils, "fetch", side_effect=fetch):
             server.refresh_subscription(self.url)
         self.assertEqual(self.urls(), [self.post["url"], older["url"]])
 
@@ -46,7 +46,7 @@ class ApplyChangeTests(ServerCase):
 class GoneTests(ServerCase):
     def fetch(self, code):
         error = urllib.error.HTTPError("https://example.com/post", code, "", {}, None)
-        with patch.object(server.feeds, "open_url", side_effect=error):
+        with patch.object(server.source_utils, "open_url", side_effect=error):
             return fetch_post_metadata("https://example.com/post")
 
     def test_a_page_that_says_its_gone(self):

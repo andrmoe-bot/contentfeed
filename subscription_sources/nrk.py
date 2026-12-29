@@ -21,7 +21,7 @@ from urllib.parse import quote, urlparse
 
 from content_length import duration_minutes
 
-from feeds import MAX_FEED_BYTES, FeedError, open_url
+from source_utils import MAX_FEED_BYTES, FeedError, open_url
 from .source import Source, saved_urls
 
 API = "https://psapi.nrk.no"
@@ -95,7 +95,7 @@ def available(episode: dict[str, Any]) -> bool:
 
 
 def fetch(url: str, known: Set[str] = frozenset()) -> dict[str, Any]:
-    """The series' episodes that can be watched, like feeds.fetch(). known: urls the feed already has."""
+    """The series' episodes that can be watched, like source_utils.fetch(). known: urls the feed already has."""
     series = series_id(url)
     if series is None:
         raise FeedError(f"invalid NRK TV series URL: {url}")

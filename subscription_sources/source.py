@@ -18,7 +18,7 @@ class Source(ABC):
 
     @abstractmethod
     def read(self, url: str, prior: dict[str, Any] | None, force: bool) -> dict[str, Any] | None:
-        """Read posts like feeds.fetch(), or return None if unchanged.
+        """Read posts like source_utils.fetch(), or return None if unchanged.
 
         Prior is the saved subscription, or None to read from scratch. Force requests a read
         even when the subscription was read recently.
