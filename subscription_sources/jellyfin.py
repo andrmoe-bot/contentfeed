@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urljoin, urlparse
 import outbound
 
-from .feeds import FETCH_TIMEOUT, FeedError
+from feeds import FETCH_TIMEOUT, FeedError
 from .source import Source
 
 MAX_ITEMS = 5000  # most recently added first

@@ -7,7 +7,7 @@ import content_length
 import server
 
 from content_length import duration_minutes, page_minutes
-from subscription_sources.feeds import MetaParser, parse
+from feeds import MetaParser, parse
 from subscription_sources.youtube import youtube_minutes
 import ranking
 from .support import run_startup, fetch_post_metadata, temporary_data_dir
@@ -83,7 +83,7 @@ class ContentLengthTests(unittest.TestCase):
     def test_watch_page_continues_after_date_to_find_runtime(self):
         import io
         from unittest.mock import patch
-        from subscription_sources import feeds
+        import feeds
         body = b'<meta itemprop="datePublished" content="2020-01-01">'
         body += b' ' * 256000 + b'{"lengthSeconds":"120"}'
         subs = {"feed": {"items": [{"url": "https://www.youtube.com/watch?v=abc", "youtube": "abc"}]}}

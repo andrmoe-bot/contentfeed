@@ -1,6 +1,7 @@
 import unittest
 
-from subscription_sources import feeds, youtube
+import feeds
+from subscription_sources import youtube
 import ranking
 from .test_ranking import item
 

@@ -33,9 +33,11 @@ from pathlib import Path
 from typing import Any, Protocol, TypeVar, cast, overload
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse, urlsplit, urlunsplit
 
+import feeds
 import icalendar_parser
 import outbound
-from subscription_sources import audiobookshelf, caldav, feeds, hbomax, jellyfin, linklists, nb, nrk, pages, youtube
+from subscription_sources import audiobookshelf, caldav, hbomax, jellyfin, linklists, nb, nrk, pages, youtube
+from subscription_sources.feeds import FeedSource
 from subscription_sources.source import Source
 
 import ranking
@@ -199,7 +201,7 @@ def set_data_dir(path: Path) -> None:
         audiobookshelf.AudiobookshelfSource(data_files),
         pages.PageSource(data_files),
         youtube.YouTubeSource(data_files),
-        feeds.FeedSource(data_files),
+        FeedSource(data_files),
         caldav.CalDAVSource(data_files),
     )
     SOURCE_BY_NAME = {source.name: source for source in SOURCE_TABLE}

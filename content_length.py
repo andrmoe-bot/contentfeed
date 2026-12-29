@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from subscription_sources.feeds import MetaParser
+    from feeds import MetaParser
 
 
 def duration_minutes(value: object) -> float | None:

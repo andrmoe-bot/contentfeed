@@ -34,10 +34,11 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
+import feeds
 from content_length import mp3_minutes, mp4_minutes, page_minutes
+from feeds import MAX_FEED_BYTES, FeedError, MetaParser, html_to_text, is_audio_url, local, open_url, parse_date
 
-from . import feeds, hbomax, nb, youtube
-from .feeds import MAX_FEED_BYTES, FeedError, MetaParser, html_to_text, is_audio_url, local, open_url, parse_date
+from . import hbomax, nb, youtube
 from .source import Source, saved_urls
 
 MP4_FILE = re.compile(r"\.(mp4|m4v|mov)$", re.I)
@@ -52,7 +53,7 @@ GONE_STATUSES = (404, 410)
 
 def fetch_page_metadata(url: str, item: dict[str, Any]) -> None:
     # The video ID and thumbnail are available even if the watch page fails to load.
-    video_id = youtube.youtube_id(url)
+    video_id = feeds.youtube_id(url)
     if video_id:
         item.update(youtube=video_id, image=youtube.video_thumbnail(video_id))
     try:

@@ -9,7 +9,8 @@ import content_length
 import ranking
 import server
 from .support import fetch_post_metadata
-from subscription_sources import feeds, pages
+import feeds
+from subscription_sources import pages
 from . import test_content_length
 
 

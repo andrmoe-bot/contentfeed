@@ -8,28 +8,14 @@ from collections.abc import Callable, Iterator
 from typing import Any, TypeVar
 from urllib.parse import parse_qs, urlencode, urlparse
 
+import feeds
 import outbound
 from content_length import duration_minutes
 
-from . import feeds
 from .source import Source
 
 YOUTUBE_HOST = "www.youtube.com"
 FEED_URL = f"https://{YOUTUBE_HOST}/feeds/videos.xml"
-
-
-def youtube_id(url: str) -> str | None:
-    p = urlparse(url)
-    host = p.netloc.lower().removeprefix("www.").removeprefix("m.")
-    if host == "youtu.be":
-        return p.path.lstrip("/").split("/")[0] or None
-    if host == "youtube.com":
-        if p.path == "/watch":
-            return parse_qs(p.query).get("v", [None])[0]
-        m = re.match(r"^/(shorts|embed|live)/([\w-]+)", p.path)
-        if m:
-            return m.group(2)
-    return None
 
 
 def channel_feed_on_page(text: str) -> str | None:
