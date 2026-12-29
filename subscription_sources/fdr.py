@@ -4,9 +4,10 @@ import time
 from typing import Any
 from urllib.parse import urldefrag, urljoin, urlsplit
 
-from feeds import MAX_FEED_BYTES, FeedError, MetaParser, html_to_text, is_audio_url, open_url
+from source_utils import (
+    MAX_FEED_BYTES, FeedError, Links, MetaParser, audio_card, html_to_text, is_audio_url, open_url,
+)
 
-from .page_listings import Links, audio_card
 from .source import Source, saved_urls
 
 

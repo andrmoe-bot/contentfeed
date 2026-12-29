@@ -7,7 +7,7 @@ import content_length
 import server
 
 from content_length import duration_minutes, page_minutes
-from feeds import MetaParser, parse
+from source_utils import MetaParser, parse
 from subscription_sources.youtube import youtube_minutes
 import ranking
 from .support import run_startup, fetch_post_metadata, temporary_data_dir
@@ -83,17 +83,17 @@ class ContentLengthTests(unittest.TestCase):
     def test_watch_page_continues_after_date_to_find_runtime(self):
         import io
         from unittest.mock import patch
-        import feeds
+        import source_utils
         body = b'<meta itemprop="datePublished" content="2020-01-01">'
         body += b' ' * 256000 + b'{"lengthSeconds":"120"}'
         subs = {"feed": {"items": [{"url": "https://www.youtube.com/watch?v=abc", "youtube": "abc"}]}}
-        with patch.object(feeds, 'open_url', return_value=io.BytesIO(body)), \
+        with patch.object(source_utils, 'open_url', return_value=io.BytesIO(body)), \
                 patch.object(server, "subscriptions", subs), patch.object(server, "pending", set()), \
                 patch.object(server, "batches", []), patch.object(server, "save_json"):
             server.update_video_metadata("abc")
         result = subs["feed"]["items"][0]
         self.assertEqual(result['estimated_minutes'], 2)
-        self.assertEqual(result['published'], feeds.parse_date('2020-01-01'))
+        self.assertEqual(result['published'], source_utils.parse_date('2020-01-01'))
 
 
 def mp4_box(kind, body=b""):
@@ -153,7 +153,7 @@ class VideoPageLengthTests(unittest.TestCase):
                 return Response(html.encode(), "text/html; charset=utf-8", url)
             start, end = map(int, headers["Range"].removeprefix("bytes=").split("-"))
             return Response(file[start:end + 1], "video/mp4", url, 206)
-        with mock.patch.object(server.feeds, "open_url", side_effect=open_url):
+        with mock.patch.object(server.source_utils, "open_url", side_effect=open_url):
             return fetch_post_metadata(self.PAGE)
 
     def test_a_page_with_an_mp4_but_no_length_gives_the_files_length(self):

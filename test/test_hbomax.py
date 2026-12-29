@@ -88,7 +88,7 @@ class HboMaxTests(unittest.TestCase):
                 body = ("<p>Episode description</p>" + "<!--" + " " * 1_000_000 + "-->"
                         + '<script id="__NEXT_DATA__">' + json.dumps(data) + "</script>").encode()
                 response = Response(body, "text/html; charset=utf-8", url)
-                with patch.object(server.feeds, "open_url", return_value=response):
+                with patch.object(server.source_utils, "open_url", return_value=response):
                     metadata = fetch_post_metadata(url)
                 with patch.dict(server.cache, {url: metadata}):
                     result = server.sub_post({"source": "hbomax"}, post)

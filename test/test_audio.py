@@ -9,7 +9,7 @@ import content_length
 import ranking
 import server
 from .support import fetch_post_metadata, temporary_data_dir
-import feeds
+import source_utils
 from subscription_sources import fdr, pages
 from . import test_content_length
 
@@ -69,7 +69,7 @@ class FakeResponse:
 
 class PodcastFeedTests(unittest.TestCase):
     def test_episodes_get_their_audio_cover_and_length(self):
-        items = {it["title"]: it for it in feeds.parse(PODCAST, "https://pod.example/feed.xml")["items"]}
+        items = {it["title"]: it for it in source_utils.parse(PODCAST, "https://pod.example/feed.xml")["items"]}
         ep2, ep1, post = items["Episode 2"], items["Episode 1"], items["A blog post"]
         self.assertEqual((ep2["url"], ep2["audio"]), ("https://pod.example/2", "https://cdn.example/ep2.mp3"))
         self.assertEqual(ep2["image"], "https://pod.example/cover.jpg")  # the podcast's cover
@@ -133,7 +133,7 @@ class AudioFileLengthTests(unittest.TestCase):
         response.headers["Content-Type"] = "audio/mp4"  # as the FDR Library serves its MP3s
         response.headers["Content-Range"] = f"bytes 0-{len(head) - 1}/{len(head) + 128000 // 8 * 90}"
         response.geturl = lambda: "https://archive.example/documents/1/a.mp3/f5f4-91"
-        with mock.patch.object(server.feeds, "open_url", return_value=response) as opened:
+        with mock.patch.object(server.source_utils, "open_url", return_value=response) as opened:
             result = fetch_post_metadata(response.geturl())
         self.assertEqual(opened.call_args.args[2], {"Range": f"bytes=0-{pages.AUDIO_HEAD_BYTES - 1}"})
         self.assertAlmostEqual(result["estimated_minutes"], 1.5, places=2)
@@ -240,7 +240,7 @@ class PageAudioFileTests(unittest.TestCase):
             resp = test_content_length.Response(file[start:end + 1], ctype, url, 206)
             resp.headers["Content-Range"] = f"bytes {start}-{min(end, len(file) - 1)}/{len(file)}"
             return resp
-        with mock.patch.object(server.feeds, "open_url", side_effect=open_url):
+        with mock.patch.object(server.source_utils, "open_url", side_effect=open_url):
             return fetch_post_metadata(self.PAGE)
 
     def mp3(self, seconds):

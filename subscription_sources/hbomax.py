@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import urljoin, urlparse
 
 from content_length import duration_minutes
-from feeds import MAX_WATCH_PAGE_BYTES, FeedError, open_url
+from source_utils import MAX_WATCH_PAGE_BYTES, FeedError, open_url
 from outbound import Response
 from .source import Source
 

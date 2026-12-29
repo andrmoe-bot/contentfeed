@@ -34,6 +34,6 @@ upstream, and PRs are reviewed there.
 ## Outbound HTTP
 
 Route every outbound HTTP request made by the app through its shared rate limiter. Use
-`outbound.urlopen()` with pacing enabled, or `feeds.open_url()`
+`outbound.urlopen()` with pacing enabled, or `source_utils.open_url()`
 for subscription sources. This applies to pagination, retries, and metadata requests
 so they all share the same per-host pacing and backoff.

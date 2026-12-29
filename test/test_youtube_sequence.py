@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-import feeds
+import source_utils
 from subscription_sources import youtube
 import outbound
 import server
@@ -23,7 +23,7 @@ class PlaylistTests(unittest.TestCase):
         videos = {"metadata": {"playlistMetadataRenderer": {"title": "The Series"}},
                   "contents": [{"playlistVideoRenderer": {"videoId": v, "title": {"simpleText": v}}}
                                for v in ("b", "a")]}
-        with patch.object(feeds, "open_url", side_effect=[page(listing), page(videos)]):
+        with patch.object(source_utils, "open_url", side_effect=[page(listing), page(videos)]):
             result = youtube.channel_playlists('https://www.youtube.com/feeds/videos.xml?channel_id=UCabc')
         self.assertEqual(result, [{"id": "PLseries", "title": "The Series", "videos": ["b", "a"]}])
 
@@ -33,8 +33,8 @@ class PlaylistTests(unittest.TestCase):
         more = {"lockupViewModel": {"contentId": "b", "contentType": "LOCKUP_CONTENT_TYPE_VIDEO"}}
         page = io.BytesIO(('var ytInitialData = ' + json.dumps(initial) + ';</script>'
                            '"INNERTUBE_CLIENT_VERSION":"1"').encode())
-        with patch.object(feeds, "open_url", return_value=page), \
-             patch.object(feeds.urllib.request, "urlopen", return_value=io.BytesIO(json.dumps(more).encode())):
+        with patch.object(source_utils, "open_url", return_value=page), \
+             patch.object(source_utils.urllib.request, "urlopen", return_value=io.BytesIO(json.dumps(more).encode())):
             result = youtube.channel_playlists('https://www.youtube.com/feeds/videos.xml?playlist_id=PL')
         self.assertEqual(result, [{"id": "PL", "title": None, "videos": ["a", "b"]}])
 
@@ -123,7 +123,7 @@ class ImportLifecycleTests(unittest.TestCase):
 
     def test_playlist_failure_retains_history_and_retry_skips_history(self):
         self.mocks[3].return_value = [{'url': 'a', 'youtube': 'a', 'published': 1}]
-        self.mocks[4].side_effect = feeds.FeedError('offline')
+        self.mocks[4].side_effect = source_utils.FeedError('offline')
         server.load_older('channel')
         self.assertEqual(self.saved['items'][0]['url'], 'a')
         self.assertIn('older_loaded', self.saved)
@@ -177,38 +177,38 @@ class ParserEdgeTests(unittest.TestCase):
         def open_page(url, accept):
             calls.append(url)
             return self.page(listing if '/channel/' in url else {})
-        with patch.object(feeds, 'open_url', side_effect=open_page), \
-             patch.object(feeds.urllib.request, 'urlopen', return_value=io.BytesIO(json.dumps(more).encode())):
+        with patch.object(source_utils, 'open_url', side_effect=open_page), \
+             patch.object(source_utils.urllib.request, 'urlopen', return_value=io.BytesIO(json.dumps(more).encode())):
             result = youtube.channel_playlists('https://www.youtube.com/feeds/videos.xml?channel_id=UCabc')
         self.assertEqual([p['id'] for p in result], ['PL1', 'PL2'])
         self.assertEqual(len(calls), 3)
 
     def test_invalid_page_and_network_errors_are_retryable(self):
         url = 'https://www.youtube.com/feeds/videos.xml?playlist_id=PL'
-        with patch.object(feeds, 'open_url', return_value=io.BytesIO(b'consent page')):
-            with self.assertRaises(feeds.FeedError):
+        with patch.object(source_utils, 'open_url', return_value=io.BytesIO(b'consent page')):
+            with self.assertRaises(source_utils.FeedError):
                 youtube.channel_playlists(url)
-        with patch.object(feeds, 'open_url', side_effect=OSError('offline')):
-            with self.assertRaises(feeds.FeedError):
+        with patch.object(source_utils, 'open_url', side_effect=OSError('offline')):
+            with self.assertRaises(source_utils.FeedError):
                 youtube.channel_playlists(url)
 
     def test_duplicate_and_unavailable_videos(self):
         data = {'contents': [{'playlistVideoRenderer': {'videoId': v}} for v in ('a', 'a', 'b')]
                 + [{'playlistVideoRenderer': {'title': {'simpleText': 'Deleted video'}}}]}
-        with patch.object(feeds, 'open_url', return_value=self.page(data)):
+        with patch.object(source_utils, 'open_url', return_value=self.page(data)):
             result = youtube.channel_playlists('https://www.youtube.com/feeds/videos.xml?playlist_id=PL')
         self.assertEqual(result[0]['videos'], ['a', 'b'])
 
     def test_repeated_continuation_token_terminates(self):
         data = {'continuationCommand': {'token': 'loop'}}
-        with patch.object(feeds, 'open_url', return_value=self.page(data)), \
-             patch.object(feeds.urllib.request, 'urlopen', return_value=io.BytesIO(json.dumps(data).encode())) as fetch:
+        with patch.object(source_utils, 'open_url', return_value=self.page(data)), \
+             patch.object(source_utils.urllib.request, 'urlopen', return_value=io.BytesIO(json.dumps(data).encode())) as fetch:
             self.assertEqual(youtube.channel_playlists('https://www.youtube.com/feeds/videos.xml?playlist_id=PL'),
                              [{'id': 'PL', 'title': None, 'videos': []}])
         self.assertEqual(fetch.call_count, 1)
 
     def test_non_youtube_subscription_does_not_make_requests(self):
-        with patch.object(feeds, 'open_url') as fetch:
+        with patch.object(source_utils, 'open_url') as fetch:
             self.assertEqual(youtube.channel_playlists('https://example.com/feed'), [])
         fetch.assert_not_called()
 

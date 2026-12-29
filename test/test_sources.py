@@ -88,7 +88,7 @@ class SourceTableTests(unittest.TestCase):
                     self.assertIn(f'{key.split(".")[0]}:"{term}"', params["filter"])
 
     def test_a_feed_with_a_prior_is_asked_whether_it_changed(self):
-        with patch.object(server.feeds, "fetch", return_value=None) as fetch:
+        with patch.object(server.source_utils, "fetch", return_value=None) as fetch:
             self.assertEqual(server.read_source("https://blog.example/", {**PRIOR, "source": "feed"}, False), ("feed", None))
         fetch.assert_called_once_with("https://blog.example/feed.xml", "e1", "m1")
 
@@ -100,15 +100,15 @@ class SourceTableTests(unittest.TestCase):
             ("https://www.youtube.com/playlist?list=PLabc", playlist_feed),
             (channel_feed, channel_feed),
         ):
-            with self.subTest(url=url), patch.object(server.feeds, "fetch", return_value={"feed_url": feed_url}) as fetch:
+            with self.subTest(url=url), patch.object(server.source_utils, "fetch", return_value={"feed_url": feed_url}) as fetch:
                 self.assertEqual(server.read_source(url, None, False), ("youtube", {"feed_url": feed_url}))
                 fetch.assert_called_once_with(feed_url)
 
         handle = "https://www.youtube.com/@channel"
         page = BytesIO(b'<script>{"externalId":"UCabc"}</script>')
         page.geturl = lambda: handle
-        with patch.object(server.feeds, "open_url", return_value=page), \
-                patch.object(server.feeds, "fetch", return_value={"feed_url": channel_feed}) as fetch:
+        with patch.object(server.source_utils, "open_url", return_value=page), \
+                patch.object(server.source_utils, "fetch", return_value={"feed_url": channel_feed}) as fetch:
             self.assertEqual(server.read_source(handle, None, False), ("youtube", {"feed_url": channel_feed}))
             fetch.assert_called_once_with(channel_feed)
 
@@ -116,14 +116,14 @@ class SourceTableTests(unittest.TestCase):
         url = "https://example.com/old-youtube-link"
         feed_url = "https://www.youtube.com/feeds/videos.xml?channel_id=UCabc"
         prior = {**PRIOR, "source": "feed", "feed_url": feed_url, "older_loaded": 1}
-        with patch.object(server.feeds, "fetch", return_value=None) as fetch:
+        with patch.object(server.source_utils, "fetch", return_value=None) as fetch:
             self.assertEqual(server.read_source(url, prior, False), ("youtube", None))
             fetch.assert_called_once_with(feed_url, "e1", "m1")
 
     def test_with_no_prior_its_found_again_and_read_whole(self):
         with patch.object(server.caldav, "fetch", side_effect=server.caldav.CalDAVError("not a calendar")), \
-                patch.object(server.feeds, "discover", return_value="https://blog.example/new.xml") as discover, \
-                patch.object(server.feeds, "fetch", return_value={"items": []}) as fetch:
+                patch.object(server.source_utils, "discover", return_value="https://blog.example/new.xml") as discover, \
+                patch.object(server.source_utils, "fetch", return_value={"items": []}) as fetch:
             self.assertEqual(server.read_source("https://blog.example/", None, False), ("feed", {"items": []}))
         discover.assert_called_once_with("https://blog.example/")
         fetch.assert_called_once_with("https://blog.example/new.xml")  # no etag: the whole feed
