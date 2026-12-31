@@ -105,6 +105,7 @@ PAGES = {  # request path -> file
     "/subscription": "html/index.html",
     "/subscription/next-up": "html/index.html",
     "/post": "html/index.html",
+    "/sequence": "html/index.html",
     "/subscriptions": "html/subscriptions.html",
     "/style.css": "css/style.css",
     "/feed.css": "css/feed.css",
@@ -1653,7 +1654,7 @@ def build_items(subs: list[str]) -> list[dict[str, Any]]:
                 "date": post_date(post),
                 "sub_last_viewed": sub_opened.get(sub_url), "sub": sub_url,
                 "sequence_ids": [entry["id"] for entry in in_sequence.get(post["url"], [])],
-                "sequence_list": [{k: entry[k] for k in ("title", "url", "first")} for entry in in_sequence.get(post["url"], [])],
+                "sequence_list": in_sequence.get(post["url"], []),
             })
     for item in items:
         item.update(view_state(item["url"]), next_after=next_after.get(item["url"]),
@@ -1699,7 +1700,7 @@ def ranking_for(ranker: str, terms: dict[str, Any], subs: list[str],
 
 def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict[str, Any] | None = None, *, enrich: bool = False,
          search: str = "", post_url: str | None = None, subscription_url: str | None = None,
-         choice: tuple[str, float] | None = None) -> dict[str, Any]:
+         choice: tuple[str, float] | None = None, sequence_id: str | None = None) -> dict[str, Any]:
     """The ranked feed: everything, or a subscription's posts (with its next up), or a post's page
     (see post_details). It uses the active mode's settings (see active_mode, with the page's choice);
     terms other than the saved ones preview them, such as while you move a slider."""
@@ -1742,6 +1743,21 @@ def feed(ranker: str, limit: int = MAX_ITEMS_SHOWN, terms: dict[str, Any] | None
     context = {"mode": mode, "calendars_unreachable": unreachable, "paused": paused}
     main = post_url is None and subscription_url is None
     scores = ranking_for(ranker, terms, all_subs, mode["until"], now)
+    if sequence_id is not None and subscription_url is not None:
+        with lock:
+            subscription = dict(subscriptions.get(subscription_url, {}))
+        group = next((g for excluded in (False, True) for g in sequences.groups(subscription, excluded=excluded)
+                      if g["kind"] != "loose" and f"{g['kind']}:{g['id']}" == sequence_id), None)
+        if group is None:
+            return {"error": "Sequence not found"}
+        by_url = {p["url"]: p for p in scores.scored}
+        ordered = {p["url"]: by_url[p["url"]] for p in reversed(group["posts"]) if p["url"] in by_url}
+        matches = [p for p in ordered.values() if matches_search(p, search)]
+        items = ranking.explain_similarities(matches[:limit], scores.scored, terms, scores.built)
+        if enrich:
+            enrich_posts(items)
+        return {"title": group["title"], "source_url": group["url"], "items": items, "total": len(matches),
+                "pending": pending_count(), **context}
     if post_url is not None:
         return {**post_details(scores.scored, post_url, limit, terms, scores.built, enrich=enrich, search=search),
                 "ranker": ranker, **context}
@@ -1810,6 +1826,7 @@ def post_details(source: list[dict[str, Any]], url: str, limit: int, terms: dict
             ordered = list({p["url"]: by_url[p["url"]] for p in group["posts"] if p["url"] in by_url}.values())
             ordered = [p for p in ordered if matches_search(p, search)]
             sequence_feeds.append({"id": sub + ":" + group["id"], "title": group["title"], "url": group["url"],
+                                    "sub": sub, "sequence_id": group["id"],
                                     "items": cards(ordered[:limit]), "total": len(ordered)})
     matches = []
     metric = ranking.metric_for(terms)
@@ -2068,6 +2085,11 @@ class Handler(BaseHTTPRequestHandler):
             if not url:
                 return self._json({"error": "url is required"}, 400)
             options["post_url" if path == "/api/post" else "subscription_url"] = url
+        if path == "/api/sequence":
+            sequence_id = query.get("id", [""])[0]
+            if not sequence_id:
+                return self._json({"error": "id is required"}, 400)
+            options["sequence_id"] = sequence_id
         requested = query.get("limit", [""])[0]
         limit = max(int(requested), 1) if requested.isdigit() else MAX_ITEMS_SHOWN
         result = feed(ranker, limit, terms, **options)
@@ -2552,7 +2574,7 @@ def allow_paused_api(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
     return ok(True)
 
 
-FEED_APIS = ("/api/feed", "/api/post", "/api/subscription")
+FEED_APIS = ("/api/feed", "/api/post", "/api/subscription", "/api/sequence")
 GET_APIS: dict[str, Callable[[dict[str, list[str]]], tuple[dict[str, Any], int]]] = {
     "/api/subscriptions": lambda query: ({"subscriptions": subscription_status(), "folders": read_folders()[0],
                                           "interval_minutes": feed_interval / 60, "paused": paused_now()}, 200),

@@ -14,6 +14,23 @@ def ep(url, season, number, **extra):
 
 
 class SequenceSummaryTests(unittest.TestCase):
+    def test_dedicated_page_returns_only_the_selected_sequence_in_part_order(self):
+        sub = {"items": [ep("b1", 2, 1), ep("a2", 1, 2), ep("a1", 1, 1)]}
+        page = subscription_feed(sub, sequence_id="sequence:s1", limit=1)
+        self.assertEqual(page["title"], "Season 1")
+        self.assertEqual(page["source_url"], "https://tv.example/s1")
+        self.assertEqual(page["total"], 2)
+        self.assertEqual([p["url"] for p in page["items"]], ["a1"])
+        filtered = subscription_feed(sub, sequence_id="sequence:s1", search="S1E2")
+        self.assertEqual([p["url"] for p in filtered["items"]], ["a2"])
+        self.assertEqual(subscription_feed(sub, sequence_id="sequence:missing"), {"error": "Sequence not found"})
+
+    def test_dedicated_page_can_open_excluded_sequences(self):
+        sub = {"items": [ep("a1", 1, 1)],
+               "youtube_playlists": [{"id": "empty", "videos": []}]}
+        empty = subscription_feed(sub, sequence_id="playlist:empty")
+        self.assertEqual((empty["total"], empty["items"]), (0, []))
+
     def summary(self, items, viewed=None, *, excluded=False, **sub):
         subs = {"sub": {"title": "Show", "items": items, **sub}}
         with patch.object(server, "subscriptions", subs), patch.object(server, "viewed", viewed or {}), \

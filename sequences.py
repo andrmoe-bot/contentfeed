@@ -10,6 +10,7 @@ PLAYLIST_URL = "https://www.youtube.com/playlist?list="
 
 
 class SequenceReference(TypedDict):
+    id: str
     title: str | None
     url: str | None
     first: str | None
@@ -81,7 +82,7 @@ def groups(subscription: dict[str, Any], *, excluded: bool = False) -> list[Sequ
         if excluded and (coverage or contained):
             group["coverage"] = coverage
             group["contained"] = [
-                {"title": other["title"], "url": other["url"],
+                {"id": f"{other['kind']}:{other['id']}", "title": other["title"], "url": other["url"],
                  "first": other["posts"][-1]["url"] if other["posts"] else None}
                 for other in contained
             ]

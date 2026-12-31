@@ -1,7 +1,10 @@
 const subscriptionPage = location.pathname === "/subscription" || location.pathname === "/subscription/next-up";
 const postPage = location.pathname === "/post";
+const sequencePage = location.pathname === "/sequence";
 const postUrl = new URLSearchParams(location.search).get("url") || "";
+const sequenceId = new URLSearchParams(location.search).get("id") || "";
 let postData = null;
+let sequenceData = null;
 let subData = null;
 const requestedSubView = (new URLSearchParams(location.search).get("view") || (location.pathname === "/subscription/next-up" ? "next-up" : "all")).toLowerCase();
 let currentSubView = requestedSubView === "series" ? "sequence" : requestedSubView;
@@ -274,15 +277,11 @@ function card(item) {
   else if (media) art.append(media);
   art.append(link);
   // The score's details, then one footer row: links to the post's page, its subscription and each sequence
-  // it's in (a playlist, a season or a book), then when it was viewed and its
-  // color dots. A sequence with a page of its own links there; others link to their first part's page here,
-  // which lists them in order.
+  // it's in (a playlist, a season or a book), then when it was viewed and its color dots.
   const links = el("div", { class: "card-links" },
     el("a", { href: `/post?url=${encodeURIComponent(item.url)}` }, "Post & related"),
     el("a", { href: `/subscription?url=${encodeURIComponent(item.sub)}` }, `${source} · Subscription`),
-    ...(item.sequence_list || []).map((s) => s.url
-      ? el("a", { href: s.url, target: "_blank", rel: "noopener noreferrer" }, `${s.title} ↗`)
-      : el("a", { href: `/post?url=${encodeURIComponent(s.first)}` }, s.title)),
+    ...(item.sequence_list || []).map((s) => el("a", { href: sequenceHref(item.sub, s.id) }, s.title)),
     item.related_percent != null ? el("span", {}, `${item.related_percent}% similar`) : null);
   art.append(why(item), el("div", { class: "card-foot" }, links, el("div", { class: "viewed" })));
   return art;
@@ -324,7 +323,7 @@ function renderPost() {
       feedEl.insertBefore(section, group.id === "similar" ? null : sections.get("similar") || null);
     }
     const heading = section.querySelector("h2");
-    if (group.url) heading.replaceChildren(el("a", { href: group.url, target: "_blank", rel: "noopener noreferrer" }, `${group.title} ↗`));
+    if (group.sequence_id) heading.replaceChildren(el("a", { href: sequenceHref(group.sub, group.sequence_id) }, group.title));
     else heading.textContent = group.title;
     section.children[1].textContent = group.note || "";
     section.children[1].hidden = !group.note;
@@ -342,22 +341,21 @@ function render() {
   renderList(feedEl, items, "feed");
 }
 
+function sequenceHref(sub, id) {
+  return `/sequence?${new URLSearchParams({ url: sub, id })}`;
+}
+
 function containedSequences(sequences) {
   if (!sequences?.length) return null;
   return el("div", { class: "sequence-meta" },
     el("span", {}, "Contains"),
-    el("ul", { class: "sequence-contained" }, ...sequences.map((s) => {
-      const href = s.url || (s.first ? `/post?url=${encodeURIComponent(s.first)}` : null);
-      return el("li", {}, href ? el("a", { href }, s.title) : s.title);
-    })));
+    el("ul", { class: "sequence-contained" }, ...sequences.map((s) =>
+      el("li", {}, el("a", { href: sequenceHref(postUrl, s.id) }, s.title)))));
 }
 
-// One row of the subscription's Sequences view: a picture (its first part's), the sequence's name, which opens its first part's page (the sequence
-// in order), a link to its own page elsewhere, if it has one, how much of it you've opened and its next up part.
-function sequenceRow(s, excluded) {
+function sequenceRow(s) {
   const counts = [`${s.posts} part${s.posts === 1 ? "" : "s"}`, `${s.opened} opened`, lengthLabel(s.minutes)];
-  const firstUrl = `/post?url=${encodeURIComponent(s.first)}`;
-  const href = excluded && s.url ? s.url : firstUrl;
+  const href = sequenceHref(postUrl, s.id);
   const thumb = el("a", { class: "sequence-thumb", href, tabindex: "-1", "aria-hidden": "true" });
   if (s.image) {
     const img = el("img", { loading: "lazy", alt: "", src: s.image });
@@ -366,8 +364,8 @@ function sequenceRow(s, excluded) {
   }
   return el("li", { class: "sequence-row" }, thumb, el("div", { class: "sequence-text" },
     el("div", { class: "sequence-name" },
-      el("a", { href, title: excluded ? (s.url ? "Open at the source" : "Open the first part") : "This sequence in order" }, s.title),
-      s.url && !excluded ? el("a", { class: "sequence-out", href: s.url, target: "_blank", rel: "noopener noreferrer",
+      el("a", { href }, s.title),
+      s.url ? el("a", { class: "sequence-out", href: s.url, target: "_blank", rel: "noopener noreferrer",
         title: "Its page at the source" }, "↗") : null),
     s.coverage === "empty" ? el("div", { class: "sequence-meta" }, "No posts in this subscription") : null,
     el("div", { class: "sequence-meta" }, counts.filter(Boolean).join(" · "),
@@ -388,9 +386,9 @@ function renderSequenceView() {
     sections.set(currentSubView, section);
   }
   feedEl.append(section);
-  section.children[1].textContent = excluded ? "Sequences are excluded when they contain no posts, every post, or all parts of a smaller sequence." : "Books, seasons, playlists and other sequences in this subscription, in order. "
+  section.children[1].textContent = excluded ? "Sequences are excluded when they contain no posts or all parts of a smaller sequence." : "Books, seasons, playlists and other sequences in this subscription, in order. "
     + "Select a name to open the sequence in order. Select ↗ to open its page at the source.";
-  section.children[2].replaceChildren(list.length ? el("ul", { class: "sequence-list" }, ...list.map((s) => sequenceRow(s, excluded)))
+  section.children[2].replaceChildren(list.length ? el("ul", { class: "sequence-list" }, ...list.map(sequenceRow))
     : el("p", { class: "empty" }, query ? "No sequences match your search." : `This subscription has no ${title.toLowerCase()}.`));
 }
 
@@ -655,12 +653,13 @@ async function fetchFeed({ reorder = false, more = false } = {}) {
   try {
     const sent = choiceParams();  // the mode you picked in this tab, if any
     const params = new URLSearchParams({ limit, q: searchEl.value.trim(), ...sent });
-    if (postPage || subscriptionPage) params.set("url", postUrl);
+    if (postPage || subscriptionPage || sequencePage) params.set("url", postUrl);
+    if (sequencePage) params.set("id", sequenceId);
     // Terms you haven't saved yet, such as while you drag a slider, are sent along to preview them.
     if (Object.keys(saved).length && !sameTerms(draft, saved)) params.set("terms", JSON.stringify(draft));
     if (enrichOnLoad) params.set("enrich", "1");
     const tag = show ? shownTag : checkTag;
-    const res = await fetch(`/api/${postPage ? "post" : subscriptionPage ? "subscription" : "feed"}?${params}`,
+    const res = await fetch(`/api/${postPage ? "post" : sequencePage ? "sequence" : subscriptionPage ? "subscription" : "feed"}?${params}`,
       { cache: "no-store", headers: tag ? { "If-None-Match": tag } : {} });
     if (res.ok || res.status === 304) enrichOnLoad = false;
     if (res.status === 304) {
@@ -670,8 +669,10 @@ async function fetchFeed({ reorder = false, more = false } = {}) {
     }
     const data = await res.json();
     if (!res.ok) {
-      if ((postPage || subscriptionPage) && res.status === 404) {
+      if ((postPage || subscriptionPage || sequencePage) && res.status === 404) {
         postData = null;
+        sequenceData = null;
+        firstLoad = true;
         sections.clear();
         cards.clear();
         shown = [];
@@ -694,13 +695,14 @@ async function fetchFeed({ reorder = false, more = false } = {}) {
       shownTag = checkTag;
       firstLoad = false;
       if (postPage) showPost(data);
+      else if (sequencePage) showSequence(data);
       else if (subscriptionPage) showSubscription(data, more ? "more" : "all");
       else showFeed(data, more);
       if (reorder || modeChanged) window.scrollTo(0, 0);
     } else {
       refreshCards(postPage ? [data.item, ...data.sequences.flatMap((g) => g.items), ...data.similar.items]
         : [...data.items, ...(data.next_up || []), ...(data.incomplete || [])]);
-      if (postPage) showStatus(data, "");
+      if (postPage || sequencePage) showStatus(data, "");
       else if (subscriptionPage) showSubscription(data, "none");
       else showRanked(data);
     }
@@ -708,6 +710,7 @@ async function fetchFeed({ reorder = false, more = false } = {}) {
   } catch (error) {
     statusEl.textContent = error.message || "Server unreachable";
     if (postPage && !postData) feedEl.replaceChildren(el("p", { role: "status", id: "post-loading" }, error.message || "Couldn't load this post."));
+    if (sequencePage && !sequenceData) feedEl.replaceChildren(el("p", { role: "status", id: "post-loading" }, error.message || "Couldn't load this sequence."));
     if (subscriptionPage && !subData) feedEl.replaceChildren(el("p", { role: "status", id: "post-loading" }, error.message || "Couldn't load this subscription."));
     pollTimer = setTimeout(load, 5000);
   }
@@ -808,6 +811,24 @@ function showPost(data) {
   const more = document.getElementById("more");
   more.hidden = !remaining;
   more.textContent = "Show more related posts";
+}
+
+function showSequence(data) {
+  sequenceData = data;
+  document.title = `${data.title} · Content Feed`;
+  document.getElementById("sequence-title").textContent = data.title;
+  const sourceLink = document.getElementById("sequence-source");
+  sourceLink.hidden = !data.source_url;
+  if (data.source_url) sourceLink.href = data.source_url;
+  document.getElementById("post-loading")?.remove();
+  items = data.items;
+  render();
+  if (!items.length) feedEl.replaceChildren(el("p", { class: "empty" },
+    searchEl.value.trim() ? "No parts match your search." : "This sequence has no posts in this subscription."));
+  const more = document.getElementById("more");
+  more.hidden = items.length >= data.total;
+  more.textContent = "Show more parts";
+  showStatus(data, "");
 }
 
 // posts is "all" to show the subscription's posts in their new order, "more" to add the ones not
@@ -944,6 +965,19 @@ if (subscriptionPage) {
     el("dl", { class: "subscription-stats", id: "subscription-stats", "aria-label": "Subscription statistics" }),
     viewNav);
   updateSubViewButtons(0);
+}
+
+if (sequencePage) {
+  document.querySelector("h1").replaceChildren(el("a", { href: "/", class: "post-link" }, "← Content Feed"));
+  searchEl.placeholder = "Search parts in this sequence";
+  searchEl.setAttribute("aria-label", searchEl.placeholder);
+  document.querySelector("#panel > .hint").textContent = "Parts are shown in sequence order. Cards show scores before the main feed's adjustments for posts above them.";
+  feedEl.before(el("section", { class: "sequence-header", "aria-labelledby": "sequence-title" },
+    el("h2", { id: "sequence-title" }, "Sequence"),
+    el("p", { class: "section-note" },
+      el("a", { href: `/subscription?${new URLSearchParams({ url: postUrl, view: "sequence" })}` }, "Subscription sequences"),
+      " ", el("a", { id: "sequence-source", target: "_blank", rel: "noopener noreferrer", hidden: true }, "Open at source ↗"))));
+  feedEl.append(el("p", { role: "status", id: "post-loading" }, "Loading sequence…"));
 }
 
 if (postPage) {

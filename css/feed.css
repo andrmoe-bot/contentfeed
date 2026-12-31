@@ -1,4 +1,4 @@
-/* The feed, subscription and post pages (index.html) */
+/* The feed, subscription, post and sequence pages (index.html) */
 article {
   background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
 }
@@ -43,6 +43,8 @@ p { margin: 0; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3;
 .empty { text-align: center; color: var(--muted); padding: 48px 0; }
 .section-note[hidden] { display: none; }
 /* The subscription's Sequence view: one row per sequence */
+.sequence-header { width: 100%; max-width: 720px; margin: 0 auto; padding: 16px 16px 0; }
+.sequence-header h2 { font-size: 20px; }
 .sequence-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
 .sequence-row { display: flex; gap: 14px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--border); }
 .sequence-thumb { flex: none; width: 112px; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: var(--border); }
