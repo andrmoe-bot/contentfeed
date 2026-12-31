@@ -239,7 +239,7 @@ class PlaylistIntegrationTests(server_tests.FeedCacheTests):
         saved = json.loads(server.FEED_CACHE_FILE.read_text())
         self.assertEqual(saved[self.url]['youtube_playlists'], [{'id': 'PL', 'videos': ['a', 'b']}])
         ranked = {p['youtube']: p for p in server.feed('score')['items']}
-        playlist = [{'title': 'YouTube playlist · PL', 'url': 'https://www.youtube.com/playlist?list=PL',
+        playlist = [{'id': 'playlist:PL', 'title': 'YouTube playlist · PL', 'url': 'https://www.youtube.com/playlist?list=PL',
                      'first': first['url']}]
         self.assertEqual((ranked['a']['sequence_list'], ranked['b']['sequence_list']), (playlist, playlist))
         self.assertEqual(ranked['b']['sequence_first'], 'First')

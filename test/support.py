@@ -76,7 +76,7 @@ def apply_recent_matches(items, now, terms):
         item["similar"] = result["similar"]
 
 
-def subscription_feed(subscription, *, post_url=None, now=None, until=None, terms=None):
+def subscription_feed(subscription, *, post_url=None, now=None, until=None, terms=None, **options):
     url = "https://example.test/feed"
     with patch.object(server, "subscriptions", {url: {"title": "Example", **subscription}}), \
             patch.object(server, "read_entries", return_value=[url]), \
@@ -90,7 +90,7 @@ def subscription_feed(subscription, *, post_url=None, now=None, until=None, term
             }))
         if post_url is not None:
             return server.feed("score", post_url=post_url)
-        return server.feed("score", terms=terms, subscription_url=url)
+        return server.feed("score", terms=terms, subscription_url=url, **options)
 
 
 def upload_list(name, data):
