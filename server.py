@@ -1475,11 +1475,8 @@ def load_settings() -> None:
 
 def sequence_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
     """For the subscriptions. Call with lock held. Returns:
-    - next up, as {its url: the opened post's title}: for each subscription, the post after the one
-      you opened most recently: the next part of its sequence, or else the next published. A subscription
-      whose posts belong to sequences of their own, such as the seasons of a Jellyfin server's TV shows, has
-      a next post in each sequence, in episode order. A post you said isn't next up stays off until you open a
-      post after you said so that makes it next up again.
+    - next up, as {its url: the opened post's title}: in each active sequence, the part after the one
+      you opened most recently. A post you dismissed stays off until a new opening makes it next up again.
     - later parts of a sequence none of whose earlier parts you've opened, as {url: the first part's title}.
     See sequences.py for what makes a sequence."""
     next_up: dict[str, str] = {}
@@ -1487,12 +1484,14 @@ def sequence_state(subs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
     started = set()
     for sub_url in subs:
         for group in sequences.groups(subscriptions.get(sub_url, {})):
+            if group["kind"] == "loose":
+                continue
             posts, prev = group["posts"], group["prev"]
             opened = [(t, i) for i, p in enumerate(posts) if (t := viewed.get(p["url"]))]
             if opened:
                 t, i = max(opened)
                 after = [p for p in posts if prev.get(p["url"]) is posts[i]]
-                nxt = after[0] if after else posts[i - 1] if i > 0 else None
+                nxt = after[0] if after else None
                 if nxt and not_next_up.get(nxt["url"], 0) <= t:
                     next_up.setdefault(nxt["url"], posts[i]["title"] or posts[i]["url"])
             # For each part: (the sequence's first part, whether it or anything before it was opened)

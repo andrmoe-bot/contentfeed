@@ -396,8 +396,7 @@ then shows the error.
 In a series with seasons, such as a drama, each season is a sequence in the feed: open an episode and the
 next one in that season is next up, and later episodes of a season are held back until you've opened an
 earlier one of it. Episodes that are no longer available leave the feed. Other series, such as the news or
-talk shows, list their episodes by date; the feed reads up to the 1000 newest, and next up is the
-episode published after the one you opened. Their titles say the date ("5. oktober"), even where NRK
+talk shows, list their episodes by date. The feed reads up to the 1000 newest. Their titles say the date ("5. oktober"), even where NRK
 says "I dag" or "Fredag". Episodes are dated by when they came out on NRK TV.
 
 Clicking a card opens the episode on tv.nrk.no; it doesn't play in the card. Many programs can only
@@ -505,9 +504,8 @@ last opened an item. A ranker returns reasons with points, such as
 
 All scoring terms add their configured signed points; negative values subtract points. Similarity weights, time windows and counts remain nonnegative. The default, `score`, adds up these points. With the default settings:
 
-- 0 for **next up**: the post after the one you opened most recently in its subscription. That's
-  the next part of its sequence (see below) or, if it has none, the post published next. Each season of a
-  Jellyfin or NRK TV show is a sequence, in episode order. A next up post's card has a **Not next up** button: the post stops
+- 0 for **next up**: the part after the one you opened most recently in each active sequence. Each season
+  of a Jellyfin or NRK TV show is a sequence, in episode order. A next up post's card has a **Not next up** button: the post stops
   being next up until you open another post that makes it next up again.
 - −3 for anything you've opened, including next up
 - 0 if nothing from its subscription has been opened yet, such as one you just subscribed to

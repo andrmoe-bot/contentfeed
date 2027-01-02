@@ -408,7 +408,7 @@ function renderSubscription() {
         empty: search ? "No next up posts match your search." : "No next up posts in this subscription yet."
       }]
     : [
-        ...(nextUp.length ? [{ id: "next-up", title: "Next up", note: "Next in each sequence or after what you opened", items: nextUp }] : []),
+        ...(nextUp.length ? [{ id: "next-up", title: "Next up", note: "Next in each started sequence", items: nextUp }] : []),
         ...(incomplete.length ? [{ id: "missing-details", title: `Missing details (${incomplete.length})`,
           note: "Posts without a length, an exact date or a media type, left out of the main feed until they have them", items: incomplete }] : []),
         { id: "posts", title: nextUp.length ? "All posts" : "Posts", items, empty: search ? "No posts match your search." : "No posts in this subscription yet." },

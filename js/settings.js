@@ -23,7 +23,7 @@ const SETTINGS = [
   { group: "opened", key: "seen_bonus", label: "Opened", after: "points",
     hint: "For posts you've opened. Tagging doesn't count as opening." },
   { group: "opened", key: "next_up_bonus", label: "Next up", after: "points",
-    hint: "For the post after the one you last opened in a subscription." },
+    hint: "For the part after the one you last opened in each sequence." },
   { group: "opened", key: "new_sub_bonus", label: "New subscription", after: "points",
     hint: "For posts from a subscription you've never opened anything from." },
   { group: "opened", key: "sequence_penalty", label: "Unstarted sequence", after: "points",

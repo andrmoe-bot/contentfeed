@@ -93,8 +93,8 @@ class SequenceStateTests(unittest.TestCase):
     def test_empty_and_single_video_playlists_have_no_penalty(self):
         self.assertEqual(self.state([[], ['a']]), ({}, {}))
 
-    def test_unassigned_videos_use_publication_order_for_next_up(self):
-        self.assertEqual(self.state([], viewed={'c': 1})[0], {'b': 'c'})
+    def test_unassigned_videos_have_no_next_up(self):
+        self.assertEqual(self.state([], viewed={'c': 1})[0], {})
 
     def test_numbered_titles_do_not_create_sequence_penalties(self):
         posts = [{'url': v, 'title': 'Part ' + str(i)} for i, v in enumerate(('a', 'b'), 1)]

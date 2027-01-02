@@ -88,7 +88,7 @@ DEFAULT = "score"
 # Terms of the "score" ranker, in points. These are the defaults; you can change them in the feed's score panel, and server.py keeps your
 # values in settings.json. Not every term is a weight: bonuses are flat points, and windows, counts and the event lead time are durations.
 DEFAULT_TERMS = {
-    "next_up_bonus": 0,  # the post after the one you opened most recently in a subscription
+    "next_up_bonus": 0,  # the part after the one you opened most recently in a sequence
     "seen_bonus": -3,  # items you've opened; below 0 puts them under unopened ones
     "new_sub_bonus": 0,  # for posts from a subscription you've never opened anything from
     "similar_penalty": 0,  # first-hour points per 100% similarity to an opened item
